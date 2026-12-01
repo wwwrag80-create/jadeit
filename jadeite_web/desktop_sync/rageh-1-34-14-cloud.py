@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.02.0"
+APP_VERSION = "2.03.0"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -12929,6 +12929,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self.period_actions.pack(side="top", anchor="e", pady=(4, 0))
 
         ctk.CTkLabel(period_frame, text="الفترة:", font=ctk.CTkFont(family=UI_FONT, size=16, weight="bold"), text_color=(UI["primary"], "#9CC0F5")).pack(side="right", padx=5)
+        # (2.03) السنة أولاً ثم فتراتها: لكل سنةٍ فتراتها وبياناتها
+        self.combo_active_year = ctk.CTkOptionMenu(period_frame, values=[str(self.current_display_month)[:4]], width=82,
+                                                   height=34, font=(UI_FONT, 15, "bold"), command=self.on_year_changed)
+        self.combo_active_year.set(str(self.current_display_month)[:4])
+        self.combo_active_year.pack(side="right", padx=(5, 2))
+        HoverTip(self.combo_active_year, "السنة: لكل سنةٍ فتراتها — اختر السنة ثم الشهر")
         self.combo_active_period = ctk.CTkComboBox(period_frame, width=125, font=(UI_FONT, 16), command=self.on_period_changed)
         self.combo_active_period.pack(side="right", padx=5)
         # إقفال الفترة المعروضة وفتحها بزر واحد (في برنامج المدير يعرض حالتها عند العميل)
@@ -14176,24 +14182,71 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if hasattr(self, 'entry_opening') and self.entry_opening:
             self.entry_opening.delete(0, 'end')
 
-    def update_period_selector(self):
+    def known_periods(self):
+        """كل الفترات المعروفة: فترات الحركات، والأرشيف الشهري، والشهر الحالي، والفترة المعروضة (شهرٌ أُضيف)"""
         months = set()
         for inv in self.invoices.values():
             if inv.get("التاريخ") and len(inv["التاريخ"]) >= 7:
                 months.add(self.inv_period(inv))
-        
-        with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.cursor()
-            cursor.execute("SELECT DISTINCT archive_date FROM monthly_archive")
-            for row in cursor.fetchall():
-                if row[0]: months.add(row[0][:7])
-
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                for row in conn.execute("SELECT DISTINCT archive_date FROM monthly_archive").fetchall():
+                    if row[0]:
+                        months.add(row[0][:7])
+        except sqlite3.Error:
+            pass
         months.add(datetime.datetime.now().strftime("%Y-%m"))
-        sorted_months = sorted(list(months), reverse=True)
-        
-        self.combo_active_period.configure(values=sorted_months)
+        if getattr(self, "current_display_month", None):
+            months.add(self.current_display_month)
+        return {m for m in months if re.fullmatch(r"\d{4}-\d{2}", str(m or ""))}
+
+    # (2.03) لكل سنةٍ فتراتها: «السنة» ثم «الفترة» أعلى الشاشة — وبدخول سنةٍ جديدة (2027) تظهر وحدها بفتراتها
+    def period_years(self, months=None):
+        months = self.known_periods() if months is None else months
+        return sorted({str(m)[:4] for m in months if re.fullmatch(r"\d{4}-\d{2}", str(m or ""))}, reverse=True)
+
+    def year_period_values(self, year, months=None):
+        """فترات سنة (الأحدث أولاً): السنة السابقة بشهورها الاثني عشر، والحالية حتى الشهر الحالي، والقادمة بما أُضيف
+        فيها — وأول سنةٍ في البرنامج تبدأ من أول شهرٍ فيه بيانات؛ وكل شهرٍ فيه حركات يظهر دائماً"""
+        months = self.known_periods() if months is None else set(months)
+        year = str(year)
+        now = datetime.datetime.now().strftime("%Y-%m")
+        mine = {m for m in months if str(m).startswith(year + "-")}
+        earliest = min(months) if months else now
+        start = int(earliest[5:7]) if earliest.startswith(year + "-") else 1
+        if year < now[:4]:
+            end = 12
+        elif year == now[:4]:
+            end = int(now[5:7])
+        else:
+            end = max((int(m[5:7]) for m in mine), default=1)
+        return sorted({f"{year}-{m:02d}" for m in range(start, end + 1)} | mine, reverse=True)
+
+    def update_period_selector(self):
+        months = self.known_periods()
+        year = str(self.current_display_month)[:4]
+        self.combo_active_period.configure(values=self.year_period_values(year, months))
         self.combo_active_period.set(self.current_display_month)
+        box = getattr(self, "combo_active_year", None)
+        if box is not None:
+            box.configure(values=self.period_years(months))
+            box.set(year)
         self.update_period_lock_ui()
+
+    def on_year_changed(self, year):
+        """(2.03) سنةٌ أخرى: قائمة الفترات بفتراتها وحدها، وتُفتح أحدث فترةٍ فيها حركات (وإلا أحدث شهر فيها)"""
+        year = str(year)
+        months = self.known_periods()
+        values = self.year_period_values(year, months)
+        self.combo_active_period.configure(values=values)
+        if str(self.current_display_month).startswith(year + "-"):
+            self.combo_active_period.set(self.current_display_month)
+            return self.current_display_month
+        recorded = set(self.get_recorded_periods())
+        month = next((m for m in values if m in recorded), values[0] if values else f"{year}-01")
+        self.combo_active_period.set(month)
+        self.on_period_changed(month)
+        return month
 
     WORKING_PERIOD_KEY = "client_working_period"
 
@@ -18197,6 +18250,15 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                                    **BUTTON_STYLES["secondary"])
         btn_rename.pack(side="left", padx=5, pady=6)
         HoverTip(btn_rename, "حدّد العامل في الجدول ثم عدّل اسمه — يتغيّر في كل حركاته وصناديقه ومراحل التصنيع")
+
+        # (2.03) نقل العامل بكل حركاته إلى فترة أخرى (المصنعين والمركبين) — نسخة العميل وحدها تعدّل البيانات
+        if not IS_ADMIN_BUILD:
+            btn_move = ctk.CTkButton(header_bar, text="📅 نقل لفترة", font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
+                                     width=112, height=36, command=self.open_move_worker_period_dialog,
+                                     **BUTTON_STYLES["secondary"])
+            btn_move.pack(side="left", padx=5, pady=6)
+            HoverTip(btn_move, "المصنعين والمركبين: حدّد العامل ثم اختر السنة والشهر — تنتقل كل حركاته (ومراحل التصنيع "
+                               "وأثرها على الخزينة والصندوق) إلى الفترة المختارة، وتواريخها كما هي")
 
         # زر عرض الجدول كاملاً — يظهر في كل أقسام صناديق الخياس بما فيها
         # المصنعين والمركبين (كان مضافاً بالخطأ إلى شاشة شجرة الحسابات)
@@ -29133,9 +29195,19 @@ margin-left:4px}
                 if params.get(k) and not (home and k == "v"):
                     out.append(f'<input type="hidden" name="{k}" value="{esc(params.get(k))}">')
             out.append('<label>الفترة: <select name="p" onchange="this.form.submit()">')
+            group = None                                   # (2.03) الفترات مجمّعةً بسنواتها
             for p in options:
+                year = "" if p == self.LOSSES_ALL else str(p)[:4]
+                if year != group:
+                    if group:
+                        out.append("</optgroup>")
+                    if year:
+                        out.append(f'<optgroup label="سنة {esc(year)}">')
+                    group = year
                 label = "كل الفترات" if p == self.LOSSES_ALL else p
                 out.append(f'<option value="{esc(p)}"{" selected" if p == period else ""}>{esc(label)}</option>')
+            if group:
+                out.append("</optgroup>")
             out.append('</select></label><noscript><button>عرض</button></noscript></form>')
         for key, selected, items in chips:
             out.append('<div class="chips">')
@@ -35711,6 +35783,116 @@ margin-left:4px}
                 moved.append(inv["رقم الفاتورة"])
         return moved, skipped
 
+    # ══ (2.03) نقل عاملٍ (المصنعين/المركبين) بكل حركاته إلى فترة أخرى — تواريخها كما هي وفترتها تتغيّر ══
+    WORKER_MOVE_CATS = ("المصنعين", "المركبين")
+    WORKER_MOVE_STATUSES = COUNTED_STATUSES + (MEMO_STATUS,)
+
+    @staticmethod
+    def _row_key(text):
+        t = str(text or "").strip()
+        return (0, int(t), t) if t.isdigit() else (1, 0, t)
+
+    def worker_period_moves(self, name, month):
+        """حركات العامل في الفترة (كل ما يُحسب له فيها)، ومعها أطراف كل قيدٍ يومي هو طرفٌ فيه (القيد ينتقل كاملاً
+        فلا يبقى نصفه في فترة ونصفه في أخرى)"""
+        period = list(self.period_invoices(month))
+        own = [inv for inv in period if inv.get("الاسم") == name
+               and inv.get("settled_status") in self.WORKER_MOVE_STATUSES]
+        refs = {(inv.get("set_number") or "").strip() for inv in own if inv.get("النوع") in self.JOURNAL_TYPES}
+        refs.discard("")
+        ids = {inv["رقم الفاتورة"] for inv in own}
+        others = [inv for inv in period if inv["رقم الفاتورة"] not in ids and inv.get("النوع") in self.JOURNAL_TYPES
+                  and (inv.get("set_number") or "").strip() in refs
+                  and inv.get("settled_status") in self.WORKER_MOVE_STATUSES]
+        return sorted(own + others, key=lambda x: (str(x.get("التاريخ", "")), x.get("رقم الفاتورة", 0) or 0))
+
+    def plan_worker_period_move(self, cat, name, source, target):
+        """(2.03) خطة نقل عاملٍ من فترة source إلى target — قبل أي كتابة:
+        {"moves": الحركات، "rows": {الصف: صفه الجديد} (صفٌّ مستخدمٌ له في الهدف يأخذ رقماً بعد صفوفه)، "kept": ما لا
+        يُنقل (رصيده الافتتاحي)، "journal": عدد أطراف القيود، "totals": {النوع: الوزن}، "blocked": سبب المنع أو «»}"""
+        plan = {"cat": cat, "name": name, "source": source, "target": target, "moves": [], "rows": {}, "kept": [],
+                "journal": 0, "totals": {}, "blocked": ""}
+        if cat not in self.WORKER_MOVE_CATS:
+            plan["blocked"] = "النقل إلى فترة أخرى للمصنعين والمركبين"
+            return plan
+        if not name or name not in self.categories.get(cat, []):
+            plan["blocked"] = "اختر العامل من الجدول"
+            return plan
+        if not re.fullmatch(r"\d{4}-\d{2}", str(target or "")) or not 1 <= int(str(target)[5:7]) <= 12:
+            plan["blocked"] = "اختر الشهر الذي يُنقل إليه"
+            return plan
+        if target == source:
+            plan["blocked"] = f"({name}) في فترة {source} أصلاً — اختر شهراً آخر"
+            return plan
+        moves = self.worker_period_moves(name, source)
+        plan["kept"] = [inv for inv in moves if inv.get("النوع") in self.MOVABLE_EXCLUDED
+                        and inv.get("النوع") not in self.JOURNAL_TYPES]
+        moves = [inv for inv in moves if inv not in plan["kept"]]
+        if not any(inv.get("الاسم") == name for inv in moves):
+            plan["blocked"] = f"لا حركات لـ({name}) في فترة {source}"
+            return plan
+        plan["moves"] = moves
+        plan["journal"] = sum(1 for inv in moves if inv.get("النوع") in self.JOURNAL_TYPES)
+        for inv in moves:
+            if inv.get("الاسم") == name:
+                t = inv.get("النوع", "")
+                plan["totals"][t] = round(plan["totals"].get(t, 0.0) + float(inv.get("الوزن") or 0.0), 2)
+        locked = [p for p in (source, target) if self.is_period_locked(p)]
+        if locked:
+            plan["blocked"] = (f"🔒 الفترة {'، '.join(locked)} مقفلة — افتحها أولاً («🔓 فتح الفترة» أعلى الشاشة) "
+                               "ثم انقل")
+            return plan
+        closed = [p for p in (source, target) if self.get_box_closing_entries(cat, p)]
+        if closed:
+            plan["blocked"] = (f"خياس ({self.get_display_label(cat)}) مُقفَل في فترة {'، '.join(closed)}: قيد إقفاله "
+                               f"حُسب بأرقامها — اضغط «↩️ تراجع عن الإقفال» لتلك الفترة، ثم انقل، ثم أقفل من جديد")
+            return plan
+        # صفوف العامل: صفٌّ رقمه مستخدمٌ له في الفترة الهدف يأخذ رقماً بعد آخر صفوفه (لا يندمج بصفٍّ آخر)
+        used = {(inv.get("row_number") or "").strip() for inv in self.period_invoices(target)
+                if inv.get("الاسم") == name and inv.get("settled_status") in self.WORKER_MOVE_STATUSES}
+        used.discard("")
+        mine = sorted({(inv.get("row_number") or "").strip() for inv in moves if inv.get("الاسم") == name} - {""},
+                      key=self._row_key)
+        taken = {int(r) for r in used | set(mine) if r.isdigit()}
+        nxt = max(taken) + 1 if taken else 1
+        for r in mine:
+            if r in used:
+                plan["rows"][r] = str(nxt)
+                nxt += 1
+        return plan
+
+    def move_worker_to_period(self, cat, name, source, target):
+        """(2.03) ينقل العامل بكل حركاته من source إلى target: تبقى تواريخها كما هي وتتغيّر فترتها (وصفّها إن لزم)، فيخرج
+        من الفترة الأولى ويدخل الثانية بكل أثره (صندوقه وخياس قسمه والخزينة وكشف حسابه) — خطوة تراجعٍ واحدة، وإن
+        تعذّر حفظ إحدى حركاته عادت كلها كما كانت. يرجع (تمّ؟، الرسالة)"""
+        plan = self.plan_worker_period_move(cat, name, source, target)
+        if plan["blocked"]:
+            return False, plan["blocked"]
+        step = self.push_undo(f"نقل ({name}) من فترة {source} إلى {target}")
+        done = 0
+        for inv in plan["moves"]:
+            upd = dict(inv)
+            upd["period"] = target
+            row = (inv.get("row_number") or "").strip()
+            if inv.get("الاسم") == name and row in plan["rows"]:
+                upd["row_number"] = plan["rows"][row]
+            if not self.save_invoice_to_db(inv["رقم الفاتورة"], upd):
+                break
+            done += 1
+        if done != len(plan["moves"]):
+            if step is not None and step.get("rows"):
+                try:
+                    self.apply_undo_step(step)            # ما نُقل منها يعود: لا عاملٌ نصفه هنا ونصفه هناك
+                except Exception as e:
+                    log_cloud_error("تعذّرت إعادة العامل بعد تعذّر نقله", e)
+            self.recalculate_all()
+            return False, "تعذّر نقل إحدى الحركات (التعديل مقفول أو الفترة مقفلة) — لم يُنقل شيء"
+        self.update_period_selector()
+        self.recalculate_all()
+        rows = "، ".join(f"الصف {o} صار {n}" for o, n in plan["rows"].items())
+        return True, (f"✔ نُقل ({name}) من فترة {source} إلى {target}: {done} حركة بتواريخها كما هي"
+                      + (f" — {rows} (رقمه مستخدم له في {target})" if rows else ""))
+
     def open_period_review_window(self, month=None):
         """نافذة «🔎 مراجعة الفترة»"""
         win = ctk.CTkToplevel(self)
@@ -37326,6 +37508,131 @@ margin-left:4px}
             messagebox.showwarning("تنبيه", "حدّد المورد المراد تعديل اسمه في الجدول أولاً.")
             return None
         return self.rename_account_dialog(tree.item(sel[0], "values")[0])
+
+    def worker_move_preview(self, plan):
+        """(2.03) أسطر معاينة نقل العامل: ما ينتقل، وصفوفه، والقيود، وما يبقى — أو سبب المنع"""
+        if plan["blocked"]:
+            return ["⛔ " + plan["blocked"]]
+        own = [inv for inv in plan["moves"] if inv.get("الاسم") == plan["name"]]
+        rows = sorted({(inv.get("row_number") or "").strip() for inv in own} - {""}, key=self._row_key)
+        lines = [f"ينتقل ({plan['name']}) من فترة {plan['source']} إلى فترة {plan['target']}:",
+                 f"• {len(own)} حركة" + (f" في {len(rows)} صف (الصفوف: {'، '.join(rows)})" if rows else "")
+                 + " — تواريخها كما هي"]
+        if plan["totals"]:
+            lines.append("• " + "   ·   ".join(f"{t}: {w:.2f}" for t, w in sorted(plan["totals"].items())))
+        if plan["journal"]:
+            lines.append(f"• وقيوده اليومية كاملةً بطرفيها ({plan['journal']} طرف)")
+        for old, new in plan["rows"].items():
+            lines.append(f"• الصف {old} مستخدمٌ له في {plan['target']} ← يصير الصف {new}")
+        if plan["kept"]:
+            lines.append(f"• يبقى في {plan['source']}: {len(plan['kept'])} حركة رصيدٍ افتتاحي (رصيد أول تلك الفترة)")
+        lines.append(f"• صندوقه وخياس القسم والخزينة وكشف حسابه: يخرج أثره من {plan['source']} ويدخل {plan['target']}")
+        return lines
+
+    def open_move_worker_period_dialog(self, name=None):
+        """(2.03) «📅 نقل لفترة»: العامل المحدَّد في صناديق الخياس (المصنعين/المركبين) ← السنة ثم الشهر (كل شهورها) ←
+        معاينةٌ بما سينتقل ← نقلٌ بخطوة تراجعٍ واحدة"""
+        cat = getattr(self, "current_view_cat", None)
+        if cat not in self.WORKER_MOVE_CATS:
+            messagebox.showinfo("نقل لفترة", "النقل إلى فترة أخرى للمصنعين والمركبين — اختر القسم من صناديق الخياس.")
+            return None
+        if name is None:
+            tree = getattr(self, "tree", None)
+            sel = tree.selection() if tree is not None else ()
+            name = tree.item(sel[0], "values")[0] if sel else ""
+        if not name or name not in self.categories.get(cat, []):
+            messagebox.showwarning("نقل لفترة", "حدّد العامل في الجدول أولاً.")
+            return None
+        if not self.check_edit_permission():
+            return None
+        source = self.current_display_month
+        label = self.get_display_label(cat)
+        win = ctk.CTkToplevel(self)
+        win.title(f"نقل ({name}) إلى فترة أخرى")
+        self.fit_dialog_to_screen(win, 760, 600)
+        win.transient(self)
+        win.configure(fg_color=(UI["canvas"], "#10141A"))
+        ctk.CTkLabel(win, text=f"📅 نقل ({name}) — {label}", font=(UI_FONT, 19, "bold"),
+                     text_color=UI_TITLE).pack(pady=(14, 2))
+        ctk.CTkLabel(win, text=f"من فترة {source} — اختر السنة ثم الشهر الذي ينتقل إليه بكل حركاته",
+                     font=(UI_FONT, 13), text_color=(UI["muted"], "#9AA4B2")).pack(pady=(0, 8))
+        recorded = set(self.get_recorded_periods())
+        state = {"target": "", "year": source[:4]}
+        top = ctk.CTkFrame(win, fg_color="transparent")
+        top.pack(pady=4)
+        ctk.CTkLabel(top, text="السنة:", font=(UI_FONT, 14, "bold")).pack(side="right", padx=6)
+        now_year = datetime.datetime.now().year
+        years = sorted(set(self.period_years()) | {str(now_year), str(now_year + 1)}, reverse=True)
+        year_menu = ctk.CTkOptionMenu(top, values=years, width=96, font=(UI_FONT, 14, "bold"),
+                                      command=lambda y: (state.__setitem__("year", y), state.__setitem__("target", ""),
+                                                         draw_months()))
+        year_menu.set(state["year"])
+        year_menu.pack(side="right")
+        grid = ctk.CTkFrame(win, fg_color="transparent")
+        grid.pack(pady=8)
+        ctk.CTkLabel(win, text="• الشهر الذي فيه حركات مسجّلة", font=(UI_FONT, 11),
+                     text_color=(UI["muted"], "#9AA4B2")).pack()
+        preview = ctk.CTkLabel(win, text="", font=(UI_FONT, 14), justify="right", anchor="e", wraplength=700,
+                               text_color=(UI["ink"], "#E5E7EB"))
+        preview.pack(fill="x", padx=20, pady=8)
+        bar = ctk.CTkFrame(win, fg_color="transparent")
+        bar.pack(side="bottom", pady=(4, 14))
+        month_btns = {}
+
+        def show(month):
+            state["target"] = month
+            for m, b in month_btns.items():
+                b.configure(**(BUTTON_STYLES["primary"] if m == month else BUTTON_STYLES["secondary"]))
+            plan = self.plan_worker_period_move(cat, name, source, month)
+            preview.configure(text="\n".join(self.worker_move_preview(plan)),
+                              text_color=(UI["danger"], "#F08A8F") if plan["blocked"] else (UI["ink"], "#E5E7EB"))
+            btn_go.configure(state="disabled" if plan["blocked"] else "normal")
+
+        def draw_months():
+            for w in grid.winfo_children():
+                w.destroy()
+            month_btns.clear()
+            for i in range(12):
+                m = f"{state['year']}-{i + 1:02d}"
+                text = f"{self.ARABIC_MONTHS[i]} {i + 1:02d}" + (" •" if m in recorded else "")
+                b = ctk.CTkButton(grid, text=text, width=150, height=38, font=(UI_FONT, 13, "bold"),
+                                  state="disabled" if m == source else "normal",
+                                  command=lambda m=m: show(m), **BUTTON_STYLES["secondary"])
+                b.grid(row=i // 4, column=3 - i % 4, padx=4, pady=4)
+                month_btns[m] = b
+            preview.configure(text="اختر الشهر", text_color=(UI["muted"], "#9AA4B2"))
+            btn_go.configure(state="disabled")
+
+        def go():
+            target = state["target"]
+            plan = self.plan_worker_period_move(cat, name, source, target)
+            if plan["blocked"]:
+                messagebox.showwarning("نقل لفترة", plan["blocked"], parent=win)
+                return
+            if not messagebox.askyesno("تأكيد النقل", "\n".join(self.worker_move_preview(plan))
+                                       + "\n\nهل تريد النقل؟ (يُتراجع عنه بـ «↩️ تراجع»)", parent=win):
+                return
+            ok_, msg = self.move_worker_to_period(cat, name, source, target)
+            if not ok_:
+                messagebox.showerror("لم يُنقل", msg, parent=win)
+                return
+            win.destroy()
+            if messagebox.askyesno("تم النقل", msg + f"\n\nعرض فترة {target} الآن؟"):
+                self.current_display_month = target
+                self.update_period_selector()
+                self.on_period_changed(target)
+
+        btn_go = ctk.CTkButton(bar, text="✅ نقل", width=140, height=40, font=(UI_FONT, 15, "bold"), command=go,
+                               state="disabled", **BUTTON_STYLES["primary"])
+        btn_go.pack(side="right", padx=6)
+        ctk.CTkButton(bar, text="إلغاء", width=100, height=40, font=(UI_FONT, 14, "bold"), command=win.destroy,
+                      **BUTTON_STYLES["secondary"]).pack(side="right", padx=6)
+        draw_months()
+        win._show, win._go, win._year = show, go, year_menu          # للاختبار
+        return win
+
+    ARABIC_MONTHS = ("يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر",
+                     "نوفمبر", "ديسمبر")
 
     def rename_selected_worker_ui(self):
         """زر «✏️ تعديل الاسم» في صناديق الخياس (المصنعين والمركبين وبقية الأقسام)"""
