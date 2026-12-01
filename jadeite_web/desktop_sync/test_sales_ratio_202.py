@@ -258,7 +258,7 @@ assert "cmds += live_power_extras_cmds()" in module_src("live_power_fix")
 assert "live_wake_disarm()" in member("on_app_closing")
 tick = member("live_auto_tick")
 assert "self.live_power_auto(elevate=first)" in tick and "tk_background(self, live_wake_arm," in tick
-assert '= "live_awake_notice_v2"' in member("LIVE_AWAKE_NOTICE_PREF"), "نافذة «السماح» مرةً أخرى بما أُضيف"
+assert '= "live_awake_notice_v' in member("LIVE_AWAKE_NOTICE_PREF"), "نافذة «السماح» مرةً أخرى بما أُضيف"
 assert "يوقظه ويندوز خلال ١٠ دقائق" in member("live_awake_notice")
 print("✔ الرابط في الخلفية: الطاقة تُراجع كل ١٥ دقيقة بلا إذن، ومهمة إيقاظ يتقدّم موعدها (UTF-16، على الشاحن وحده) "
       "وتُحذف بإغلاق البرنامج")

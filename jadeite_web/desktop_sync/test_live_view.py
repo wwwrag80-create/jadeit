@@ -632,8 +632,8 @@ for fn in ("_PWR_SETTINGS", "_PWR_DC_SETTINGS", "_PWR_WIFI", "_PWR_HEX_RE", "_PW
            "live_keep_awake"):
     exec(module_src(fn), pw)
 vals = pw["live_power_read"]()
-assert vals == {"LIDACTION": 1, "LIDACTION_DC": 8, "STANDBYIDLE": 1800, "HIBERNATEIDLE": 10800}, \
-    f"قيمة الشاحن، والغطاء على البطارية (2.00)، بأي لغة: {vals}"
+assert vals == {"LIDACTION": 1, "STANDBYIDLE": 1800, "HIBERNATEIDLE": 10800}, \
+    f"قيمة الشاحن بأي لغة — والبطارية لا يُفرض عليها شيء (2.04): {vals}"
 assert not pw["live_power_ok"](vals) and not pw["live_power_ok"](None)
 assert pw["live_power_fix"](wait=1) == (True, "") and pw["live_power_ok"](pw["live_power_read"]()), "الضبط بلا إذن"
 sets = [c for c in PW_CALLS if c[1] == "/setacvalueindex"]
@@ -642,8 +642,8 @@ assert {(c[3], c[4], c[5]) for c in sets} - {WIFI + ("0",)} - set(pw["_PWR_AC_EX
     ("SUB_BUTTONS", "LIDACTION", "0"), ("SUB_SLEEP", "STANDBYIDLE", "0"), ("SUB_SLEEP", "HIBERNATEIDLE", "0")}, \
     "الغطاء «لا شيء» والنوم والإسبات «أبداً» (والواي فاي «أقصى أداء» أفضل جهد — 2.00.1)"
 dc = [c for c in PW_CALLS if c[1] == "/setdcvalueindex" and (c[3], c[4]) != WIFI]
-assert ["powercfg", "/setactive", "SCHEME_CURRENT"] in PW_CALLS and [(c[3], c[4], c[5]) for c in dc] == [
-    ("SUB_BUTTONS", "LIDACTION", "0")], "(2.00) والغطاء «لا شيء» على البطارية أيضاً — ونوم البطارية كما هو"
+assert ["powercfg", "/setactive", "SCHEME_CURRENT"] in PW_CALLS and [(c[3], c[4], c[5]) for c in dc] == [], \
+    "(2.04) البطارية طبيعية: لا «غطاء لا شيء» عليها ولا غيره"
 PW.update(LIDACTION=1)
 assert pw["live_power_fix"](wait=1, elevate=False) == (True, "") and PW["LIDACTION"] == 0
 PW.update(LIDACTION=1)
@@ -655,7 +655,8 @@ linux_pw = {"sys": sys, "re": re, "_PWR_SETTINGS": pw["_PWR_SETTINGS"], "_PWR_DC
 exec(module_src("live_power_read"), linux_pw)
 assert sys.platform.startswith("win") or linux_pw["live_power_read"]() is None, "غير ويندوز: لا خطوة طاقة"
 start2 = member("start_live_view")
-assert "live_keep_awake(True)" in start2 and '"tick_at": time.time()' in start2, "الرابط يعمل ← لا نوم من الخمول"
+assert "self.live_awake_apply(None)" in start2 and '"tick_at": time.time()' in start2, \
+    "الرابط يعمل ← لا نوم من الخمول (على الشاحن — 2.04)"
 assert "live_keep_awake(False)" in member("stop_live_view")
 tick2 = member("_live_tick")
 assert "if now - last > self.LIVE_SLEEP_GAP:" in tick2 and 'live["slept"] = (last, now)' in tick2 \

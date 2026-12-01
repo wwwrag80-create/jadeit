@@ -114,6 +114,7 @@ CHECKS = [
     ("النسبة الثابتة وكم التعديل والرابط في الخلفية والبحث عن الطقم — 2.02", [PY, "test_sales_ratio_202.py", TARGET]),
     ("نقل العامل إلى فترة أخرى والسنوات بفتراتها — 2.03", [PY, "test_worker_period_203.py", TARGET]),
     ("لا زرّ يُقصّ في الشريط العلوي وصناديق الخياس — 2.03.1", [PY, "test_layout_204.py", TARGET]),
+    ("الشاشة تنطفئ طبيعياً والرابط في الخلفية على الشاحن — 2.04", [PY, "test_link_background_204.py", TARGET]),
     ("فتح الشاشات فوراً",        [PY, "test_instant_screens.py", TARGET]),
     ("زر تحديث البرنامج",        [PY, "test_app_update.py", TARGET]),
     ("التحديث السريع .jup",      [PY, "test_hot_update.py", TARGET]),

@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.03.1"
+APP_VERSION = "2.04.0"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -4955,7 +4955,9 @@ def find_tailscale():
 _PWR_SETTINGS = (("SUB_BUTTONS", "LIDACTION"), ("SUB_SLEEP", "STANDBYIDLE"), ("SUB_SLEEP", "HIBERNATEIDLE"))
 # (2.00) والغطاء «لا شيء» على البطارية أيضاً: إغلاقه لا يوقف الرابط أبداً (نوم الخمول على البطارية يمنعه البرنامج نفسه
 # ما دام الرابط يعمل — live_keep_awake — ويعود لطبيعته حين يُغلق)
-_PWR_DC_SETTINGS = (("SUB_BUTTONS", "LIDACTION"),)
+_PWR_DC_SETTINGS = ()
+# (2.04) البطارية طبيعية: كانت 2.00 تجعل الغطاء على البطارية «لا شيء» — يُعاد مرةً إلى «سكون» (افتراض ويندوز) حمايةً لها
+_PWR_DC_RESTORE = (("SUB_BUTTONS", "LIDACTION", "1"),)
 # (2.00.1) الواي فاي «أقصى أداء» على الشاحن والبطارية (لا يُبطئه توفير الطاقة والشاشة مطفأة) — أفضل جهد: إعدادٌ قد لا
 # يوجد على الجهاز فلا يدخل في «ضُبطت الطاقة»
 _PWR_WIFI = ("19cbb8fa-5279-450e-9fac-8a3d5fedd0c1", "12bbebe6-58d6-4636-95bb-3217ef867c1a")
@@ -5165,6 +5167,59 @@ def live_modern_standby():
     if not text:
         return None
     return bool(re.search(r"\bS0\b", text))
+
+
+# (2.04) «السكون الحديث» يُدخل الجهاز السكون بانطفاء شاشته فيُجمَّد البرنامج — وإعداد ويندوز الرسمي PlatformAoAcOverride = 0
+# (ويندوز 10 2004+ و11) يجعل انطفاء الشاشة انطفاءً لها وحدها: الجهاز يعمل والرابط معه. يلزمه إذن ويندوز وإعادة تشغيلٍ مرة
+LIVE_AOAC_KEY = r"HKLM\SYSTEM\CurrentControlSet\Control\Power"
+LIVE_AOAC_VALUE = "PlatformAoAcOverride"
+
+
+def live_aoac_override():
+    """(ويندوز — خيط خلفي) True: «السكون الحديث» معطّل بإعداد ويندوز (القيمة 0)، False لا، None لا يُعرف"""
+    if not sys.platform.startswith("win"):
+        return None
+    code, out = live_run_capture(["reg", "query", LIVE_AOAC_KEY, "/v", LIVE_AOAC_VALUE], timeout=15)
+    if code is None or code < 0:
+        return None
+    m = re.search(LIVE_AOAC_VALUE + r"\s+REG_DWORD\s+0x([0-9a-fA-F]+)", out or "")
+    return bool(m) and int(m.group(1), 16) == 0
+
+
+def live_disable_modern_standby_cmds():
+    """أوامر التعطيل (بإذن ويندوز): القيمة 0، وعلى البطارية إسباتٌ بعد ساعة إن لم يبقَ للجهاز سكون (حمايةً للبطارية)"""
+    return [["reg", "add", LIVE_AOAC_KEY, "/v", LIVE_AOAC_VALUE, "/t", "REG_DWORD", "/d", "0", "/f"],
+            ["powercfg", "/setdcvalueindex", "SCHEME_CURRENT", "SUB_SLEEP", "HIBERNATEIDLE", "3600"],
+            ["powercfg", "/setactive", "SCHEME_CURRENT"]]
+
+
+def live_disable_modern_standby(wait=60):
+    """(ويندوز — خيط خلفي) يطلب إذن ويندوز (UAC) مرةً ويضبط PlatformAoAcOverride = 0 — (تمّ؟، السبب). يعمل بعد إعادة
+    تشغيل الجهاز مرة"""
+    if not sys.platform.startswith("win"):
+        return False, "على ويندوز فقط"
+    if live_aoac_override():
+        return True, ""
+    try:
+        import ctypes
+        rc = ctypes.windll.shell32.ShellExecuteW(
+            None, "runas", "cmd.exe", "/c " + " & ".join(" ".join(f'"{x}"' if " " in x else x for x in c)
+                                                       for c in live_disable_modern_standby_cmds()), None, 0)
+    except Exception as e:
+        return False, str(e)
+    if rc <= 32:
+        return False, "لم يُعطَ إذن ويندوز"
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        if live_aoac_override():
+            return True, ""
+        time.sleep(2)
+    return False, "لم يتغيّر إعداد ويندوز"
+
+
+def live_standby_probe():
+    """(خيط خلفي) (هل الجهاز «سكون حديث» الآن؟، هل عُطّل بإعداد ويندوز؟) — بعد التعطيل وإعادة التشغيل يصير الجواب الأول False"""
+    return live_modern_standby(), live_aoac_override()
 
 
 def live_run_capture(cmd, timeout=30, env=None):
@@ -26677,8 +26732,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if st.get("power_ok") is False:
             parts.append("⚠️ الجهاز ينام عند إغلاق الغطاء")
         live = self.__dict__.get("_live") or {}
-        if live.get("display_on"):
-            parts.append("الشاشة مضاءة (سكونٌ حديث)" if live.get("modern_standby") else "الشاشة مضاءة")
+        if live.get("modern_standby") and not live.get("aoac_override"):
+            parts.append("⚠️ سكونٌ حديث: انطفاء الشاشة يوقف الرابط — «🔓 السماح» على الجهاز ثم إعادة تشغيله")
+        elif live.get("modern_standby"):
+            parts.append("⏳ يلزم إعادة تشغيل الجهاز مرة")
+        if live.get("awake_ac") is False:
+            parts.append("🔋 على البطارية: الجهاز طبيعي (ينام كعادته)")
         if live.get("wake_ok"):
             parts.append("⏰ يُوقَظ الجهاز إن نام (على الشاحن)")
         slept = st.get("slept")
@@ -26757,9 +26816,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self._live = {"server": server, "pending": pending, "msgs": {}, "nonces": collections.deque(maxlen=500),
                       "tick_at": time.time(),
                       "auto_check_at": time.time() - self.LIVE_AUTO_CHECK_SECS + self.LIVE_AUTO_FIRST_SECS}
-        live_keep_awake(True)
         self.live_awake_apply(None)                       # (2.00.1) طلب طاقة باسم البرنامج فوراً، ثم نوع الجهاز
-        tk_background(self, live_modern_standby, self.live_awake_apply)
+        tk_background(self, live_standby_probe, self.live_standby_done)     # (2.04) ونوع سكونه وإعداده
         self.live_start_relay()
         save_ui_pref(LIVE_ENABLED_PREF, True)
         self.live_sync_async()
@@ -26893,7 +26951,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 self.start_live_view()
             live = self.__dict__.get("_live")
             if live and live.get("server") is not None:
-                live_keep_awake(True, display=bool(live.get("display_on")))      # (2.00.1) يُؤكَّد كل دقيقة
+                # (2.04) كل دقيقة: على الشاحن لا نوم (والشاشة تنطفئ طبيعياً)، وعلى البطارية طبيعي — ويتبع وصل الشاحن وفصله
+                on_ac = live_on_battery() is not True
+                if "awake_ac" in live and on_ac != live["awake_ac"]:
+                    self.live_awake_apply(None)
+                else:
+                    live_keep_awake(on_ac)
                 auto = self.__dict__.setdefault("_live_auto", {})
                 now = time.time()
                 # (2.02) الطاقة تُراجع كل ١٥ دقيقة وتُعاد إن غيّرها أحد (الغطاء أو النوم) — بإذن ويندوز أول مرة وحدها
@@ -26917,25 +26980,46 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 pass
 
     def live_awake_apply(self, modern):
-        """(2.00.1) الجهاز لا يدخل السكون ما دام الرابط يعمل: طلب طاقة رسمي باسم البرنامج (النظام يعمل، والبرنامج لا
-        يُجمَّد)، و— على أجهزة «السكون الحديث» حيث انطفاء الشاشة نفسه سكون، أو إن لم يُعرف نوع الجهاز — الشاشة مضاءة.
-        modern: True/False/None من live_modern_standby (None قبل معرفته)"""
+        """(2.04) الشاشة تنطفئ طبيعياً دائماً (كانت تبقى مضاءة على أجهزة «السكون الحديث» — 2.00.1)؛ وما دام الشاحن موصولاً
+        لا ينام الجهاز: طلب طاقة رسمي باسم البرنامج (النظام يعمل، والبرنامج لا يُجمَّد) فيعمل الرابط في الخلفية والشاشة
+        مطفأة — وعلى البطارية يُلغى الطلب فالجهاز طبيعي (ينام كعادته حمايةً للبطارية). يرجع: هل الطلب قائم (الشاحن)"""
         live = self.__dict__.get("_live")
         if not live or live.get("server") is None or not sys.platform.startswith("win"):
             return None
         if modern is not None or "modern_standby" not in live:
             live["modern_standby"] = modern
-        display = live.get("modern_standby") is not False
-        live["display_on"] = display
-        live_keep_awake(True, display=display)
-        live["power_request"] = live_power_request(True, display=display)
-        return display
+        live["display_on"] = False
+        on_ac = live_on_battery() is not True
+        live["awake_ac"] = on_ac
+        live_keep_awake(on_ac)
+        live["power_request"] = live_power_request(on_ac)
+        return on_ac
+
+    def live_standby_done(self, probe):
+        """(2.04) نوع سكون الجهاز وإعداده: «سكونٌ حديث» لم يُعطَّل ← نافذة «السماح» (مرة، ثم إعادة تشغيل)"""
+        modern, override = probe if isinstance(probe, tuple) and len(probe) == 2 else (None, None)
+        live = self.__dict__.get("_live")
+        if live is None:
+            return None
+        live["aoac_override"] = override
+        self.live_awake_apply(modern)
+        if modern and not override and sys.platform.startswith("win"):
+            self.live_awake_notice(live.get("power_ok", True), force=True)
+        return modern
+
+    LIVE_DC_RESTORE_PREF = "live_dc_lid_restored_v1"
 
     def live_power_auto(self, elevate=True):
         """الطاقة وحدها: بلا إذنٍ أولاً، وإن احتاج إذن ويندوز طُلب (elevate: أول مرة وحدها) — والنتيجة للمدير، وعلى الجهاز
         نافذة «السماح» مرة (live_awake_notice). (2.02) يُعاد كل ١٥ دقيقة بلا إذن: ما غيّره أحدٌ يعود، ومؤقتات الإيقاظ
         والاتصال في السكون تُضبط كل مرة"""
+        dc_restore = not load_ui_prefs().get(self.LIVE_DC_RESTORE_PREF)
+
         def work():
+            if dc_restore:
+                # (2.04) البطارية طبيعية: الغطاء عليها «سكون» كما كان قبل 2.00 (مرة واحدة)
+                for sub, key, val in _PWR_DC_RESTORE:
+                    live_run_capture(["powercfg", "/setdcvalueindex", "SCHEME_CURRENT", sub, key, val], timeout=15)
             if live_power_ok(live_power_read()):
                 for cmd in live_power_extras_cmds():
                     live_run_capture(cmd, timeout=15)
@@ -26947,37 +27031,45 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             live = self.__dict__.get("_live")
             if live is not None and sys.platform.startswith("win"):
                 live["power_ok"] = ok_
+                if dc_restore:
+                    save_ui_pref(self.LIVE_DC_RESTORE_PREF, True)
                 if elevate:
                     self.live_awake_notice(ok_)
         tk_background(self, work, done)
 
-    LIVE_AWAKE_NOTICE_PREF = "live_awake_notice_v2"      # (2.02) مرةً أخرى بما أُضيف (الإيقاظ والمراجعة الدورية)
+    LIVE_AWAKE_NOTICE_PREF = "live_awake_notice_v3"      # (2.04) مرةً أخرى: الشاشة تنطفئ طبيعياً والرابط في الخلفية
 
     def live_awake_notice(self, power_ok, force=False):
         """(2.00.1) على جهاز المصنع: «السماح» — ما فُعّل ليبقى الرابط يعمل (الغطاء، والسكون، والشاشة) — مرةً واحدة على
         الجهاز (أو إن لم يسمح ويندوز بضبط الطاقة: زر «🔓 السماح» يطلب إذنه)"""
-        if not force and power_ok and load_ui_prefs().get(self.LIVE_AWAKE_NOTICE_PREF):
+        live = self.__dict__.get("_live") or {}
+        standby_needed = bool(live.get("modern_standby")) and not live.get("aoac_override")
+        if not force and power_ok and not standby_needed and load_ui_prefs().get(self.LIVE_AWAKE_NOTICE_PREF):
             return None
         old = self.__dict__.get("_awake_notice")
         if old is not None and old.winfo_exists():
             old.destroy()
-        live = self.__dict__.get("_live") or {}
         win = ctk.CTkToplevel(self)
         self._awake_notice = win
-        win.title("رابط المدير — الجهاز لا يدخل السكون")
-        self.fit_dialog_to_screen(win, 720, 290)
+        win.title("رابط المدير — يعمل في الخلفية")
+        self.fit_dialog_to_screen(win, 760, 360)
         win.transient(self)
         win.configure(fg_color=(UI["canvas"], "#10141A"))
         ok_color, bad_color = (UI["success"], "#7EE2B8"), (UI["danger"], "#F08A8F")
-        ctk.CTkLabel(win, text="🟢 رابط المدير يعمل دائماً على هذا الجهاز" if power_ok else
+        good = power_ok and not standby_needed
+        ctk.CTkLabel(win, text="🟢 رابط المدير يعمل في الخلفية على هذا الجهاز" if good else
                      "⚠️ يحتاج ويندوز إذنك مرة واحدة", font=(UI_FONT, 19, "bold"),
-                     text_color=ok_color if power_ok else bad_color).pack(padx=22, pady=(16, 6))
-        lines = [("✔ " if power_ok else "✘ ") + "إغلاق غطاء اللابتوب لا ينيمه — والرابط يعمل والغطاء مغلق",
-                 "✔ لا سكون ولا نوم ما دام البرنامج مفتوحاً (طلبٌ رسمي من ويندوز باسم البرنامج)",
-                 "✔ إن غيّر أحدٌ إعداد الغطاء أو النوم يعود وحده (يُراجع كل ١٥ دقيقة)",
-                 "✔ وإن نام الجهاز على الشاحن يوقظه ويندوز خلال ١٠ دقائق فيعود الرابط وحده"]
-        if live.get("display_on"):
-            lines.append("✔ الشاشة تبقى مضاءة: هذا الجهاز يدخل السكون إذا انطفأت شاشته — لإطفائها أغلق الغطاء")
+                     text_color=ok_color if good else bad_color).pack(padx=22, pady=(16, 6))
+        lines = ["✔ الشاشة تنطفئ طبيعياً — والرابط يعمل في الخلفية ما دام الشاحن موصولاً",
+                 ("✔ " if power_ok else "✘ ") + "على الشاحن لا نوم: لا يدخل السكون (طلبٌ رسمي من ويندوز باسم البرنامج)، "
+                 "وإغلاق الغطاء لا ينيمه",
+                 "✔ على البطارية الجهاز طبيعي: ينام كعادته حمايةً للبطارية — ويعود الرابط وحده عند الشحن والاستيقاظ",
+                 "✔ وإن نام على الشاحن يوقظه ويندوز خلال ١٠ دقائق فيعود الرابط وحده"]
+        if standby_needed:
+            lines.append("✘ هذا الجهاز «سكونٌ حديث»: انطفاء شاشته يُنيمه فيتوقف الرابط — اضغط «🔓 السماح» مرةً واحدة "
+                         "ثم أعد تشغيل الجهاز: بعدها تنطفئ الشاشة والجهاز يعمل والرابط معه")
+        elif live.get("modern_standby") and live.get("aoac_override"):
+            lines.append("⏳ ضُبط الجهاز لتنطفئ شاشته والرابط يعمل — أعد تشغيل الجهاز مرةً واحدة ليعمل الإعداد")
         lines.append("🔌 أبقِ الشاحن موصولاً")
         ctk.CTkLabel(win, text="\n".join(lines), font=(UI_FONT, 15), justify="right", anchor="e", wraplength=660,
                      text_color=(UI["ink"], "#E5E7EB")).pack(padx=22, pady=4, fill="x")
@@ -26987,24 +27079,46 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         def allow():
             btn_allow.configure(state="disabled", text="⏳ اضغط «نعم» في رسالة ويندوز…")
 
+            def work():
+                res = live_power_fix(elevate=True) if not power_ok else (True, "")
+                standby = live_disable_modern_standby() if standby_needed else (True, "")
+                return res, standby
+
             def done(res):
-                ok_ = bool(res[0]) if isinstance(res, tuple) else False
+                (p_ok, _why), (s_ok, _why2) = res if isinstance(res, tuple) and len(res) == 2 else \
+                    ((False, ""), (False, ""))
                 if live is not None:
-                    live["power_ok"] = ok_
+                    live["power_ok"] = bool(p_ok)
+                    if standby_needed and s_ok:
+                        live["aoac_override"] = True
                 if win.winfo_exists():
                     win.destroy()
-                self.live_awake_notice(ok_, force=True)
-            tk_background(self, lambda: live_power_fix(elevate=True), done)
+                if standby_needed and s_ok:
+                    self.live_restart_offer()
+                    return
+                self.live_awake_notice(bool(p_ok), force=True)
+            tk_background(self, work, done)
         btn_allow = ctk.CTkButton(bar, text="🔓 السماح", width=160, height=40, font=(UI_FONT, 15, "bold"), command=allow,
                                   **BUTTON_STYLES["primary"])
-        if not power_ok:
+        if not good:
             btn_allow.pack(side="right", padx=6)
         ctk.CTkButton(bar, text="موافق", width=120, height=40, font=(UI_FONT, 15, "bold"), command=win.destroy,
-                      **BUTTON_STYLES["primary" if power_ok else "secondary"]).pack(side="right", padx=6)
-        if power_ok:
+                      **BUTTON_STYLES["primary" if good else "secondary"]).pack(side="right", padx=6)
+        if good:
             save_ui_pref(self.LIVE_AWAKE_NOTICE_PREF, True)
         win._allow, win._lines = allow, lines                       # للاختبار
         return win
+
+    def live_restart_offer(self):
+        """(2.04) بعد «السماح» على جهاز «سكونٍ حديث»: إعادة التشغيل مرةً ليعمل الإعداد — الآن (بعد دقيقة) أو لاحقاً"""
+        if messagebox.askyesno(
+                "أعد تشغيل الجهاز مرة واحدة",
+                "✔ ضُبط الجهاز: بعد إعادة تشغيله تنطفئ الشاشة طبيعياً والجهاز يعمل والرابط معه.\n\n"
+                "إعادة تشغيل الجهاز الآن؟ (بعد دقيقة — احفظ ما تعمل عليه)\n«لا»: أعد تشغيله لاحقاً بنفسك."):
+            live_run_capture(["shutdown", "/r", "/t", "60", "/c", "جاديت: إعادة تشغيل ليعمل رابط المدير والشاشة مطفأة"],
+                             timeout=15)
+            return True
+        return False
 
     def live_auto_check(self):
         """الفحص نفسه (live_check_compute) في الخلفية بلا نافذة: نتيجته للمدير، وأول خطوةٍ لم تكتمل تُصلح وحدها إن أمكن"""
@@ -27153,16 +27267,18 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if slept and time.time() - slept[1] < 86400:
             note = (f"\nنام الجهاز من {datetime.datetime.fromtimestamp(slept[0]):%H:%M} إلى "
                     f"{datetime.datetime.fromtimestamp(slept[1]):%H:%M} — كان الرابط متوقفاً، وعاد وحده بعد الاستيقاظ")
-        if live is not None and live.get("modern_standby"):
-            note += ("\nهذا الجهاز يدخل «السكون الحديث» إذا انطفأت شاشته — فالشاشة تبقى مضاءة ما دام البرنامج مفتوحاً "
-                     "(لإطفائها أغلق الغطاء)")
+        if live is not None and live.get("modern_standby") and not live.get("aoac_override"):
+            note += ("\nهذا الجهاز «سكونٌ حديث»: انطفاء شاشته يُنيمه فيتوقف الرابط — على الجهاز نافذة «🔓 السماح»: يُضغط مرةً "
+                     "ثم يُعاد تشغيل الجهاز، فتنطفئ الشاشة والرابط يعمل")
+        elif live is not None and live.get("modern_standby"):
+            note += "\n⏳ ضُبط الجهاز لتنطفئ شاشته والرابط يعمل — يلزم إعادة تشغيله مرة"
         add(ok_, "الجهاز لا ينام (غطاء اللابتوب)",
             ("عند توصيل الشاحن: إغلاق الغطاء لا يفعل شيئاً، ولا نوم ولا إسبات — أغلق الغطاء والرابط يعمل" if ok_ else
              "إغلاق الغطاء (أو ترك الجهاز) ينيمه فيتوقف الرابط — اضغط «💤 امنع النوم» مرة واحدة (قد يطلب ويندوز إذنك: "
              "اضغط نعم)") + note, None if ok_ else "power")
         if live_on_battery():
-            add(False, "الشاحن موصول", "اللابتوب على البطارية: إغلاق الغطاء عليها ينيمه حمايةً للبطارية — صِل الشاحن "
-                "وأبقِه موصولاً")
+            add(False, "الشاحن موصول", "اللابتوب على البطارية: الجهاز طبيعي — ينام كعادته حمايةً للبطارية فيتوقف الرابط "
+                "حتى الشحن والاستيقاظ — صِل الشاحن وأبقِه موصولاً")
 
     LIVE_CHECK_ACTIONS = {"start": "▶️ شغّل الآن", "install": "⬇️ ثبّت الآن", "login": "🔑 سجّل الدخول",
                           "enable": "✅ فعّل الآن", "relay": "🔄 أعد المحاولة", "sync": "📤 أرسل الآن",

@@ -126,37 +126,44 @@ assert linux["live_power_request"](True, display=True) == ()
 print("✔ طلب طاقة رسمي باسم البرنامج: النظام يعمل، والبرنامج لا يُجمَّد، والشاشة مضاءة عند الحاجة — ويُلغى بالإيقاف")
 
 # ═══ ٣) التطبيق في البرنامج ═══
+BATT = [None]
 ns = {"sys": WIN, "live_keep_awake": lambda on, display=False: CALLS.append(("awake", on, display)),
-      "live_power_request": lambda on, display=False: (CALLS.append(("req", on, display)), (1, 3))[1]}
+      "live_power_request": lambda on, display=False: (CALLS.append(("req", on, display)), (1, 3))[1],
+      "live_on_battery": lambda: BATT[0]}
 exec("class A:\n" + textwrap.indent(member("live_awake_apply"), "    "), ns)
 a = ns["A"]()
 a._live = {"server": object()}
 CALLS.clear()
-assert a.live_awake_apply(None) is True and a._live["display_on"], "قبل معرفة نوع الجهاز: الشاشة مضاءة (الأسلم للرابط)"
-assert a.live_awake_apply(False) is False and not a._live["display_on"], "جهازٌ عادي: الشاشة تنطفئ والنظام يعمل"
-assert a.live_awake_apply(True) is True and a._live["modern_standby"] is True
-assert CALLS == [("awake", True, True), ("req", True, True), ("awake", True, False), ("req", True, False),
-                 ("awake", True, True), ("req", True, True)]
+# (2.04) الشاشة تنطفئ طبيعياً دائماً (لا ES_DISPLAY_REQUIRED) — والطلب على الشاحن وحده
+assert a.live_awake_apply(None) is True and a._live["display_on"] is False, "الشاحن (أو جهاز مكتبي): لا نوم، والشاشة طبيعية"
+assert a.live_awake_apply(True) is True and a._live["modern_standby"] is True and not a._live["display_on"]
+BATT[0] = True
+assert a.live_awake_apply(None) is False and a._live["awake_ac"] is False, "البطارية: يُلغى الطلب — الجهاز طبيعي"
+assert CALLS == [("awake", True, False), ("req", True, False), ("awake", True, False), ("req", True, False),
+                 ("awake", False, False), ("req", False, False)]
+BATT[0] = None
 a._live = {}
 assert a.live_awake_apply(True) is None, "الرابط لا يعمل: لا شيء"
 start = member("start_live_view")
-assert "self.live_awake_apply(None)" in start and "tk_background(self, live_modern_standby, self.live_awake_apply)" in start
+assert "self.live_awake_apply(None)" in start and "tk_background(self, live_standby_probe, self.live_standby_done)" in start
 assert "live_power_request(False)" in member("stop_live_view")
-assert 'live_keep_awake(True, display=bool(live.get("display_on")))' in member("live_auto_tick"), "يُؤكَّد كل دقيقة"
+tick = member("live_auto_tick")
+assert "on_ac = live_on_battery() is not True" in tick and "live_keep_awake(on_ac)" in tick, "يُؤكَّد كل دقيقة ويتبع الشاحن"
+assert "display=True" not in src.split("def live_awake_apply")[1].split("def live_power_auto")[0], "لا شاشة مضاءة"
 fix = ast.get_source_segment(src, next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "live_power_fix"))
 assert "*_PWR_WIFI" in fix, "والواي فاي «أقصى أداء»"
 print("✔ مع الرابط: الطلب فوراً ثم نوع الجهاز (الشاشة على السكون الحديث وحده)، ويُؤكَّد كل دقيقة، ويُلغى بالإيقاف")
 
 # ═══ ٤) «السماح» على الجهاز، وما يراه المدير ═══
 notice = member("live_awake_notice")
-assert "self.LIVE_AWAKE_NOTICE_PREF" in notice and "if not force and power_ok and load_ui_prefs().get(" in notice, \
-    "مرةً واحدة على الجهاز إن ضُبط كل شيء"
-assert "🔓 السماح" in notice and "live_power_fix(elevate=True)" in notice and "if not power_ok:" in notice, \
+assert "self.LIVE_AWAKE_NOTICE_PREF" in notice and \
+    "if not force and power_ok and not standby_needed and load_ui_prefs().get(" in notice, "مرةً واحدة إن ضُبط كل شيء"
+assert "🔓 السماح" in notice and "live_power_fix(elevate=True)" in notice and "if not good:" in notice, \
     "وإن لم يسمح ويندوز: زر «🔓 السماح» يطلب إذنه"
-assert "إغلاق غطاء اللابتوب لا ينيمه" in notice and "الشاشة تبقى مضاءة" in notice
+assert "الشاشة تنطفئ طبيعياً" in notice and "الشاشة تبقى مضاءة" not in notice
 assert "self.live_awake_notice(ok_)" in member("live_power_auto")
 summary = member("live_state_summary")
-assert "الشاشة مضاءة (سكونٌ حديث)" in summary
-assert "السكون الحديث" in member("live_check_power")
-print("✔ على الجهاز نافذة «السماح» بما فُعّل (وزر «🔓 السماح» إن احتاج ويندوز إذنه)، والمدير يرى حال الشاشة")
+assert "سكونٌ حديث: انطفاء الشاشة يوقف الرابط" in summary and "الشاشة مضاءة" not in summary
+assert "سكونٌ حديث" in member("live_check_power")
+print("✔ على الجهاز نافذة «السماح» بما فُعّل (وزر «🔓 السماح» إن احتاج ويندوز إذنه)، والمدير يرى حال الجهاز")
 print("✔ الرابط والشاشة مطفأة 2.00.1 سليم")

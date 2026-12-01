@@ -32,7 +32,7 @@ def make(names, extra="", env=None):
 AWAKE = []
 WAKE = []
 env = {"time": _time, "sys": sys, "datetime": __import__("datetime"), "log_cloud_error": lambda *a: None,
-       "live_wake_arm": lambda: WAKE.append("arm") or True,
+       "live_wake_arm": lambda: WAKE.append("arm") or True, "live_on_battery": lambda: None,
        "tk_background": lambda w, work, done: done(work()),
        "live_keep_awake": lambda on, display=False: AWAKE.append((on, display))}     # (2.00.1) يُؤكَّد كل دقيقة
 A, _ = make(("live_always_on", "live_pinned", "live_enabled_pref"), extra='''
@@ -159,8 +159,9 @@ assert c.calls == ["start", "sync", "power", "install", "relay", "login"], \
 print("✔ الفحص في الخلفية بلا نافذة: نتيجته للمدير، ويُصلح وحده (الوسيط، الإرسال، الطاقة، التثبيت مرة، صفحة الدخول)")
 
 # ═══ ٤) الطاقة ═══
-pw = src[src.index("_PWR_DC_SETTINGS = "):][:80]
-assert '("SUB_BUTTONS", "LIDACTION")' in pw
+pw = src[src.index("_PWR_DC_SETTINGS = "):][:300]
+assert pw.startswith("_PWR_DC_SETTINGS = ()") and '_PWR_DC_RESTORE = (("SUB_BUTTONS", "LIDACTION", "1"),)' in pw, \
+    "(2.04) البطارية طبيعية: الغطاء عليها «سكون» (يُعاد مرةً) — لا يُفرض عليها شيء"
 fix = ast.get_source_segment(src, next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "live_power_fix"))
 assert '"/setdcvalueindex"' in fix and "if not elevate:" in fix and fix.index("if not elevate:") < fix.index('"runas"')
 auto = member("live_power_auto")
