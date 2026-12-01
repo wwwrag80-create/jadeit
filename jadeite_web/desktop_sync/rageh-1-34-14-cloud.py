@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.03.0"
+APP_VERSION = "2.03.1"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -12914,6 +12914,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 border_width=1, border_color=(UI["line"], "#3A434F"), text_color=(UI["ink"], "#E6EDF3"),
                 hover_color=(UI["surface_alt"], "#232A33"), command=self.undo_last_action)
             btn_global_undo.pack(side="right", padx=4, pady=6)
+            self._btn_global_undo = btn_global_undo
             self.register_undo_button(btn_global_undo, compact=True)
             HoverTip(btn_global_undo, "تراجع خطوة بخطوة (Ctrl+Z) عن آخر إضافة أو تعديل أو حذف أو إقفال — آخر ٥٠ خطوة")
 
@@ -13017,6 +13018,38 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             # المدير يستبدله بـ«تحديث من العميل» (نسخه الاحتياطية نسخ لمرآة مؤقتة لا أكثر)
             ctk.CTkButton(status_btns, text="☁️ النسخ الاحتياطي", font=(UI_FONT, 12, "bold"), width=125, height=28,
                           fg_color="#555555", hover_color="#333333", command=self.open_backup_manager).pack(side="left", padx=3)
+
+        # (2.04) الشريط العلوي يلتفّ: الرصيدان ثم الأدوات ثم التراجع ثم الفترة (السنة والشهر وإقفالها) ثم خانة الحالة —
+        # وما لا يتسع ينزل لسطرٍ ثانٍ بدل أن يُقصّ خارج الشاشة (كانت الفترة وخانة الحالة تختفيان على اللابتوب)
+        status_box._flow_side = "left"
+        status_parts = (self.lbl_edit_status, self.lbl_cloud_sync, self.lbl_period_warning, status_btns)
+        status_state = {"horizontal": False, "need": 0}
+
+        def status_layout(horizontal):
+            """خانة الحالة: عموديةٌ بجانب غيرها، وشريطٌ أفقيٌّ رفيع إن كانت وحدها في سطرها"""
+            if status_state["horizontal"] == horizontal:
+                return
+            status_state["horizontal"] = horizontal
+            for w in status_parts:
+                w.pack_forget()
+            if horizontal:
+                for w in status_parts[:3]:
+                    w.pack(side="right", padx=8, pady=5)
+                status_btns.pack(side="left", padx=8, pady=4)
+            else:
+                self.lbl_edit_status.pack(padx=10, pady=(7, 0))
+                self.lbl_cloud_sync.pack(padx=10)
+                self.lbl_period_warning.pack(padx=10)
+                status_btns.pack(padx=8, pady=(3, 7))
+
+        def status_need():
+            # عرضها العمودي ثابتاً للرصف (لا يتأرجح الرصف بين الشكلين)
+            if not status_state["horizontal"]:
+                status_state["need"] = status_box.winfo_reqwidth()
+            return status_state["need"]
+        status_box._flow_alone, status_box._flow_need = status_layout, status_need
+        self.flow_wrap(top_frame, [treasury_display_frame, tools_col, getattr(self, "_btn_global_undo", None),
+                                   period_column, status_box], padx=6, pady=3)
 
         self.main_shell = ctk.CTkFrame(self.content_area, fg_color="transparent")
         self.main_shell.pack(fill="both", expand=True, padx=10, pady=(0, 6))
@@ -18291,6 +18324,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                                  **BUTTON_STYLES["secondary"])
         btn_perf.pack(side="left", padx=5, pady=6)
         HoverTip(btn_perf, "نسبة الفاقد إلى الإنتاج بالألف لكل عامل وفترة، واتجاهها")
+        # (2.04) أزرار الشريط تلتفّ لسطرٍ ثانٍ إن ضاق العرض — لا زرّ يُقصّ («📊 أداء العمال» كان يُقصّ على اللابتوب)
+        self.flow_wrap(header_bar, list(header_bar.winfo_children()), side="left", padx=5, pady=4)
         HoverTip(btn_close_khayas, "يُرحّل الخياس الفعلي للقسم المعروض إلى حساب فاقده بقيد يومي (قابل للتراجع)")
 
         # صف مستقل كامل العرض لتبويبات/أزرار الصناديق، حتى يتسع لأي عدد صناديق تُضاف مستقبلاً دون ازدحام
@@ -18600,6 +18635,67 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             if sum(max(widths[i] for i in range(c, n, cols)) + gap for c in range(cols)) <= bar_width:
                 return cols
         return 1
+
+    def flow_wrap(self, container, blocks, side="right", padx=4, pady=3, inset=18):
+        """(2.04) صفٌّ يلتفّ: كتله بترتيبها (من اليمين، أو من اليسار side="left")، وما لا يتسع في السطر ينزل لسطرٍ ثانٍ —
+        فلا زرّ يُقصّ أو يختفي خارج الشاشة مهما صغرت (لابتوب ١٣٦٦ بتكبير ١٢٥٪). كتلةٌ لها _flow_side تُرصف بجهتها في
+        سطرها (خانة الحالة يساراً). يرجع دالة إعادة الرصف (تُستدعى وحدها عند تغيّر العرض)"""
+        rows, state = [], {"w": None, "job": None, "sig": None}
+
+        def row(i):
+            while len(rows) <= i:
+                rows.append(ctk.CTkFrame(container, fg_color="transparent"))
+            return rows[i]
+
+        def reflow(force=False):
+            state["job"] = None
+            try:
+                width = container.winfo_width() - inset
+            except tk.TclError:
+                return None
+            if width <= 60:
+                return None
+            items = [b for b in blocks if b is not None and b.winfo_exists()]
+            plan, used, r = [], 0, 0
+            for b in items:
+                measure = getattr(b, "_flow_need", None)
+                need = (measure() if callable(measure) else b.winfo_reqwidth()) + 2 * padx
+                if used and used + need > width:
+                    r, used = r + 1, 0
+                plan.append((b, r))
+                used += need
+            per_row = {}
+            for _b, i in plan:
+                per_row[i] = per_row.get(i, 0) + 1
+            for b, i in plan:
+                alone = getattr(b, "_flow_alone", None)
+                if callable(alone):
+                    alone(per_row[i] == 1)          # كتلةٌ وحدها في سطرها تُرصف أفقياً (شريطٌ رفيع)
+            sig = tuple((str(b), i) for b, i in plan)
+            if not force and sig == state["sig"] and state["w"] == width:
+                return r + 1
+            state["w"], state["sig"] = width, sig
+            for b in items:
+                b.pack_forget()
+            for f in rows:
+                f.pack_forget()
+            for i in range(r + 1):
+                row(i).pack(side="top", fill="x")
+            for b, i in plan:
+                b.pack(in_=rows[i], side=getattr(b, "_flow_side", side), padx=padx, pady=pady)
+                tk.Misc.tkraise(b)                  # فوق إطار السطر (أُنشئ بعدها)
+            return r + 1
+
+        def schedule(_e=None):
+            if state["job"] is None:
+                try:
+                    state["job"] = container.after_idle(reflow)
+                except tk.TclError:
+                    pass
+        tk.Misc.bind(container, "<Configure>", schedule, "+")
+        container._flow_reflow, container._flow_rows = reflow, rows      # للاختبار
+        schedule()
+        return reflow
 
     def layout_khayas_category_buttons(self, _event=None):
         """يرصف أزرار الأقسام في شبكة من اليمين لليسار، وتلتفّ لسطر جديد عند امتلاء العرض"""
