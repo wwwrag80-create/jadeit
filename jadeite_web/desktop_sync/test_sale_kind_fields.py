@@ -63,7 +63,7 @@ sites = {
     "refresh_pending_sales_table": ('standing = sale_standing_weight(num(row, "ذهب"), num(row, "فصوص"), num(row, "أحجار"))',
                                     'bound = sale_bound_weight(num(row, "ذهب"), num(row, "فصوص"), num(row, "أحجار بعد الخصم"))'),
     "edit_pending_sale_row": ('standing = sale_standing_weight(read("ذهب"), read("فصوص"), read("أحجار"))',
-                              'bound = sale_bound_weight(read("ذهب"), read("فصوص"), disc)'),
+                              'bound = sale_bound_weight(read("ذهب"), read("فصوص"), disc_value())'),
     "sales_summary_rows": ('"الوزن القائم": sale_standing_weight(gold, gems, stones)',
                            '"الوزن المقيد": sale_bound_weight(gold, gems, stones_disc)'),
     "sale_ticket_data": ("bound = sale_bound_weight(gold, gems, stones_after)",

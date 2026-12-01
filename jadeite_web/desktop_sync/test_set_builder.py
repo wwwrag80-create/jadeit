@@ -83,7 +83,8 @@ MEMBERS = ("_SET_DIGITS", "ASSEMBLER_KHAYAS_STATUSES", "SALE_TYPES", "POLISH_BEF
            "ASSEMBLED", "PARTS", "READY_SETS", "SB_PART_FIELDS", "SB_KIND_FIELDS", "TREASURY_KINDS", "invoices_by_period",
            "treasury_kind_of", "treasury_kind_breakdown", "sub_balance_lines", "POLISH1_SADAYA",
            "treasury_set_context", "sb_kind_mark", "sb_split_exit", "treasury_kind_moves", "sb_set_kind_mark",
-           "sb_p2_after_split", "ROW_EDIT_FIELDS", "POLISH_MOVE_TYPES", "set_worker_groups", "set_stage_history",
+           "sb_p2_after_split", "ROW_EDIT_FIELDS", "POLISH_MOVE_TYPES", "set_worker_groups", "set_stage_history", "set_manufacturer_names", "pct_text", "SALE_KIND_DERIVED",
+           "sale_kind_derived", "current_sale_kind",
            "get_operation_datetime",
            "SB_DISMISSED_KEY", "sb_dismissed", "sb_set_dismissed", "_sb_undo_setting")
 ns = {"sqlite3": sqlite3, "json": json, "datetime": datetime, "messagebox": mb, "log_cloud_error": lambda *a: None,
@@ -388,9 +389,19 @@ for attr, _k in a.SB_SALE_FIELDS:
 a.sale_khayas = Entry("0.3")
 a.sale_discount_pct = Entry("30%")
 a.sale_discount_pct.set = lambda t: setattr(a.sale_discount_pct, "text", t)
+
+
+def _auto_disc():
+    a.sale_stones_discount.delete(0, "end")
+    a.sale_stones_discount.insert(0, f"{round(float(a.sale_stones.get()) * 0.30, 2)}")
+
+
+a._auto_compute_stones_discount = _auto_disc
 text = a.autofill_sale_from_build(S)
-assert a.sale_discount_pct.get() == "80%", "نسبة خصم الأحجار في المبيعات = نسبة القالب (لا يعيد «إضافة» حسابها بغيرها)"
-assert [getattr(a, attr).get() for attr, _k in a.SB_SALE_FIELDS] == ["51.8", "2", "1.5", "0.5", "1.2", "0.6", "0.3"]
+assert a.sale_discount_pct.get() == "30%", "(2.02) النسبة المختارة ثابتة: لا يغيّرها القالب (كانت تصير 80% وحدها)"
+assert [getattr(a, attr).get() for attr, _k in a.SB_SALE_FIELDS] == ["51.8", "2", "1.5", "0.5", "0.45", "0.6", "0.3"], \
+    "وبعد الخصم = أحجار القالب × النسبة المختارة"
+assert "نسبة خصم الأحجار في القالب 80% والمعتمد النسبة المختارة 30%" in text, "ويُنبَّه إلى نسبة القالب المختلفة"
 assert a.sale_khayas.get() == "0.3" and "من القالب (مُرحَّل منه" in text and a._polish_set_fetched == S, \
     "1.82: خانة خياس بوليش 2 في المبيعات تُظهر خياس القالب (مُرحَّل منه — لا يُرحَّل ثانية)"
 a.sale_gold.text = "51.9"                       # تعديلٌ يدوي بعد الملء
@@ -587,7 +598,7 @@ assert set(keys) - pieces == set(paper.SB_CELL_KINDS) | {"set_no"}, set(keys) ^ 
 assert len(pieces) == a.SB_PIECE_ROWS * len(a.SB_PIECE_COLS) == 90
 calcs = {el[1] for el in spec if el[0] == "calc"}
 assert calcs == {"p1_khayas", "asm_khayas", "weight_after", "total", "p2_khayas", "final", "minus_gems", "minus_stones",
-                 "minus_diamond", "net", "net2", "gems2", "stones_disc", "bound", "pct2"}, calcs
+                 "minus_diamond", "net", "net2", "gems2", "stones_disc", "bound", "pct2", "mfg_name"}, calcs
 titles = {el[3] for el in spec if el[0] == "text"}
 assert {"مصنع جاديت", "NO:", "التصنيع", "البوليش", "التركيب", "بوليش 2", "الوزن النهائي", "الاجمالي", "الأجمالي",
         "اسم العميل:", "رقم الموديل:", ":NAME", ":DATE", "اسم المركب:", "النوع:", "الوزن بعد", "السلسال",

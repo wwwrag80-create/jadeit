@@ -116,6 +116,7 @@ fake.sb_load = lambda k: None          # رقمٌ لم يُبنَ في «قال�
 fake.set_tracking_values = lambda k: {"polish_before": 33.6, "polish_after": 33.0, "polish_khayas": 0.6,
                                       "asm_before": 33.0, "asm_after": 32.5, "asm_khayas": 0.5, "names": ["سالم"]}
 fake.pdf_logo = lambda: None
+fake.set_manufacturer_names = lambda sn: ""          # (2.02) المصنّع في شريط «التصنيع»
 fake.get_display_label = lambda k: "بوليش 2"
 ns["draw_set_voucher_page"](fake, Canvas(), {"set_number": "88001", "gold": 35.25, "gems": 2.5, "stones": 3.0,
                                              "stones_discount": "0.90", "diamond": 0.4, "khayas": 0.6,

@@ -31,10 +31,12 @@ def body(name):
     return ast.get_source_segment(src, node(name))
 
 
-ns = {"datetime": datetime, "sys": sys, "re": __import__("re"), "IS_ADMIN_BUILD": False}
+ns = {"datetime": datetime, "sys": sys, "re": __import__("re"), "IS_ADMIN_BUILD": False,
+      "SALE_READ_STATUSES": ("ACTIVE", "SETTLED_INOUT", "MEMO")}
 MEMBERS = ["_SET_DIGITS", "_SCANNED_WEIGHT", "normalize_set_number", "scanned_set_number", "TRACE_STATUSES", "JOURNAL_TYPES", "SALE_TYPES",
            "SEARCH_LIMIT", "global_search", "open_account_statement_for", "table_title", "print_tree",
-           "sale_invoice_groups", "_SHORTCUT_DIGITS", "_on_ctrl_number_key", "sale_key_of"]
+           "sale_invoice_groups", "_SHORTCUT_DIGITS", "_on_ctrl_number_key", "sale_key_of", "SALE_NOTE_SEP",
+           "sale_note_of"]
 exec("class Base:\n" + "\n".join(textwrap.indent(member_src(m), "    ") for m in MEMBERS), ns)
 
 
@@ -77,7 +79,8 @@ a.add(8, "عميل", "مبيعات الماس", "3.5", manual="17001", dt="2026-
 r = a.global_search("88001")
 kinds = [(k, v) for k, v, _d, _a in r]
 assert kinds == [("رقم تشغيل", "88001"), ("رقم تشغيل", "188001")], kinds
-assert r[0][2] == "سالم — 2026-09", "تفاصيل أول ظهور للرقم"
+assert r[0][2] == "سالم — 2026-09 · 🧾 مُباع: فاتورة 7001 — الصف -", ("تفاصيل أول ظهور للرقم، وحال بيعه (2.02)", r[0][2])
+assert r[1][2].endswith(" · لم يُبع بعد"), "(2.02) رقمٌ لم يُبع"
 r[0][3]()
 assert a.calls[-1] == ("template", "88001"), "النتيجة تفتح قالب الرقم ومراحله بتعديلها (1.96)"
 assert [v for k, v, _d, _x in a.global_search("٨٨٠٠١") if k == "رقم تشغيل"] == ["88001", "188001"]

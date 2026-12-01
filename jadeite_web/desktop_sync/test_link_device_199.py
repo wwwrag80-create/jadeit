@@ -169,7 +169,13 @@ print("✔ Ctrl+Z على الجهاز لا يعيد صور حركاتٍ عدّل
 # ═══ ٥) فاتورة المبيعات من الرابط ═══
 S, _ = make(("SALE_KIND_DIAMOND", "SALE_KIND_DERIVED", "sale_row_kind_apply", "SALE_ROW_NUM_KEYS",
              "sale_rows_from_form", "_SET_DIGITS", "normalize_set_number",
-             "next_free_sale_row_number", "sale_invoice_note_split"), extra='''
+             "next_free_sale_row_number", "sale_invoice_note_split", "pct_text"), extra='''
+def get_last_discount_percentage(self):
+    return "70"
+
+def discount_pct_choices(self):
+    return ["70", "30"]
+
 def sale_hidden_keys(self, kind=None):
     return ("الماس",) if kind == "ذهب" else ()
 

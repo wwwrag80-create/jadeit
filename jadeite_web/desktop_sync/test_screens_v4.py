@@ -199,8 +199,9 @@ assert settings["last"] == "25"
 d.sale_discount_pct = W("abc")
 d.remember_discount_pct()
 assert settings["last"] == "25"
-assert "self.remember_discount_pct()" in seg("stage_sale_row")
-print("✔ آخر نسبة خصم تُحفظ تلقائياً ولو كُتبت يدوياً (والنص غير الرقمي يُتجاهل)")
+# (2.02) النسبة لا تُكتب يدوياً (تُختار بالنقر وتُحفظ عند الاختيار)، والسطر يُحسب بها دائماً
+assert "round(stones_v * self.sale_discount_ratio(), 2)" in seg("stage_sale_row")
+print("✔ آخر نسبة خصم تُحفظ (والنص غير الرقمي يُتجاهل)، والسطر يُحسب بالنسبة المختارة")
 
 # ═══ ٧) المدير يفتح على فترة عمل العميل ═══
 for admin, saved, expect in ((True, "2026-08", "2026-08"), (True, "", M9), (False, "2026-08", M9)):

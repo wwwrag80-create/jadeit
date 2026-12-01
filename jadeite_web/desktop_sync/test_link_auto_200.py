@@ -30,7 +30,10 @@ def make(names, extra="", env=None):
 
 # ═══ ١) الرابط يعمل دائماً لحساب العميل ═══
 AWAKE = []
+WAKE = []
 env = {"time": _time, "sys": sys, "datetime": __import__("datetime"), "log_cloud_error": lambda *a: None,
+       "live_wake_arm": lambda: WAKE.append("arm") or True,
+       "tk_background": lambda w, work, done: done(work()),
        "live_keep_awake": lambda on, display=False: AWAKE.append((on, display))}     # (2.00.1) يُؤكَّد كل دقيقة
 A, _ = make(("live_always_on", "live_pinned", "live_enabled_pref"), extra='''
 admin_mode = True
@@ -56,7 +59,8 @@ assert "رابط المدير يعمل تلقائياً دائماً" in member(
 print("✔ حساب عميل: الرابط يعمل وحده مع البرنامج وبعد كل تحديث، ولا يُوقف من الجهاز (والمدير والجلسة المحلية كما كانا)")
 
 # ═══ ٢) الدورة كل دقيقة: يُشغَّل إن توقف، والطاقة مرة، والفحص في وقته ═══
-T, _ = make(("live_auto_tick", "LIVE_AUTO_EVERY_MS", "LIVE_AUTO_CHECK_SECS"), extra='''
+T, _ = make(("live_auto_tick", "LIVE_AUTO_EVERY_MS", "LIVE_AUTO_CHECK_SECS", "LIVE_POWER_RECHECK_SECS",
+             "LIVE_WAKE_EVERY_SECS"), extra='''
 def live_always_on(self):
     return self.on
 
@@ -66,8 +70,8 @@ def start_live_view(self, user=False):
         self._live = {"server": object(), "auto_check_at": self.check_at}
     return self.can_start
 
-def live_power_auto(self):
-    self.calls.append("power")
+def live_power_auto(self, elevate=True):
+    self.calls.append("power" if elevate else "power-recheck")
 
 def live_auto_check(self):
     self.calls.append("check")
@@ -85,14 +89,20 @@ t.check_at = _time.time()
 t.live_auto_tick()
 assert t.calls == ["start", "start", "power"], "شُغّل: الطاقة مرة، ولا فحص قبل وقته"
 t.live_auto_tick()
-assert t.calls == ["start", "start", "power"], "يعمل: لا تشغيل ولا طاقة مرةً ثانية"
+assert t.calls == ["start", "start", "power"], "يعمل: لا تشغيل ولا طاقة مرةً ثانية (قبل ١٥ دقيقة)"
+assert WAKE == ["arm"] and t._live.get("wake_ok") is True, "(2.02) ومهمة الإيقاظ مرة (ثم كل ٥ دقائق)"
+t._live_auto["power_at"] -= 901
+t._live_auto["wake_at"] -= 301
+t.live_auto_tick()
+assert t.calls[-1] == "power-recheck" and WAKE == ["arm", "arm"], "(2.02) كل ١٥ دقيقة تُراجع الطاقة بلا إذن، والإيقاظ يتقدّم"
+del t.calls[-1]
 t._live["auto_check_at"] = _time.time() - 601
 t.live_auto_tick()
-assert t.calls[-1] == "check" and len(t.scheduled) == 4, "حان وقت الفحص (١٠ دقائق)"
+assert t.calls[-1] == "check" and len(t.scheduled) == 5, "حان وقت الفحص (١٠ دقائق)"
 assert AWAKE and all(a == (True, False) for a in AWAKE), "ومنع السكون يُؤكَّد في كل دورةٍ والرابط يعمل"
 t.on = False
 t.live_auto_tick()
-assert len(t.scheduled) == 4, "ليس حساب عميل: تتوقف الدورة"
+assert len(t.scheduled) == 5, "ليس حساب عميل: تتوقف الدورة"
 start = member("start_live_view")
 assert '"auto_check_at": time.time() - self.LIVE_AUTO_CHECK_SECS + self.LIVE_AUTO_FIRST_SECS' in start, \
     "أول فحصٍ بعد التشغيل بدقيقة وربع (بعد أن يجهّز الوسيط)"
@@ -119,8 +129,8 @@ def live_start_relay(self):
 def live_sync_async(self, url=None, then=None):
     self.calls.append("sync")
 
-def live_power_auto(self):
-    self.calls.append("power")
+def live_power_auto(self, elevate=True):
+    self.calls.append("power" if elevate else "power-recheck")
 
 def install_live_tool(self, provider, done=None):
     self.calls.append("install")
@@ -154,7 +164,8 @@ assert '("SUB_BUTTONS", "LIDACTION")' in pw
 fix = ast.get_source_segment(src, next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "live_power_fix"))
 assert '"/setdcvalueindex"' in fix and "if not elevate:" in fix and fix.index("if not elevate:") < fix.index('"runas"')
 auto = member("live_power_auto")
-assert "live_power_ok(live_power_read())" in auto and "live_power_fix(elevate=True)" in auto
+assert "live_power_ok(live_power_read())" in auto and "live_power_fix(elevate=elevate)" in auto
+assert "if elevate:" in auto and "self.live_awake_notice(ok_)" in auto, "(2.02) المراجعة الدورية بلا إذن ولا نافذة"
 print("✔ الطاقة وحدها: الغطاء «لا شيء» على الشاحن والبطارية، بلا إذنٍ أولاً ثم إذن ويندوز مرة إن لزم")
 
 # ═══ ٥) «الرصيد» في كاستنج الرابط ═══

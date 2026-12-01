@@ -53,6 +53,7 @@ ns = {"sqlite3": sqlite3, "json": __import__("json"), "datetime": __import__("da
       "IS_ADMIN_BUILD": False,
       "KHAYAS_MARK_POLISH": module_value("KHAYAS_MARK_POLISH")}
 exec("class Base:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in MEMBERS), ns)
+ns["Base"].set_manufacturer_names = lambda self, sn: ""      # (2.02) المصنّع في شريط «التصنيع»
 for _fn in ("sale_standing_weight", "sale_bound_weight"):     # الوزنان بلا الماس (1.93)
     _n = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == _fn)
     exec(ast.get_source_segment(src, _n), ns)

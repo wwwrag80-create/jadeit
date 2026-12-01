@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.01.0"
+APP_VERSION = "2.02.0"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -4960,6 +4960,62 @@ _PWR_DC_SETTINGS = (("SUB_BUTTONS", "LIDACTION"),)
 # يوجد على الجهاز فلا يدخل في «ضُبطت الطاقة»
 _PWR_WIFI = ("19cbb8fa-5279-450e-9fac-8a3d5fedd0c1", "12bbebe6-58d6-4636-95bb-3217ef867c1a")
 _PWR_HEX_RE = re.compile(r"0x([0-9a-fA-F]{8})")
+# (2.02) على الشاحن: «مؤقتات الإيقاظ» مفعّلة (ليوقظ ويندوز الجهاز إن نام فيعود الرابط — live_wake_arm)، و«الاتصال بالشبكة
+# في السكون الحديث» مفعّل — أفضل جهد (قد لا يوجد الإعداد على الجهاز)، والبطارية كما هي (لا إيقاظ في الحقيبة)
+_PWR_AC_EXTRAS = (("SUB_SLEEP", "bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d", "1"),
+                  ("fea3413e-7e05-4911-9a71-700331f1c294", "f15576e8-98b7-4186-b944-eafa664402d9", "1"))
+
+
+def live_power_extras_cmds():
+    return ([["powercfg", "/setacvalueindex", "SCHEME_CURRENT", sub, key, val] for sub, key, val in _PWR_AC_EXTRAS]
+            + [["powercfg", "/setactive", "SCHEME_CURRENT"]])
+
+
+# (2.02) إن نام الجهاز رغم كل شيء (زر النوم، أو أعاد أحدٌ ضبط الغطاء): مهمةٌ في «جدولة المهام» تُوقظه — موعدها يتقدّم
+# دائماً ما دام البرنامج يعمل (كل ٥ دقائق إلى ما بعد ١٠ دقائق) فلا تعمل والجهاز مستيقظ، وإذا نام فات موعدها فيوقظه ويندوز
+# (على الشاحن) ويعود الرابط وحده. مرةٌ واحدة لا تتكرر، وتُحذف بإغلاق البرنامج
+LIVE_WAKE_TASK = "JadeiteLinkWake"
+LIVE_WAKE_AFTER_MIN = 10
+
+
+def live_wake_task_xml(start):
+    """مهمة الإيقاظ (XML جدولة المهام): مرة واحدة عند start، توقظ الجهاز لتعمل، ولا تفعل شيئاً (cmd /c exit)"""
+    return ('<?xml version="1.0" encoding="UTF-16"?>\n'
+            '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
+            '  <RegistrationInfo><Description>Jadeite: wakes this device so the manager link keeps running'
+            '</Description></RegistrationInfo>\n'
+            f'  <Triggers><TimeTrigger><StartBoundary>{start:%Y-%m-%dT%H:%M:%S}</StartBoundary>'
+            '<Enabled>true</Enabled></TimeTrigger></Triggers>\n'
+            '  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType>'
+            '<RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\n'
+            '  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>'
+            '<DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>'
+            '<StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><StartWhenAvailable>false</StartWhenAvailable>'
+            '<WakeToRun>true</WakeToRun><ExecutionTimeLimit>PT1M</ExecutionTimeLimit><Hidden>true</Hidden>'
+            '<Enabled>true</Enabled></Settings>\n'
+            '  <Actions Context="Author"><Exec><Command>cmd.exe</Command><Arguments>/c exit 0</Arguments></Exec>'
+            '</Actions>\n</Task>\n')
+
+
+def live_wake_arm(minutes=LIVE_WAKE_AFTER_MIN, now=None, folder=None):
+    """(ويندوز — خيط خلفي) يقدّم موعد مهمة الإيقاظ إلى ما بعد minutes دقيقة — True إن سُجّلت"""
+    if not sys.platform.startswith("win"):
+        return False
+    start = (now or datetime.datetime.now()) + datetime.timedelta(minutes=minutes)
+    path = os.path.join(folder or os.environ.get("TEMP") or os.path.expanduser("~"), "jadeite_link_wake.xml")
+    try:
+        with open(path, "w", encoding="utf-16") as f:
+            f.write(live_wake_task_xml(start))
+    except OSError:
+        return False
+    code, _out = live_run_capture(["schtasks", "/Create", "/TN", LIVE_WAKE_TASK, "/XML", path, "/F"], timeout=20)
+    return code == 0
+
+
+def live_wake_disarm():
+    """مهمة الإيقاظ تُحذف (إغلاق البرنامج: لا رابط يُوقَظ له)"""
+    if sys.platform.startswith("win"):
+        live_run_capture(["schtasks", "/Delete", "/TN", LIVE_WAKE_TASK, "/F"], timeout=10)
 
 
 def live_power_read():
@@ -4994,7 +5050,7 @@ def live_power_fix(wait=60, elevate=True):
     cmds = [["powercfg", "/setacvalueindex", "SCHEME_CURRENT", sub, key, "0"] for sub, key in _PWR_SETTINGS]
     cmds += [["powercfg", "/setdcvalueindex", "SCHEME_CURRENT", sub, key, "0"] for sub, key in _PWR_DC_SETTINGS]
     cmds += [["powercfg", f"/set{side}valueindex", "SCHEME_CURRENT", *_PWR_WIFI, "0"] for side in ("ac", "dc")]
-    cmds.append(["powercfg", "/setactive", "SCHEME_CURRENT"])
+    cmds += live_power_extras_cmds()
     for cmd in cmds:
         live_run_capture(cmd, timeout=15)
     if live_power_ok(live_power_read()):
@@ -7594,6 +7650,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         except Exception:
             pass
         try:
+            live_wake_disarm()                # (2.02) لا إيقاظ للجهاز والبرنامج مغلق
+        except Exception:
+            pass
+        try:
             if getattr(self, 'gold_watcher', None):
                 self.gold_watcher.stop()
         except Exception:
@@ -9869,6 +9929,135 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if label not in self.categories.get("نسب_خصم_احجار", []):
             self.categories.setdefault("نسب_خصم_احجار", []).append(label)
             self.save_name_to_db(label, "نسب_خصم_احجار")
+
+    # (2.02) نسبة خصم الأحجار ثابتة: لا تُكتب يدوياً أبداً — تُختار بالنقر من النسب (الأحدث أولاً) أو «➕ إضافة نسبة…»،
+    # ولا يغيّرها شيءٌ وحده (قالب رقم التشغيل ولا سطرٌ محمّل)
+    ADD_PCT_LABEL = "➕ إضافة نسبة…"
+    RECENT_PCTS_SETTING = "recent_discount_pcts"
+
+    @staticmethod
+    def pct_text(value):
+        """النسبة نصاً بلا أصفار ولا علامة: 40 ← «40»، «40.50%» ← «40.5»؛ وغير الرقم ← «»"""
+        try:
+            v = round(float(str(value).replace("%", "").replace("٫", ".").strip()), 2)
+        except (TypeError, ValueError):
+            return ""
+        return f"{v:g}" if v == v and 0 <= v <= 100 else ""
+
+    def recent_discount_pcts(self):
+        try:
+            recent = json.loads(self.get_setting(self.RECENT_PCTS_SETTING, "[]") or "[]")
+        except (TypeError, ValueError):
+            recent = []
+        return [p for p in (self.pct_text(x) for x in recent if not isinstance(x, (list, dict))) if p]
+
+    def discount_pct_choices(self):
+        """النسب المحفوظة، الأحدث استخداماً أولاً"""
+        saved = [p for p in (self.pct_text(x) for x in self.get_discount_percentages()) if p]
+        out = []
+        for p in self.recent_discount_pcts() + saved:
+            if p in saved and p not in out:
+                out.append(p)
+        return out or ["30"]
+
+    def note_recent_pct(self, pct):
+        p = self.pct_text(pct)
+        if p:
+            recent = [p] + [x for x in self.recent_discount_pcts() if x != p]
+            self.set_setting(self.RECENT_PCTS_SETTING, json.dumps(recent[:12]))
+
+    def discount_pct_menu(self):
+        return [f"{p}%" for p in self.discount_pct_choices()] + [self.ADD_PCT_LABEL]
+
+    def sale_row_pct(self, row):
+        """نسبة خصم سطر بيع كما سُجّل (نصاً): النسبة المحفوظة التي تعطي «الأحجار بعد الخصم» نفسها بالتقريب، وإلا القسمة
+        نفسها؛ و«» إن لم تكن فيه أحجار"""
+        try:
+            raw = float(row.get("أحجار") or 0)
+            disc = float(row.get("أحجار بعد الخصم") or 0)
+        except (TypeError, ValueError, AttributeError):
+            return ""
+        if raw <= 0:
+            return ""
+        for p in self.discount_pct_choices():
+            if round(raw * float(p) / 100, 2) == round(disc, 2):
+                return p
+        return self.pct_text(disc / raw * 100)
+
+    def make_discount_pct_picker(self, parent, initial, on_pick, width=80, height=34, font_size=13, dialog_parent=None):
+        """(2.02) خانة نسبة الخصم للقراءة فقط: النقر في أي موضعٍ منها يفتح النسب (الأحدث أولاً) و«➕ إضافة نسبة…»؛
+        on_pick(النسبة نصاً) عند الاختيار. box.show_pct(نص) يعرض نسبةً بلا استدعاء on_pick"""
+        box = ctk.CTkComboBox(parent, values=self.discount_pct_menu(), state="readonly", justify="center",
+                              width=width, height=height, font=(UI_FONT, font_size, "bold"))
+        state = {"cur": f"{self.pct_text(initial) or '30'}%"}
+
+        def show(text):
+            p = self.pct_text(text)
+            state["cur"] = f"{p}%" if p else ""
+            box.set(state["cur"])
+
+        def added(p):
+            show(p)
+            box.configure(values=self.discount_pct_menu())
+            on_pick(self.pct_text(p))
+
+        def picked(choice):
+            if choice == self.ADD_PCT_LABEL:
+                box.set(state["cur"])
+                self.open_add_discount_pct_dialog(on_added=added, parent=dialog_parent)
+                return
+            p = self.pct_text(choice)
+            if not p:
+                box.set(state["cur"])
+                return
+            show(p)
+            self.note_recent_pct(p)
+            box.configure(values=self.discount_pct_menu())
+            on_pick(p)
+        box.configure(command=picked)
+        show(state["cur"])
+
+        def open_menu(e=None):
+            # القائمة محدّثة عند كل نقرة: نسبةٌ أُضيفت من نافذةٍ أخرى، والأحدث استخداماً أولاً
+            try:
+                box.configure(values=self.discount_pct_menu())
+                box._clicked(e)
+            except Exception:
+                pass
+            return "break"
+        try:
+            box._entry.bind("<Button-1>", open_menu)
+            for tag in ("right_parts", "dropdown_arrow"):
+                box._canvas.tag_bind(tag, "<Button-1>", open_menu)
+        except Exception:
+            pass
+        box.show_pct, box.pick_pct = show, picked
+        HoverTip(box, "نسبة خصم الأحجار ثابتة لا تُكتب: انقرها لتختار من النسب الأخيرة أو «➕ إضافة نسبة…»")
+        return box
+
+    # الخانة المحسوبة (2.02): مفاتيح التنقل وحدها — لا كتابة ولا لصق ولا حذف باليد
+    _NAV_KEYSYMS = frozenset(("Return", "KP_Enter", "Tab", "ISO_Left_Tab", "Left", "Right", "Up", "Down", "Home",
+                              "End", "Escape", "Prior", "Next", "Shift_L", "Shift_R", "Control_L", "Control_R",
+                              "Alt_L", "Alt_R"))
+
+    def lock_entry_typing(self, entry):
+        """خانةٌ تُحسب ولا تُكتب: الكتابة واللصق والقص والحذف باليد ممنوعة، والتركيز والتنقل والنسخ كما هي، والكتابة
+        البرمجية (insert/delete) تعمل — فلا يُتلاعب برقمها"""
+        inner = getattr(entry, "_entry", entry)
+
+        def block(e):
+            if e.keysym in self._NAV_KEYSYMS or (e.state & 0x4 and e.keysym.lower() in ("c", "a")):
+                return None
+            return "break"
+        inner.bind("<Key>", block, add="+")
+        for seq in ("<<Paste>>", "<<Cut>>", "<<Clear>>", "<<PasteSelection>>"):
+            inner.bind(seq, lambda e: "break", add="+")
+        try:
+            entry.configure(fg_color=(UI["surface_alt"], "#1D232B"))
+        except Exception:
+            pass
+        entry.typing_locked = True
+        return entry
 
     def sale_discount_ratio(self, row=None):
         """نسبة خصم الأحجار لسطر مبيعات (0.30 = ٣٠٪): نسبة السطر نفسه كما سُجّل (الأحجار بعد الخصم ÷ الأحجار،
@@ -13224,7 +13413,29 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         # المطابق تماماً أولاً؛ وعند التساوي رقم التشغيل (مسح باركود التذكرة ثم Enter يفتح تتبّعه)
         rank = {"رقم تشغيل": 0, "فاتورة مبيعات": 1, "حركة": 2, "حساب": 3}
         out.sort(key=lambda r: (r[1] not in (q, qn), rank.get(r[0], 9), len(str(r[1])), str(r[1])))
-        return out[:self.SEARCH_LIMIT]
+        out = out[:self.SEARCH_LIMIT]
+        # (2.02) رقم التشغيل: خرج مبيعات؟ بفاتورته ورقم صفّه في الدفعة وبيانها — بمرورٍ واحد على الحركات للنتائج الظاهرة
+        shown_sets = {r[1] for r in out if r[0] == "رقم تشغيل"}
+        if shown_sets:
+            last = {}
+            for inv in self.invoices.values():
+                if inv.get("النوع") not in self.SALE_TYPES or inv.get("settled_status") not in SALE_READ_STATUSES:
+                    continue
+                sn = self.normalize_set_number(inv.get("set_number"))
+                if sn in shown_sets:
+                    order = (str(inv.get("التاريخ", "")), inv.get("رقم الفاتورة", 0) or 0)
+                    if sn not in last or order > last[sn][0]:
+                        last[sn] = (order, inv)
+
+            def sold(sn):
+                if sn not in last:
+                    return " · لم يُبع بعد"
+                inv = last[sn][1]
+                note = self.sale_note_of(inv.get("البيان"))
+                return (f" · 🧾 مُباع: فاتورة {str(inv.get('رقم الفاتورة اليدوي') or '').strip() or '-'} — الصف "
+                        f"{str(inv.get('row_number') or '').strip() or '-'}" + (f" — {note}" if note else ""))
+            out = [(k, v, d + sold(v), a) if k == "رقم تشغيل" else (k, v, d, a) for k, v, d, a in out]
+        return out
 
     def open_account_statement_for(self, name):
         self.navigate_to_screen("كشف حساب")
@@ -23042,6 +23253,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
          self.sale_diamond, self.sale_stones_discount, self.sale_khayas, self.sale_khayas_polish,
          self.sale_khayas_assembler, self.sale_row_note) = [add_field(i, t) for i, t in enumerate(labels)]
         self.sale_row_note.configure(justify="right")     # بيان الطقم: نص يدوي لكل رقم تشغيل
+        # (2.02) «الأحجار بعد الخصم» تُحسب (الأحجار × النسبة) ولا تُكتب باليد
+        self.lock_entry_typing(self.sale_stones_discount)
 
         # خياس المركب يُجلب تلقائياً من مراحل التصنيع بمجرد كتابة رقم التشغيل (بعد
         # توقّف الكتابة لحظة)، وفوراً عند مغادرة الخانة
@@ -23068,19 +23281,11 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         pct_row = ctk.CTkFrame(fields_row, fg_color="transparent")
         pct_row.grid(row=1, column=grid_col(pct_i), padx=4, sticky="ew")
         self._sale_pct_cells = (pct_lbl, pct_row)
-        self.sale_discount_pct = ctk.CTkComboBox(pct_row, values=[f"{p}%" for p in self.get_discount_percentages()],
-                                                   font=(UI_FONT, 13), width=70, height=34, justify="center",
-                                                   command=lambda choice: self.on_discount_pct_change())
-        self.sale_discount_pct.set(f"{self.get_last_discount_percentage()}%")
+        # (2.02) النسبة ثابتة لا تُكتب: النقر عليها يعرض النسب الأخيرة و«➕ إضافة نسبة…» — وتبقى كما اختيرت (لا يغيّرها
+        # قالب رقم التشغيل ولا غيره) وتعود في الفاتورة التالية وعند فتح البرنامج
+        self.sale_discount_pct = self.make_discount_pct_picker(pct_row, self.get_last_discount_percentage(),
+                                                               lambda _p: self.on_discount_pct_change(), width=70)
         self.sale_discount_pct.pack(side="right", fill="x", expand=True)
-        # النسبة المكتوبة يدوياً تُحفظ أيضاً (لا المختارة من القائمة فقط)، فتعود
-        # كما هي في الفاتورة التالية وعند فتح البرنامج
-        self.sale_discount_pct.bind("<KeyRelease>", lambda e: self.remember_discount_pct())
-        self.sale_discount_pct.bind("<FocusOut>", lambda e: self.remember_discount_pct())
-        btn_add_pct = ctk.CTkButton(pct_row, text="➕", font=(UI_FONT, 13, "bold"), width=30, height=34,
-                                    fg_color="#1e8449", hover_color="#145a32",
-                                    command=self.open_add_discount_pct_dialog)
-        btn_add_pct.pack(side="right", padx=(0, 3))
 
         # زر إضافة السطر في نهاية صف الخانات نفسه (أعلى الشاشة، قريب من اليد)
         btn_add_row = ctk.CTkButton(fields_row, text="➕ إضافة",
@@ -24076,6 +24281,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         # بيان الفاتورة = البيان الذي تشترك فيه أكثر سطورها؛ وسطرٌ كُتب له بيان خاص (عند «إضافة سطر»)
         # يبقى ببيانه — كان الحفظ يستبدل بيانات السطور كلها ببيان الفاتورة
         old_note = self.sale_invoice_note_split(edit_rows)
+        orig_rows = [dict(r) for r in edit_rows]          # (2.02) الفاتورة كما كانت: «كم التعديل» لكل سطر
 
         win = ctk.CTkToplevel(self)
         win.title("تعديل فاتورة مبيعات مرحّلة")
@@ -24151,11 +24357,22 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                                font=(UI_FONT, 14), width=60, height=32)
             entries[key_name] = ent
             field_widgets.append((key_name, lbl_w, ent))
+        # (2.02) نسبة خصم السطر بعد «الأحجار»: تُختار بالنقر ولا تُكتب، و«الأحجار بعد الخصم» محسوبة منها لا تُكتب
+        pct_lbl = ctk.CTkLabel(fields_row, text="النسبة", font=(UI_FONT, 13, "bold"), wraplength=110)
+        pct_pick = self.make_discount_pct_picker(fields_row, self.get_last_discount_percentage(),
+                                                 lambda p: kind_state["on_pct"](p), width=60, height=32,
+                                                 dialog_parent=win)
+        field_widgets.insert(next(i for i, w in enumerate(field_widgets) if w[0] == "أحجار") + 1,
+                             ("pct", pct_lbl, pct_pick))
+        n_fields += 1
+        self.lock_entry_typing(entries["أحجار بعد الخصم"])
+        win.pct_picker = pct_pick                         # للاختبار
 
         def layout_fields():
             """(2.01) خانات نوع الفاتورة من اليمين بلا فراغ: الماس كالذهب (والبيان) بلا «الأحجار بعد الخصم» المحسوبة"""
             derived = self.sale_kind_derived(kind_state["kind"])
-            shown = [w for w in field_widgets if w[0] not in derived]
+            shown = [w for w in field_widgets if w[0] not in derived
+                     and not (w[0] == "pct" and "أحجار بعد الخصم" in derived)]
             for _k, lbl_w, ent in field_widgets:
                 lbl_w.grid_remove()
                 ent.grid_remove()
@@ -24240,31 +24457,40 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                     "وُضع الصحيح في الخانة: (حفظ تعديلات الفاتورة) يعتمده"), text_color=alert)
 
         entries["set_number"].bind("<FocusOut>", fetch_assembler, add="+")
-        # «الأحجار بعد الخصم» تُحسب تلقائياً مع كل تعديل في «الأحجار» (كما في شاشة المبيعات): بنسبة خصم السطر
-        # نفسه كما سُجّل، أو النسبة الحالية لسطر جديد — وتعديلها يدوياً بعد ذلك يبقى ممكناً
-        disc_state = {"ratio": 0.30, "last": ""}
+        # (2.02) «الأحجار بعد الخصم» = الأحجار × نسبة السطر (كما سُجّلت، أو آخر نسبة لسطر جديد) — تُحسب مع كل تعديل في
+        # «الأحجار» أو «النسبة» ولا تُكتب باليد؛ والنسبة تُختار بالنقر عليها
+        disc_state = {"pct": self.pct_text(self.get_last_discount_percentage()) or "30"}
         lbl_disc = ctk.CTkLabel(fields_row, text="", font=(UI_FONT, 11), text_color=(UI["muted"], "#9AA4B2"))
         lbl_disc.grid(row=2, column=0, columnspan=n_fields, sticky="e", padx=8, pady=(0, 4))
         kind_state["disc_label"] = lbl_disc
 
-        def set_disc_ratio(row=None):
-            disc_state["ratio"] = self.sale_discount_ratio(row)
-            disc_state["last"] = entries["أحجار"].get().strip()
-            lbl_disc.configure(text=f"نسبة خصم الأحجار: {disc_state['ratio'] * 100:g}% — «الأحجار بعد الخصم» "
-                                    "تُحسب تلقائياً مع تعديل الأحجار")
+        def show_disc_note():
+            lbl_disc.configure(text=f"نسبة خصم هذا السطر: {disc_state['pct']}% — «الأحجار بعد الخصم» = الأحجار × النسبة "
+                                    "(تُحسب ولا تُكتب)، وتُغيَّر النسبة بالنقر عليها")
 
-        def on_stones(_e=None):
-            text = entries["أحجار"].get().strip()
-            if text == disc_state["last"]:
-                return                      # تنقّل بالأسهم داخل الخانة: لا يُمسح خصمٌ عُدّل يدوياً
-            disc_state["last"] = text
+        def recompute_disc():
             try:
-                raw = float(text or 0)
+                raw = float(entries["أحجار"].get().strip() or 0)
             except ValueError:
                 return
             entries["أحجار بعد الخصم"].delete(0, "end")
             if raw > 0:
-                entries["أحجار بعد الخصم"].insert(0, f"{round(raw * disc_state['ratio'], 2):g}")
+                entries["أحجار بعد الخصم"].insert(0, f"{round(raw * float(disc_state['pct']) / 100, 2):g}")
+
+        def set_disc_ratio(row=None):
+            disc_state["pct"] = ((self.sale_row_pct(row) if row else "")
+                                 or self.pct_text(self.get_last_discount_percentage()) or "30")
+            pct_pick.show_pct(disc_state["pct"])
+            show_disc_note()
+
+        def on_pct(p):
+            disc_state["pct"] = p
+            recompute_disc()
+            show_disc_note()
+        kind_state["on_pct"] = on_pct
+
+        def on_stones(_e=None):
+            recompute_disc()
         entries["أحجار"].bind("<KeyRelease>", on_stones, add="+")
         set_disc_ratio()
         # تحت خانة «خياس بوليش 2»: الوزن قبل البوليش وبعده — كما في شاشة المبيعات
@@ -24278,11 +24504,17 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         btns_row = ctk.CTkFrame(win, fg_color="transparent")
         btns_row.pack(fill="x", padx=18, pady=(2, 4))
 
+        # (2.02) «كم التعديل»: ما تغيّر في الفاتورة حتى الآن عمّا كانت عليه (ويُعرض كاملاً قبل الحفظ)
+        lbl_changes = ctk.CTkLabel(win, text="", font=(UI_FONT, 13, "bold"), text_color=(UI["primary"], "#9CC0F5"),
+                                   wraplength=1100, justify="right", anchor="e")
+        lbl_changes.pack(fill="x", padx=18, pady=(0, 2))
+        win.lbl_changes = lbl_changes                     # للاختبار
+
         table_frame = ttk.Frame(win)
         table_frame.pack(fill="both", expand=True, padx=18, pady=(4, 4))
 
-        cols = ("رقم الصف", "رقم التشغيل", "الذهب", "الفصوص", "الأحجار", "الأحجار بعد الخصم",
-                "الماس", "خياس بوليش 2", "خياس البوليش", "الصافي", "البيان")
+        cols = ("رقم الصف", "رقم التشغيل", "الذهب", "الفصوص", "الأحجار", "النسبة", "الأحجار بعد الخصم",
+                "الماس", "خياس بوليش 2", "خياس البوليش", "الصافي", "البيان", "التعديل")
         rows_tree = self.create_standard_treeview(table_frame, cols, height=9)
         rows_tree.tag_configure("total_tag", foreground="#d4af37", font=(UI_FONT, 13, "bold"))
 
@@ -24291,7 +24523,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         field_state = {"snap": None}
 
         def field_values():
-            return {k: e.get().strip() for k, e in entries.items()}
+            return dict({k: e.get().strip() for k, e in entries.items()}, pct=disc_state["pct"])
 
         def mark_clean():
             field_state["snap"] = field_values()
@@ -24299,7 +24531,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         def has_pending():
             """في الخانات سطر مكتوب أو تعديل لم يُضغط له (حفظ السطر)"""
             cur = field_values()
-            return cur != field_state["snap"] and any(v for k, v in cur.items() if k != "row_number")
+            return cur != field_state["snap"] and any(v for k, v in cur.items() if k not in ("row_number", "pct"))
 
         def read_fields():
             vals = {"set_number": entries["set_number"].get().strip(),
@@ -24319,7 +24551,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                     messagebox.showerror("خطأ", "لا يمكن إدخال أوزان بالسالب.", parent=win)
                     return None
                 vals[k] = v
-            self.sale_row_kind_apply(vals, kind_state["kind"])      # الماس (2.01): الأحجار كاملة بلا خصم
+            # (2.02) الأحجار بعد الخصم = الأحجار × نسبة السطر — والماس (2.01): الأحجار كاملة بلا خصم
+            vals["أحجار بعد الخصم"] = round(vals["أحجار"] * float(disc_state["pct"]) / 100, 2)
+            self.sale_row_kind_apply(vals, kind_state["kind"])
             if (vals["ذهب"] <= 0 and vals["فصوص"] <= 0 and vals["أحجار بعد الخصم"] <= 0
                     and vals["الماس"] <= 0 and vals["خياس"] <= 0 and vals["خياس البوليش"] <= 0):
                 messagebox.showwarning("تنبيه", "لا بد من قيمة واحدة على الأقل (ذهب/فصوص/أحجار/ماس/خياس).", parent=win)
@@ -24344,32 +24578,38 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             tot = {k: 0.0 for k in ("ذهب", "فصوص", "أحجار", "أحجار بعد الخصم", "الماس",
                                     "خياس", "خياس البوليش")}
             tot_net = 0.0
+            changes = {id(r): (what, ch) for what, r, ch in self.sale_invoice_changes(orig_rows, edit_rows)}
             for r in edit_rows:
                 for k in tot:
                     tot[k] = round(tot[k] + r.get(k, 0.0), 2)
                 net_r = sale_net_weight(r)
                 tot_net = round(tot_net + net_r, 2)
+                what, ch = changes.get(id(r), ("", []))
+                pct = self.sale_row_pct(r)
                 rows_tree.insert("", "end", values=(
                     r.get("row_number", "") or "-", r.get("set_number", "") or "-",
                     f"{r.get('ذهب', 0):.2f}" if r.get("ذهب") else "-",
                     f"{r.get('فصوص', 0):.2f}" if r.get("فصوص") else "-",
                     f"{r.get('أحجار', 0):.2f}" if r.get("أحجار") else "-",
+                    f"{pct}%" if pct else "-",
                     f"{r.get('أحجار بعد الخصم', 0):.2f}" if r.get("أحجار بعد الخصم") else "-",
                     f"{r.get('الماس', 0):.2f}" if r.get("الماس") else "-",
                     f"{r.get('خياس', 0):.2f}" if r.get("خياس") else "-",
                     f"{r.get('خياس البوليش', 0):.2f}" if r.get("خياس البوليش") else "-",
                     f"{net_r:.2f}", r.get("البيان", "") or "-",
+                    "➕ سطر جديد" if what == "added" else ("، ".join(self.sale_change_text(*c) for c in ch) or "-"),
                 ))
             if edit_rows:
                 rows_tree.insert("", "end", values=(
-                    "الإجمالي", "-", f"{tot['ذهب']:.2f}", f"{tot['فصوص']:.2f}", f"{tot['أحجار']:.2f}",
+                    "الإجمالي", "-", f"{tot['ذهب']:.2f}", f"{tot['فصوص']:.2f}", f"{tot['أحجار']:.2f}", "-",
                     f"{tot['أحجار بعد الخصم']:.2f}", f"{tot['الماس']:.2f}", f"{tot['خياس']:.2f}",
-                    f"{tot['خياس البوليش']:.2f}", f"{tot_net:.2f}", "-"), tags=("total_tag",))
-            # (2.01) الماس بلا عمود «الأحجار بعد الخصم» (الأحجار كاملة بلا خصم)
+                    f"{tot['خياس البوليش']:.2f}", f"{tot_net:.2f}", "-", "-"), tags=("total_tag",))
+            lbl_changes.configure(text=self.sale_changes_brief(orig_rows, edit_rows))
+            # (2.01) الماس بلا عمود «الأحجار بعد الخصم» ولا «النسبة» (الأحجار كاملة بلا خصم)
             derived = self.sale_kind_derived(kind_state["kind"])
             try:
                 rows_tree.configure(displaycolumns=[c for c in cols if not (
-                    c == "الأحجار بعد الخصم" and "أحجار بعد الخصم" in derived)])
+                    c in ("الأحجار بعد الخصم", "النسبة") and "أحجار بعد الخصم" in derived)])
             except Exception:
                 pass
             # أعمدة الجدول بعرض النافذة تماماً (لا تجاوز ولا فراغ)
@@ -24405,8 +24645,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 ent.insert(0, str(val or "") if k in ("set_number", "row_number", "البيان") else (f"{val:g}" if val else ""))
             set_disc_ratio(r)
             selected_idx["i"] = idx
+            # (2.02) وما عُدّل في هذا السطر حتى الآن كاملاً (عمود «التعديل» قد يضيق عنه)
+            done_ch = next((ch for _w, row_, ch in self.sale_invoice_changes(orig_rows, [r]) if row_ is r and ch), [])
             lbl_state.configure(text=f"✏️ يتم الآن تعديل السطر رقم ({r.get('row_number') or idx + 1}) — "
-                                     "(حفظ السطر) أو Enter في آخر خانة؛ و(حفظ تعديلات الفاتورة) يحفظه أيضاً")
+                                     "(حفظ السطر) أو Enter في آخر خانة؛ و(حفظ تعديلات الفاتورة) يحفظه أيضاً"
+                                     + ("\nعُدّل فيه حتى الآن: " + "، ".join(self.sale_change_text(*c) for c in done_ch)
+                                        if done_ch else ""))
             mark_clean()
             check_loaded_assembler(r)
 
@@ -24486,9 +24730,16 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             if not edit_rows:
                 messagebox.showwarning("تنبيه", "لا توجد سطور في الفاتورة.\nلحذف الفاتورة بالكامل استخدم زر (حذف الفاتورة) من جدول «المبيعات الصادرة».", parent=win)
                 return
+            # (2.02) «كم التعديل» قبل الحفظ: رأس الفاتورة، وما تغيّر في كل سطر (والنسبة كانت وصارت)، والمضاف والمحذوف،
+            # والإجماليات قبل وبعد
+            summary = self.sale_edit_summary(
+                orig_rows, edit_rows, (old_manual_no, old_date[:10], old_name, old_note, old_kind),
+                (new_manual, new_date[:10], new_name, ent_note.get().strip(), kind_state["kind"]))
+            shown_lines = summary[:28] + ([f"… و{len(summary) - 28} سطراً غيرها"] if len(summary) > 28 else [])
             if not messagebox.askyesno(
-                    "تأكيد الحفظ",
-                    f"سيتم إعادة تسجيل الفاتورة بـ {len(edit_rows)} سطر/أسطر،\n"
+                    "تأكيد الحفظ — كم التعديل",
+                    "ملخص التعديل على الفاتورة:\n" + "\n".join(shown_lines) +
+                    f"\n\nسيتم إعادة تسجيل الفاتورة بـ {len(edit_rows)} سطر/أسطر،\n"
                     "وسيتم تحديث الخزينة وصندوق بوليش 2 وكل الحسابات المرتبطة تلقائياً.\n\nهل تريد المتابعة؟", parent=win):
                 return
 
@@ -24511,6 +24762,112 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self.apply_edit_lock_to_button(btn_save_inv, win)
 
     SALE_ROW_NUM_KEYS = ("ذهب", "فصوص", "أحجار", "أحجار بعد الخصم", "الماس", "خياس", "خياس البوليش", "خياس المركب")
+
+    # (2.02) «كم التعديل» في فاتورة مرحّلة: ما يُقارَن في كل سطر، بعنوانه
+    SALE_CHANGE_FIELDS = (("set_number", "رقم التشغيل"), ("row_number", "الصف"), ("ذهب", "الذهب"), ("فصوص", "الفصوص"),
+                          ("أحجار", "الأحجار"), ("pct", "النسبة"), ("أحجار بعد الخصم", "بعد الخصم"), ("الماس", "الماس"),
+                          ("خياس", "خياس بوليش 2"), ("خياس البوليش", "خياس البوليش"), ("خياس المركب", "خياس المركب"),
+                          ("البيان", "البيان"))
+
+    def sale_row_changes(self, old, new):
+        """[(العنوان، كان، صار)] لما تغيّر بين صورتَي سطر بيع — الأوزان أرقاماً، والنسبة كما سُجّلت (sale_row_pct)"""
+        out = []
+        for k, label in self.SALE_CHANGE_FIELDS:
+            if k == "pct":
+                o, n = self.sale_row_pct(old), self.sale_row_pct(new)
+            elif k in ("set_number", "row_number", "البيان"):
+                o, n = str(old.get(k) or "").strip(), str(new.get(k) or "").strip()
+            else:
+                try:
+                    o, n = round(float(old.get(k) or 0), 2), round(float(new.get(k) or 0), 2)
+                except (TypeError, ValueError):
+                    o, n = str(old.get(k) or ""), str(new.get(k) or "")
+            if o != n:
+                out.append((label, o, n))
+        return out
+
+    @staticmethod
+    def sale_change_text(label, old, new):
+        """«الذهب: كان 30 صار 30.5 (+0.50)» — بالكلمات لا بالأسهم (العربية من اليمين والأرقام من اليسار)"""
+        if isinstance(old, float) and isinstance(new, float):
+            return f"{label}: كان {old:g} صار {new:g} ({new - old:+.2f})"
+        if label == "النسبة":
+            return f"النسبة: كانت {old or '-'}% صارت {new or '-'}%"
+        return f"{label}: كان «{old or '-'}» صار «{new or '-'}»"
+
+    def sale_invoice_changes(self, old_rows, new_rows):
+        """[(«added»/«changed»/«removed»، السطر، التغييرات)] بين سطور الفاتورة كما كانت وكما هي الآن — يُطابَق السطر برقم
+        التشغيل، وإلا برقم الصف"""
+        def key(r):
+            return self.normalize_set_number(r.get("set_number")) or f"#{self.normalize_set_number(r.get('row_number'))}"
+        old = {}
+        for r in old_rows:
+            old.setdefault(key(r), r)
+        new_keys = {key(r) for r in new_rows}
+        out = []
+        for r in new_rows:
+            o = old.get(key(r))
+            if o is None:
+                out.append(("added", r, []))
+            else:
+                ch = self.sale_row_changes(o, r)
+                if ch:
+                    out.append(("changed", r, ch))
+        for r in old_rows:
+            if key(r) not in new_keys:
+                out.append(("removed", r, []))
+        return out
+
+    def sale_rows_totals(self, rows):
+        tot = {k: round(sum(float(r.get(k) or 0) for r in rows), 2) for k in ("ذهب", "فصوص", "أحجار بعد الخصم", "الماس",
+                                                                              "خياس")}
+        tot["bound"] = round(sum(sale_bound_weight(r.get("ذهب"), r.get("فصوص"), r.get("أحجار بعد الخصم"))
+                                 for r in rows), 2)
+        return tot
+
+    SALE_TOTAL_LABELS = (("ذهب", "الذهب"), ("فصوص", "الفصوص"), ("أحجار بعد الخصم", "الأحجار بعد الخصم"),
+                         ("الماس", "الماس"), ("خياس", "خياس بوليش 2"), ("bound", "الوزن المقيد"))
+
+    def sale_changes_brief(self, old_rows, new_rows):
+        """سطر «كم التعديل» فوق جدول نافذة التعديل"""
+        ch = self.sale_invoice_changes(old_rows, new_rows)
+        if not ch:
+            return "لا تعديل بعد على سطور الفاتورة"
+        counts = [(sum(1 for c in ch if c[0] == w), t) for w, t in (("changed", "معدّل"), ("added", "مضاف"),
+                                                                     ("removed", "محذوف"))]
+        parts = [f"{n} {t}" for n, t in counts if n]
+        o, n = self.sale_rows_totals(old_rows), self.sale_rows_totals(new_rows)
+        tot = [f"{label}: كان {o[k]:.2f} صار {n[k]:.2f} ({n[k] - o[k]:+.2f})" for k, label in self.SALE_TOTAL_LABELS
+               if abs(n[k] - o[k]) > 0.0001]
+        return "✏️ التعديل حتى الآن — السطور: " + "، ".join(parts) + ("   ·   " + "   ·   ".join(tot) if tot else "")
+
+    def sale_edit_summary(self, old_rows, new_rows, old_head, new_head):
+        """(2.02) ملخص «كم التعديل» قبل حفظ فاتورة مرحّلة: سطورٌ نصية — رأسها (الرقم، التاريخ، الاسم، البيان، النوع)،
+        وكل سطرٍ تغيّر (والنسبة كانت وصارت)، والمضاف والمحذوف، والإجماليات كانت وصارت"""
+        lines = []
+        for label, o, n in zip(("رقم الفاتورة", "التاريخ", "الاسم", "البيان", "النوع"), old_head, new_head):
+            if str(o or "").strip() != str(n or "").strip():
+                lines.append(f"• {label}: كان «{o or '-'}» صار «{n or '-'}»")
+
+        def name(r):
+            sn = str(r.get("set_number") or "").strip()
+            return f"السطر {r.get('row_number') or '-'}" + (f" ({sn})" if sn else "")
+        for what, r, ch in self.sale_invoice_changes(old_rows, new_rows):
+            if what == "added":
+                pct = self.sale_row_pct(r)
+                lines.append(f"➕ أُضيف {name(r)}: الذهب {float(r.get('ذهب') or 0):g}"
+                             + (f"، الأحجار {float(r.get('أحجار') or 0):g} بنسبة {pct}%" if pct else ""))
+            elif what == "removed":
+                lines.append(f"🗑️ حُذف {name(r)}")
+            else:
+                lines.append(f"✏️ {name(r)}: " + "، ".join(self.sale_change_text(*c) for c in ch))
+        o, n = self.sale_rows_totals(old_rows), self.sale_rows_totals(new_rows)
+        tot = [f"   {label}: كان {o[k]:.2f} صار {n[k]:.2f} ({n[k] - o[k]:+.2f})" for k, label in self.SALE_TOTAL_LABELS
+               if abs(n[k] - o[k]) > 0.0001]
+        if tot:
+            lines.append("الإجماليات:")
+            lines.extend(tot)
+        return lines or ["لا تغيير في الفاتورة"]
 
     def rewrite_sale_invoice(self, key, rows, name, date, manual_no, note="", kind=None):
         """(1.99) تعديل فاتورة مبيعات مرحّلة — مصدرٌ واحد لنافذة التعديل على الجهاز ولرابط المدير: تُحذف حركاتها ثم تُكتب
@@ -24556,11 +24913,11 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self.recalculate_all()
         return True, f"✔ عُدِّلت فاتورة المبيعات ({manual_no}) — {len(rows)} سطر"
 
-    def sale_rows_from_form(self, raw_rows, kind):
+    def sale_rows_from_form(self, raw_rows, kind, allowed_pcts=None):
         """(1.99) سطور فاتورة من نموذج (الرابط): [{المفتاح: النص}] ← سطور post_sale_rows، أو (None، الخطأ). السطر الفارغ
         يُحذف، ولا سالب، ولكل سطرٍ قيمة، والأحجار بعد الخصم الفارغة تُحسب بالنسبة المختارة كما في الشاشة"""
         hidden = set(self.sale_hidden_keys(kind))
-        ratio = self.sale_discount_ratio()
+        last = self.pct_text(self.get_last_discount_percentage()) or "30"
         out = []
         for n, raw in enumerate(raw_rows, 1):
             raw = {k: str(v or "").strip().translate(self._SET_DIGITS) for k, v in raw.items()}
@@ -24576,8 +24933,14 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 if v < 0 or v != v or v in (float("inf"), float("-inf")):
                     return None, f"السطر ({n}): لا قيمة بالسالب"
                 row[k] = v
-            if row["أحجار"] and not row["أحجار بعد الخصم"] and "أحجار بعد الخصم" not in hidden:
-                row["أحجار بعد الخصم"] = round(row["أحجار"] * ratio, 2)
+            if "pct" in raw and "أحجار بعد الخصم" not in hidden:
+                # (2.02) الأحجار بعد الخصم = الأحجار × «النسبة %» — من النسب المحفوظة أو نسبة السطر كما سُجّلت
+                pct = self.pct_text(raw["pct"]) if raw["pct"] else last
+                if row["أحجار"] and pct not in self.discount_pct_choices() + list(allowed_pcts or ()) + [last]:
+                    return None, f"السطر ({n}): النسبة ({raw['pct']}) ليست من النسب المحفوظة"
+                row["أحجار بعد الخصم"] = round(row["أحجار"] * float(pct or 0) / 100, 2)
+            elif row["أحجار"] and not row["أحجار بعد الخصم"] and "أحجار بعد الخصم" not in hidden:
+                row["أحجار بعد الخصم"] = round(row["أحجار"] * float(last) / 100, 2)
             self.sale_row_kind_apply(row, kind)          # الماس (2.01): الأحجار كاملة بلا خصم
             if (row["ذهب"] <= 0 and row["فصوص"] <= 0 and row["أحجار بعد الخصم"] <= 0 and row["الماس"] <= 0
                     and row["خياس"] <= 0 and row["خياس البوليش"] <= 0):
@@ -24605,16 +24968,19 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
     def on_discount_pct_change(self):
         """عند تغيير نسبة الخصم المختارة: يُعاد حساب الأحجار بعد الخصم فوراً، وتُحفظ النسبة كآخر نسبة مستخدمة"""
-        pct_text = self.sale_discount_pct.get().strip().replace("%", "")
+        pct_text = self.pct_text(self.sale_discount_pct.get())
+        if not pct_text:
+            return
         self.set_last_discount_percentage(pct_text)
         if hasattr(self, '_auto_compute_stones_discount'):
             self._auto_compute_stones_discount()
 
-    def open_add_discount_pct_dialog(self):
-        win = ctk.CTkToplevel(self)
+    def open_add_discount_pct_dialog(self, on_added=None, parent=None):
+        """➕ نسبة خصم جديدة تُحفظ في قائمة النسب، ثم on_added(النسبة) — وإلا تُختار في شاشة المبيعات"""
+        win = ctk.CTkToplevel(parent or self)
         win.title("إضافة نسبة خصم جديدة")
         win.geometry("360x200")
-        win.transient(self)
+        win.transient(parent or self)
         win.grab_set()
         win.focus_force()
 
@@ -24636,12 +25002,16 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             except ValueError:
                 lbl_status.configure(text="الرجاء إدخال نسبة صحيحة بين 0 و100.")
                 return
-            pct_str = str(pct_num) if pct_num % 1 else str(int(pct_num))
+            pct_str = self.pct_text(pct_num)
             self.add_discount_percentage(pct_str)
-            self.sale_discount_pct.configure(values=[f"{p}%" for p in self.get_discount_percentages()])
+            self.note_recent_pct(pct_str)
+            win.destroy()
+            if on_added is not None:
+                on_added(pct_str)
+                return
+            self.sale_discount_pct.configure(values=self.discount_pct_menu())
             self.sale_discount_pct.set(f"{pct_str}%")
             self.on_discount_pct_change()
-            win.destroy()
 
         entry.bind("<Return>", lambda e: do_add())
         ctk.CTkButton(win, text="✅ إضافة", font=(UI_FONT, 14, "bold"), fg_color="#1e8449", hover_color="#145a32", width=140, height=38, command=do_add).pack(pady=15)
@@ -25149,16 +25519,21 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             v = fill.get(k)
             if v:
                 entry.insert(0, f"{v:g}")
-        pct_box = getattr(self, "sale_discount_pct", None)
-        if pct_box is not None and fill.get("أحجار") and fill.get("stones_pct") is not None:
-            # نسبة خصم الأحجار في القالب نسبةُ السطر: «إضافة» يعيد حساب «الأحجار بعد الخصم» بالنسبة الظاهرة
-            pct_box.set(f"{fill['stones_pct']:g}%")
+        # (2.02) النسبة المختارة ثابتة لا يغيّرها القالب: «الأحجار بعد الخصم» = أحجار القالب × النسبة المختارة، وإن
+        # اختلفت نسبة القالب يُنبَّه إليها تحت الخانات (كانت النسبة تتغيّر وحدها إلى نسبة القالب، مثل 40.5%)
+        pct_note = ""
+        if fill.get("أحجار") and hasattr(self, "_auto_compute_stones_discount"):
+            self._auto_compute_stones_discount()
+            chosen, tpl = self.pct_text(getattr(self, "sale_discount_pct", None) and self.sale_discount_pct.get()), \
+                self.pct_text(fill.get("stones_pct"))
+            if tpl and chosen and tpl != chosen and "أحجار بعد الخصم" not in self.sale_kind_derived():
+                pct_note = f" — نسبة خصم الأحجار في القالب {tpl}% والمعتمد النسبة المختارة {chosen}%"
         self._polish_set_fetched = key          # خياس البوليش من القالب — لا يستبدله التتبع
         self._sb_sale_filled = True
         p2 = fill.get("p2_khayas")
         self._sb_sale_text = (f"🧩 من قالب رقم التشغيل {key}: الذهب (الصافي) {fill['ذهب']:.2f}"
                               + (f" — خياس بوليش 2 ({p2:.2f}) من القالب (مُرحَّل منه، لا يُرحَّل ثانية)"
-                                 if p2 is not None else ""))
+                                 if p2 is not None else "") + pct_note)
         if hasattr(self, "_recompute_sale_totals"):
             self._recompute_sale_totals()
         return self._sb_sale_text
@@ -25333,7 +25708,6 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
     def stage_sale_row(self):
         """إضافة سطر إلى الفاتورة الحالية (تجهيز فقط، بدون ترحيل فعلي بعد)"""
-        self.remember_discount_pct()        # النسبة المستخدمة في السطر هي «آخر نسبة»
         name = self.sale_name.get().strip()
         if not name or name not in self.get_supplier_name_values_no_mustarja():
             messagebox.showwarning("تنبيه", "لا يمكن إضافة سطر إلا بعد اختيار اسم من الموردين المسجلين.")
@@ -25356,6 +25730,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         stones_discount_v = safe_val(self.sale_stones_discount, "أحجار بعد الخصم")
         if "أحجار بعد الخصم" in self.sale_kind_derived():
             stones_discount_v = stones_v                 # الماس (2.01): الأحجار كاملة بلا خصم
+        elif "أحجار بعد الخصم" not in hidden:
+            # (2.02) الأحجار بعد الخصم = الأحجار × النسبة المختارة — لا قيمة مكتوبة ولا مملوءة من غيرها
+            stones_discount_v = round(stones_v * self.sale_discount_ratio(), 2)
         diamond_v = safe_val(self.sale_diamond, "الماس")
         khayas_v = safe_val(self.sale_khayas, "خياس")
         khayas_polish_v = safe_val(self.sale_khayas_polish, "خياس البوليش")
@@ -25669,31 +26046,45 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 ent.grid(row=1, column=col, padx=5, pady=(0, 12), sticky="ew")
             entries[key] = ent
 
-        # نسبة خصم هذا السطر كما سُجّل (الأحجار بعد الخصم ÷ الأحجار)، وإلا النسبة الحالية
         def read(key):
             try:
                 return float(entries[key].get().strip() or 0)
             except ValueError:
                 return 0.0
-        try:
-            pct = float(row.get("أحجار بعد الخصم", 0) or 0) / float(row.get("أحجار", 0) or 0)
-        except (TypeError, ValueError, ZeroDivisionError):
-            try:
-                pct = float(self.sale_discount_pct.get().replace("%", "")) / 100.0
-            except Exception:
-                pct = 0.30
+        # (2.02) نسبة خصم هذا السطر كما سُجّل (وإلا النسبة المختارة) — تُختار بالنقر ولا تُكتب، و«الأحجار بعد الخصم»
+        # = الأحجار × النسبة دائماً (خانة محسوبة لا تُكتب)
+        pct_state = {"pct": self.sale_row_pct(row) or self.pct_text(self.sale_discount_ratio() * 100) or "30"}
+        self.lock_entry_typing(entries["أحجار بعد الخصم"])
+
+        def disc_value():
+            if "أحجار بعد الخصم" in self.sale_kind_derived():
+                return round(read("أحجار"), 2)
+            return round(read("أحجار") * float(pct_state["pct"]) / 100, 2)
 
         def update_live(event=None):
             standing = sale_standing_weight(read("ذهب"), read("فصوص"), read("أحجار"))
-            disc = read("أحجار") if "أحجار بعد الخصم" in self.sale_kind_derived() else read("أحجار بعد الخصم")
-            bound = sale_bound_weight(read("ذهب"), read("فصوص"), disc)
+            bound = sale_bound_weight(read("ذهب"), read("فصوص"), disc_value())
             lbl_live.configure(text=f"الوزن القائم: {standing:.2f}   ·   الوزن المقيد: {bound:.2f}")
 
         def on_stones(event=None):
             entries["أحجار بعد الخصم"].delete(0, "end")
             if read("أحجار") > 0:
-                entries["أحجار بعد الخصم"].insert(0, f"{round(read('أحجار') * pct, 2):g}")
+                entries["أحجار بعد الخصم"].insert(0, f"{disc_value():g}")
             update_live()
+
+        def on_pct(p):
+            pct_state["pct"] = p
+            on_stones()
+
+        if "أحجار بعد الخصم" not in hidden_keys:
+            pct_box = ctk.CTkFrame(head, fg_color="transparent")
+            pct_box.pack(side="left", padx=(0, 10))
+            win.pct_picker = self.make_discount_pct_picker(pct_box, pct_state["pct"], on_pct, width=86,
+                                                            dialog_parent=win)
+            win.pct_picker.pack(side="left")
+            ctk.CTkLabel(pct_box, text="نسبة الخصم:", font=(UI_FONT, 13, "bold"),
+                         text_color=(UI["ink"], "#E5E7EB")).pack(side="left", padx=(6, 0))
+        on_stones()
 
         def on_set_number(event=None):
             """رقم تشغيل جديد ← خياس المركب الخاص به من مراحل التصنيع (مثل خانات الإدخال)"""
@@ -25745,6 +26136,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                                              new_row["set_number"], skip_index=idx, parent=win):
                 return "break"
             self.sale_row_kind_apply(new_row, self.current_sale_kind())     # الماس (2.01): الأحجار بلا خصم
+            if "أحجار بعد الخصم" not in hidden_keys:
+                new_row["أحجار بعد الخصم"] = disc_value()                  # (2.02) الأحجار × نسبة السطر
             self.pending_sale_rows[idx] = new_row
             self.refresh_pending_sales_table()
             try:
@@ -26128,6 +26521,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         live = self.__dict__.get("_live") or {}
         if live.get("display_on"):
             parts.append("الشاشة مضاءة (سكونٌ حديث)" if live.get("modern_standby") else "الشاشة مضاءة")
+        if live.get("wake_ok"):
+            parts.append("⏰ يُوقَظ الجهاز إن نام (على الشاحن)")
         slept = st.get("slept")
         if slept and time.time() - slept[1] < 86400:
             parts.append(f"⚠️ نام الجهاز {datetime.datetime.fromtimestamp(slept[0]):%H:%M}–"
@@ -26325,6 +26720,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     # ── (2.00) الرابط تلقائياً بالكامل على جهاز المصنع: يعمل، ويفحص نفسه، ويُصلح ما يُصلح، ويضبط الطاقة — وحده ──
     LIVE_AUTO_EVERY_MS = 60_000           # كل دقيقة: الرابط يعمل؟ وإلا يُشغَّل (المنفذ مشغول مؤقتاً، أو توقف لأي سبب)
     LIVE_AUTO_CHECK_SECS = 600            # فحصٌ كامل في الخلفية كل ١٠ دقائق (وبعد التشغيل والاستيقاظ)
+    LIVE_POWER_RECHECK_SECS = 900         # (2.02) إعدادات الطاقة تُراجع وتُعاد كل ١٥ دقيقة
+    LIVE_WAKE_EVERY_SECS = 300            # (2.02) موعد مهمة الإيقاظ يتقدّم كل ٥ دقائق (إلى ما بعد ١٠)
     LIVE_AUTO_FIRST_SECS = 75             # أول فحصٍ بعد التشغيل: بعد أن يجهّز الوسيط
     LIVE_AUTO_LOGIN_GAP = 6 * 3600        # صفحة تسجيل الدخول في Tailscale تُفتح وحدها مرةً كل ٦ ساعات على الأكثر
 
@@ -26340,9 +26737,16 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             if live and live.get("server") is not None:
                 live_keep_awake(True, display=bool(live.get("display_on")))      # (2.00.1) يُؤكَّد كل دقيقة
                 auto = self.__dict__.setdefault("_live_auto", {})
-                if not auto.get("power_done"):
-                    auto["power_done"] = True
-                    self.live_power_auto()
+                now = time.time()
+                # (2.02) الطاقة تُراجع كل ١٥ دقيقة وتُعاد إن غيّرها أحد (الغطاء أو النوم) — بإذن ويندوز أول مرة وحدها
+                if now - auto.get("power_at", 0) > self.LIVE_POWER_RECHECK_SECS:
+                    first = not auto.get("power_at")
+                    auto["power_at"] = now
+                    self.live_power_auto(elevate=first)
+                # ومهمة الإيقاظ موعدها أمامنا دائماً (إن نام الجهاز يوقظه ويندوز فيعود الرابط)
+                if now - auto.get("wake_at", 0) > self.LIVE_WAKE_EVERY_SECS:
+                    auto["wake_at"] = now
+                    tk_background(self, live_wake_arm, lambda ok_, live=live: live.__setitem__("wake_ok", bool(ok_)))
                 if (not live.get("auto_busy")
                         and time.time() - live.get("auto_check_at", 0) > self.LIVE_AUTO_CHECK_SECS):
                     self.live_auto_check()
@@ -26369,23 +26773,27 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         live["power_request"] = live_power_request(True, display=display)
         return display
 
-    def live_power_auto(self):
-        """الطاقة وحدها: بلا إذنٍ أولاً، وإن احتاج إذن ويندوز طُلب مرة (نعم واحدة) — والنتيجة للمدير، وعلى الجهاز
-        نافذة «السماح» مرة (live_awake_notice)"""
+    def live_power_auto(self, elevate=True):
+        """الطاقة وحدها: بلا إذنٍ أولاً، وإن احتاج إذن ويندوز طُلب (elevate: أول مرة وحدها) — والنتيجة للمدير، وعلى الجهاز
+        نافذة «السماح» مرة (live_awake_notice). (2.02) يُعاد كل ١٥ دقيقة بلا إذن: ما غيّره أحدٌ يعود، ومؤقتات الإيقاظ
+        والاتصال في السكون تُضبط كل مرة"""
         def work():
             if live_power_ok(live_power_read()):
+                for cmd in live_power_extras_cmds():
+                    live_run_capture(cmd, timeout=15)
                 return True, ""
-            return live_power_fix(elevate=True)
+            return live_power_fix(elevate=elevate)
 
         def done(res):
             ok_ = bool(res[0]) if isinstance(res, tuple) else False
             live = self.__dict__.get("_live")
             if live is not None and sys.platform.startswith("win"):
                 live["power_ok"] = ok_
-                self.live_awake_notice(ok_)
+                if elevate:
+                    self.live_awake_notice(ok_)
         tk_background(self, work, done)
 
-    LIVE_AWAKE_NOTICE_PREF = "live_awake_notice_v1"
+    LIVE_AWAKE_NOTICE_PREF = "live_awake_notice_v2"      # (2.02) مرةً أخرى بما أُضيف (الإيقاظ والمراجعة الدورية)
 
     def live_awake_notice(self, power_ok, force=False):
         """(2.00.1) على جهاز المصنع: «السماح» — ما فُعّل ليبقى الرابط يعمل (الغطاء، والسكون، والشاشة) — مرةً واحدة على
@@ -26407,7 +26815,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                      "⚠️ يحتاج ويندوز إذنك مرة واحدة", font=(UI_FONT, 19, "bold"),
                      text_color=ok_color if power_ok else bad_color).pack(padx=22, pady=(16, 6))
         lines = [("✔ " if power_ok else "✘ ") + "إغلاق غطاء اللابتوب لا ينيمه — والرابط يعمل والغطاء مغلق",
-                 "✔ لا سكون ولا نوم ما دام البرنامج مفتوحاً (طلبٌ رسمي من ويندوز باسم البرنامج)"]
+                 "✔ لا سكون ولا نوم ما دام البرنامج مفتوحاً (طلبٌ رسمي من ويندوز باسم البرنامج)",
+                 "✔ إن غيّر أحدٌ إعداد الغطاء أو النوم يعود وحده (يُراجع كل ١٥ دقيقة)",
+                 "✔ وإن نام الجهاز على الشاحن يوقظه ويندوز خلال ١٠ دقائق فيعود الرابط وحده"]
         if live.get("display_on"):
             lines.append("✔ الشاشة تبقى مضاءة: هذا الجهاز يدخل السكون إذا انطفأت شاشته — لإطفائها أغلق الغطاء")
         lines.append("🔌 أبقِ الشاحن موصولاً")
@@ -27358,7 +27768,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             kind = kind if kind in self.SALE_KINDS else self.SALE_KIND_GOLD
             fields = [("name", "الاسم", "select", list(self.get_supplier_name_values_no_mustarja()), ""),
                       ("invoice", "رقم الفاتورة", "text", None, self.next_sale_invoice_number(kind=kind) or "")]
-            cols = [(label, k) for label, k in self.SALE_EDIT_FIELDS if k not in self.sale_hidden_keys(kind)]
+            cols = self.live_sale_cols(kind)
 
             def run(v, force, kind=kind, cols=cols):
                 rows = []
@@ -27368,6 +27778,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                         rows.append(row)
                 over = {attr: _LiveEntry() for attr in self.LIVE_SALE_ATTRS.values()}
                 over.update(_sale_kind=kind, current_sale_kind=lambda: kind, sale_name=entry(v, "name"),
+                            sale_discount_pct=_LiveEntry(f"{self.pct_text(self.get_last_discount_percentage())}%"),
                             pending_sale_rows=[], sale_invoice_num=entry(v, "invoice"), sale_date=entry(v, "date"),
                             sale_note=entry(v, "note"), current_suspended_id=None, sales_ops_kind=kind,
                             lbl_sales_status=_LiveSink(), sale_row_number=_LiveEntry(),
@@ -27403,14 +27814,16 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if not rows:
             messagebox.showwarning("تنبيه", "اكتب سطراً واحداً على الأقل في الفاتورة.")
             return False
-        ratio = self.sale_discount_ratio()
+        last = self.pct_text(self.sale_discount_pct.get()) or "30"
+        allowed = self.discount_pct_choices()
         for n, row in enumerate(rows, 1):
-            stones = row.get("أحجار", "")
-            if stones and not row.get("أحجار بعد الخصم") and "أحجار بعد الخصم" not in self.sale_hidden_keys():
-                try:
-                    row["أحجار بعد الخصم"] = f"{round(float(stones) * ratio, 2)}"
-                except ValueError:
-                    pass
+            # (2.02) نسبة السطر من النسب المحفوظة وحدها (فارغة = آخر نسبة) — و«الأحجار بعد الخصم» يحسبها stage_sale_row
+            pct = self.pct_text(row.get("pct")) if str(row.get("pct") or "").strip() else last
+            if "أحجار بعد الخصم" not in self.sale_hidden_keys() and row.get("أحجار") and pct not in allowed + [last]:
+                messagebox.showwarning("نسبة الخصم", f"السطر ({n}): النسبة ({row.get('pct')}) ليست من النسب المحفوظة — "
+                                       f"اختر منها: {'، '.join(p + '%' for p in allowed)}")
+                return False
+            self.sale_discount_pct.set(f"{pct}%")
             for key, attr in self.LIVE_SALE_ATTRS.items():
                 getattr(self, attr).set(row.get(key, ""))
             before = len(self.pending_sale_rows)
@@ -27796,6 +28209,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                        ("gems2", v["gems"]), ("stones_disc", v["stones_disc"]), ("bound", v["bound"])):
             out[k] = (calc(val), None)
         out["pct2"] = (f"{v['stones_pct']:g}%" if v["stones_pct"] is not None else "", None)
+        out["mfg_name"] = (self.set_manufacturer_names(key), None)       # (2.02) المصنّع في شريط «التصنيع»
         for r, row in enumerate(rec.get("pieces") or []):
             for c, val in enumerate((list(row) + [""] * 5)[:5]):
                 out[f"piece:{r}:{c}"] = (str(val or ""), None)
@@ -28106,10 +28520,15 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             after=params.get("after"), khayas=params.get("khayas"), note=params.get("note"), force=True)
         return {"ok": bool(ok), "lines": [msg] + self.live_lines(lines)}
 
+    def live_sale_cols(self, kind):
+        """(2.02) خانات سطر البيع في الرابط بنوعه: «الأحجار بعد الخصم» محسوبة لا تُكتب — مكانها «النسبة %» (من النسب
+        المحفوظة)، والأحجار بعد الخصم = الأحجار × النسبة كما على الجهاز"""
+        return [("النسبة %", "pct") if k == "أحجار بعد الخصم" else (label, k) for label, k in self.SALE_EDIT_FIELDS
+                if k not in self.sale_hidden_keys(kind)]
+
     def live_sale_edit_cols(self, kind):
         """أعمدة سطور الفاتورة في صفحة تعديلها: الصف ثم خانات نوعها (كما في نافذة التعديل)"""
-        return [("الصف", "row_number")] + [(label, k) for label, k in self.SALE_EDIT_FIELDS
-                                          if k not in self.sale_hidden_keys(kind)]
+        return [("الصف", "row_number")] + self.live_sale_cols(kind)
 
     def live_do_sale_edit(self, params):
         inv = self.invoices.get(self._live_mid(params) or -1)
@@ -28125,7 +28544,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             if not any(f"r{i}_{j}" in params for j in range(len(cols))):
                 continue
             raw_rows.append({k: params.get(f"r{i}_{j}", "") for j, (_l, k) in enumerate(cols)})
-        rows, err = self.sale_rows_from_form(raw_rows, kind)
+        rows, err = self.sale_rows_from_form(raw_rows, kind, allowed_pcts={
+            self.sale_row_pct(r) for r in self.sale_records_to_rows(recs)} - {""})
         if err:
             return {"ok": False, "lines": [f"✖ {err}"]}
         (ok, msg), lines, new_ids = self.live_run(
@@ -28158,7 +28578,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             values = {"name": key[2], "invoice": key[0], "date": str(key[1])[:10], "note": note}
             for i, row in enumerate(rows):
                 for j, (_l, k) in enumerate(cols):
-                    v = row.get(k, "")
+                    v = self.sale_row_pct(row) if k == "pct" else row.get(k, "")
                     values[f"r{i}_{j}"] = (f"{v:g}" if isinstance(v, float) and v else ("" if isinstance(v, float) else v))
         fields = [("name", "الاسم", "select", list(self.get_supplier_name_values_no_mustarja()), key[2]),
                   ("invoice", "رقم الفاتورة", "text", None, key[0]), ("date", "التاريخ", "date", None, str(key[1])[:10]),
@@ -28237,7 +28657,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         elif key == "sale":
             kind = str(params.get("kind") or "")
             kind = kind if kind in self.SALE_KINDS else self.SALE_KIND_GOLD
-            cols = [k for _label, k in self.SALE_EDIT_FIELDS if k not in self.sale_hidden_keys(kind)]
+            cols = [k for _label, k in self.live_sale_cols(kind)]
             m = re.fullmatch(r"r(\d+)_(\d+)", src)
             if m and int(m.group(2)) < len(cols) and cols[int(m.group(2))] == "set_number":
                 r = int(m.group(1))
@@ -30690,8 +31110,14 @@ margin-left:4px}
         third = (lx1 - lx0) / 3
         three = tuple((lx1 - (i + 1) * third, lx1 - i * third) for i in range(3))     # من اليمين
 
-        def stage(top, title, heads, keys):
-            label(lx0, top, lx1, top + r, title, "green", 13)
+        def stage(top, title, heads, keys, name_key=None):
+            if name_key:
+                # (2.02) اسم المصنّع الذي اشتغل على الرقم في شريط «التصنيع» نفسه (يساره) — من كشف المصنعين
+                half_x = (lx0 + lx1) / 2
+                label(half_x, top, lx1, top + r, title, "green", 13)
+                calc(name_key, lx0, top, half_x, top + r, 11.5, fill="green")
+            else:
+                label(lx0, top, lx1, top + r, title, "green", 13)
             for (x0, x1), h, key in zip(three, heads, keys):
                 label(x0, top + r, x1, top + 2 * r, h)
                 fill = "khayas" if key in self.SB_KHAYAS_KEYS else None          # خانة الخياس بيج وردي كالورقة
@@ -30701,7 +31127,7 @@ margin-left:4px}
                     calc(key, x0, top + 2 * r, x1, top + 2 * r + v, 13, fill=fill or "calc")
             return top + 2 * r + v
 
-        t = stage(L["body_top"], "التصنيع", ("0.08%", "0.04%", "خياس"), ("p08", "p04", "mfg_khayas")) + g
+        t = stage(L["body_top"], "التصنيع", ("0.08%", "0.04%", "خياس"), ("p08", "p04", "mfg_khayas"), "mfg_name") + g
         t = stage(t, "البوليش", ("قبل", "بعد", "خياس"), ("p1_before", "p1_after", "p1_khayas")) + g
         t = stage(t, "التركيب", ("قبل", "بعد", "خياس"), ("asm_before", "asm_after", "asm_khayas"))
         mid = (lx0 + lx1) / 2
@@ -31036,11 +31462,63 @@ margin-left:4px}
         for inv in moves:
             row = (inv.get("row_number", "") or "").strip()
             gkey = (inv.get("الاسم"), self.inv_period(inv), row or f"#{inv.get('رقم الفاتورة')}")
-            g = groups.setdefault(gkey, {"name": gkey[0], "period": gkey[1], "row": row, "set": "", "moves": []})
+            g = groups.setdefault(gkey, {"name": gkey[0], "period": gkey[1], "row": row, "set": "", "sets": set(),
+                                         "moves": []})
+            sn = self.normalize_set_number(inv.get("set_number", ""))
             if not g["set"]:
-                g["set"] = self.normalize_set_number(inv.get("set_number", ""))
+                g["set"] = sn
+            if sn:
+                g["sets"].add(sn)
             g["moves"].append(inv)
-        return sorted((g for g in groups.values() if g["set"] == key), key=lambda g: (g["period"], g["name"], g["row"]))
+        # (2.02) الصف الذي في أيٍّ من حركاته هذا الرقم (لا أول حركةٍ وحدها): العامل الذي اشتغل عليه يظهر دائماً
+        return sorted((g for g in groups.values() if key in g["sets"]), key=lambda g: (g["period"], g["name"], g["row"]))
+
+    def set_manufacturer_names(self, set_number):
+        """(2.02) المصنّعون الذين اشتغلوا على رقم التشغيل (من كشف المصنعين) — نصاً «أ، ب» أو «»"""
+        names = []
+        for g in self.set_worker_groups("المصنعين", set_number):
+            if g["name"] and g["name"] not in names:
+                names.append(g["name"])
+        return "، ".join(names)
+
+    def set_sale_info(self, set_number):
+        """(2.02) هل خرج الطقم مبيعات؟ آخر فاتورة بيعٍ فيها رقمه: {invoice رقمها، date، name العميل، row رقم الصف في
+        الدفعة، note بيانها (المرجع)، kind، bound الوزن المقيد، count عدد فواتيره} — أو None"""
+        key = self.normalize_set_number(set_number)
+        if not key:
+            return None
+        sales = [inv for inv in self.invoices.values()
+                 if inv.get("النوع") in self.SALE_TYPES and inv.get("settled_status") in SALE_READ_STATUSES
+                 and self.normalize_set_number(inv.get("set_number")) == key]
+        if not sales:
+            return None
+        inv = max(sales, key=lambda i: (str(i.get("التاريخ", "")), i.get("رقم الفاتورة", 0) or 0))
+        d = self.get_invoice_group_data(inv.get("set_number"), inv.get("التاريخ"), inv.get("الاسم"))
+        try:
+            disc = float(d.get("stones_discount") or 0)
+        except (TypeError, ValueError):
+            disc = 0.0
+        return {"invoice": d.get("manual_no") or str(inv.get("رقم الفاتورة اليدوي") or "").strip(),
+                "date": str(inv.get("التاريخ", ""))[:10], "name": str(inv.get("الاسم", "") or ""),
+                "row": str(d.get("row_number") or inv.get("row_number") or ""),
+                "note": self.sale_note_of(d.get("voucher")), "kind": d.get("kind") or "",
+                "bound": sale_bound_weight(d.get("gold"), d.get("gems"), disc),
+                "count": len({(i.get("رقم الفاتورة اليدوي"), str(i.get("التاريخ", ""))[:10], i.get("الاسم"))
+                              for i in sales})}
+
+    def set_sale_lines(self, set_number):
+        """[(العنوان، القيمة)] لحال بيع الطقم — في لوحة المراحل وبيانات الرقم (والرابط)"""
+        info = self.set_sale_info(set_number)
+        if info is None:
+            return [("المبيعات", "لم يخرج مبيعات بعد")]
+        rows = [("المبيعات", "🧾 خرج مبيعات" + (f" ({info['count']} فواتير)" if info["count"] > 1 else "")),
+                ("فاتورة المبيعات", info["invoice"] or "-"), ("تاريخ البيع", info["date"]),
+                ("العميل", info["name"]), ("رقم الصف في الدفعة", info["row"] or "-"),
+                ("البيان (المرجع)", info["note"] or "-")]
+        if info["kind"]:
+            rows.append(("نوع البيع", info["kind"]))
+        rows.append(("الوزن المقيد المباع", f"{info['bound']:.2f}"))
+        return rows
 
     def set_stage_history(self, set_number):
         """مراحل رقم التشغيل التي تمّت — للوحة يمين القالب (وللعرض المباشر):
@@ -31139,6 +31617,7 @@ margin-left:4px}
                          anchor="e").pack(fill="x", padx=8, pady=6)
             return
         hist = self.set_stage_history(key)
+        self.sb_stage_sale_band(panel, key)               # (2.02) هل خرج مبيعات؟ أولاً — ثم المراحل
         for part, title, icon in (("mfg", "المصنعين", "🏭"), ("asm", "المركبين", "🔧"),
                                   ("polish", "قبل البوليش وبعد البوليش", "✨")):
             band = self.sb_section(panel, title)
@@ -31189,6 +31668,26 @@ margin-left:4px}
                         ctk.CTkLabel(band, text=f"… و{hidden} عملية أقدم", text_color=muted, font=(UI_FONT, 11),
                                      anchor="e").grid(row=r, column=0, columnspan=2, sticky="e")
                         r += 1
+
+    def sb_stage_sale_band(self, panel, key):
+        """(2.02) شريط «المبيعات» في لوحة المراحل: خرج مبيعات؟ برقم فاتورته وتاريخها وعميلها، ورقم الصف في دفعة المبيعات،
+        وبيانها (المرجع)، والوزن المقيد المباع — وزرٌ يفتح الفاتورة"""
+        ink, muted = self.SB_INK, (UI["muted"], "#9AA4B2")
+        band = self.sb_section(panel, "المبيعات")
+        lines = self.set_sale_lines(key)
+        info = self.set_sale_info(key)
+        if info is None:
+            ctk.CTkLabel(band, text="🧾 لم يخرج مبيعات بعد", text_color=muted, font=(UI_FONT, 13), anchor="e").grid(
+                row=0, column=0, columnspan=2, sticky="e", pady=2)
+            return band
+        ctk.CTkLabel(band, text=lines[0][1], text_color=(UI["success"], "#7EE2B8"), font=(UI_FONT, 14, "bold"),
+                     anchor="e").grid(row=0, column=0, columnspan=2, sticky="e")
+        for r, (lbl, val) in enumerate(lines[1:], 1):
+            ctk.CTkLabel(band, text=lbl, text_color=ink, font=(UI_FONT, 13, "bold"), anchor="e").grid(
+                row=r, column=1, sticky="e", padx=(4, 0))
+            ctk.CTkLabel(band, text=val, text_color=ink, font=(UI_FONT, 13), anchor="w", justify="left",
+                         wraplength=self.SB_STAGES_W - 150).grid(row=r, column=0, sticky="w")
+        return band
 
     # «صرف» و«قبض» في جانب القالب (1.92): العنوان تحته خط، وتحته شريطٌ بارز (حافة بلون البرنامج) فيه خاناته — فيُعرف
     # الصرف وبياناته من القبض وبياناته. لون الشريط لون مجموعات الخيارات نفسه فتظهر داخله بلا حواف زائدة
@@ -32212,6 +32711,7 @@ margin-left:4px}
                        ("gems2", v["gems"]), ("stones_disc", v["stones_disc"]), ("bound", v["bound"])):
             self.sb_put(k, calc(val))
         self.sb_put("pct2", f"{v['stones_pct']:g}%" if v["stones_pct"] is not None else "")
+        self.sb_put("mfg_name", self.set_manufacturer_names(key))        # (2.02) المصنّع في شريط «التصنيع»
         # تنبيهات: الخياس السالب، و«قبل» بوليش 2 يخالف الإجمالي، والصافي غير الصحيح
         notes = []
         for label, kh in (("البوليش", v["p1_khayas"]), ("التركيب", v["asm_khayas"]), ("بوليش 2", v["p2_khayas"])):
@@ -32779,6 +33279,7 @@ margin-left:4px}
             "carats": (round(gems * self.CARAT_PER_GRAM, 2) if sold and gems else None,
                        round(stones * self.CARAT_PER_GRAM, 2) if sold and stones else None),
             "assemblers": "، ".join(track.get("names", [])),
+            "mfg_name": self.set_manufacturer_names(data.get("set_number")),
             "kind": (data.get("kind") or ("الماس" if diamond > 0 else "ذهب")) if sold else "",
             "name": str(data.get("name") or "") if sold else "",
             "date": str(data.get("date") or "")[:10] if sold else "",
@@ -32799,7 +33300,7 @@ margin-left:4px}
             "weight_after": v["weight_after"], "chain": v["chain"], "total": v["total"],
             "polish2": (v["p2_before"], v["p2_after"], v["p2_khayas"]),
             "net": v["net"], "stones_discount": v["stones_disc"], "bound": v["bound"],
-            "assemblers": v["assembler"], "kind": kind,
+            "assemblers": v["assembler"], "kind": kind, "mfg_name": self.set_manufacturer_names(key),
             "name": rec.get("customer") or (str(data.get("name") or "") if sold else ""),
             "date": rec.get("date") or (str(data.get("date") or "")[:10] if sold else ""),
             "model": rec.get("model") or "", "label": rec.get("label") or "",
@@ -32921,8 +33422,13 @@ margin-left:4px}
         third = (lx1 - lx0) / 3
         three = tuple((lx1 - (i + 1) * third, lx1 - i * third) for i in range(3))     # من اليمين
 
-        def stage(top, title, heads, values=(None, None, None)):
-            cell(lx0, top, lx1, top + r, title, HEAD, size=13)
+        def stage(top, title, heads, values=(None, None, None), name=""):
+            if name:
+                # (2.02) اسم المصنّع في شريط «التصنيع» نفسه (يساره) كما في القالب على الشاشة
+                cell((lx0 + lx1) / 2, top, lx1, top + r, title, HEAD, size=13)
+                cell(lx0, top, (lx0 + lx1) / 2, top + r, name, HEAD, size=11.5)
+            else:
+                cell(lx0, top, lx1, top + r, title, HEAD, size=13)
             for (x0, x1), h, val in zip(three, heads, values):
                 cell(x0, top + r, x1, top + 2 * r, h, LABEL, size=11.5)
                 # الخياس (العمود الثالث) في خانة بيج وردية كالقالب الورقي
@@ -32930,7 +33436,7 @@ margin-left:4px}
             return top + 2 * r + v
 
         # التصنيع: ٠٫٠٤٪ = قبل البوليش — والبوليش والتركيب من «تتبع رقم التشغيل»
-        t = stage(L["body_top"], "التصنيع", ("0.08%", "0.04%", "خياس"), sec["mfg"]) + g
+        t = stage(L["body_top"], "التصنيع", ("0.08%", "0.04%", "خياس"), sec["mfg"], sec.get("mfg_name", "")) + g
         t = stage(t, "البوليش", ("قبل", "بعد", "خياس"), sec["polish"]) + g
         t = stage(t, "التركيب", ("قبل", "بعد", "خياس"), sec["assembly"])
         for label, val in (("فصوص", sec["gems"]), ("احجار", sec["stones"]), ("الماس", sec["diamond"])):
@@ -34141,6 +34647,11 @@ margin-left:4px}
                              ("bound", "الوزن المقيد")):
                 if v.get(k) is not None:
                     rows.append((label, f"{v[k]:.2f}"))
+        # (2.02) المصنّع الذي اشتغل عليه، وهل خرج مبيعات (الفاتورة، والصف في الدفعة، والبيان)
+        mfg = self.set_manufacturer_names(key)
+        if mfg:
+            rows.append(("المصنّع", mfg))
+        rows += self.set_sale_lines(key)
         return rows
 
     def update_set_move(self, inv_id, date=None, weight=None, row=None, set_number=None, note=None):

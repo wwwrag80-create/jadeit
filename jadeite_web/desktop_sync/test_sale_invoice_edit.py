@@ -68,8 +68,10 @@ d.sale_discount_pct = Pct("abc")
 assert d.sale_discount_ratio() == 0.30, "وإلا آخر نسبة مستخدمة"
 ed = member("open_sale_invoice_editor")
 assert 'entries["أحجار"].bind("<KeyRelease>", on_stones, add="+")' in ed
-assert "round(raw * disc_state['ratio'], 2)" in ed and "set_disc_ratio(r)" in ed and ed.count("set_disc_ratio()") >= 2
-assert 'if text == disc_state["last"]:' in ed
-print("✔ تعديل الأحجار في الفاتورة المرحّلة يحسب «الأحجار بعد الخصم» تلقائياً بنسبة السطر (30% ← 2.03 × 30% …) "
-      "أو النسبة الحالية لسطر جديد، والتنقّل بالأسهم لا يمسح خصماً عُدّل يدوياً")
+assert "round(raw * float(disc_state['pct']) / 100, 2)" in ed and "set_disc_ratio(r)" in ed \
+    and ed.count("set_disc_ratio()") >= 2
+assert 'self.lock_entry_typing(entries["أحجار بعد الخصم"])' in ed, "(2.02) بعد الخصم محسوبة لا تُكتب"
+assert 'vals["أحجار بعد الخصم"] = round(vals["أحجار"] * float(disc_state["pct"]) / 100, 2)' in ed
+print("✔ تعديل الأحجار في الفاتورة المرحّلة يحسب «الأحجار بعد الخصم» بنسبة السطر كما سُجّلت (أو آخر نسبة لسطر "
+      "جديد) — والنسبة تُختار بالنقر، و«بعد الخصم» لا تُكتب (2.02)")
 print("\n✅ تعديل فواتير المبيعات الصادرة سليم")
