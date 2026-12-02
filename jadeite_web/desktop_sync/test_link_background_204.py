@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""2.04 «لا أريد الشاشة مضاءة ٢٤ ساعة — البطارية تخرب»:
+"""2.04 ← 2.06: الجهاز طبيعي — لا نافذة «السماح» ولا منع نوم (الرابط على الجوال يعمل من محفوظاته والجهاز نائم).
+كان في 2.04 «لا أريد الشاشة مضاءة ٢٤ ساعة — البطارية تخرب»:
   • الشاشة تنطفئ طبيعياً دائماً (لا ES_DISPLAY_REQUIRED ولا DisplayRequired) — والرابط يعمل في الخلفية ما دام الشاحن موصولاً
     (طلب طاقة باسم البرنامج: النظام يعمل ولا يُجمَّد)؛
   • على البطارية الجهاز طبيعي: يُلغى الطلب، والغطاء عليها «سكون» (يُعاد مرة) — ويتبع وصل الشاحن وفصله كل دقيقة؛
@@ -88,10 +89,10 @@ finally:
         ctypes.windll = had
 print("✔ «🔓 السماح» يطلب إذن ويندوز (UAC) مرةً ويضبط الإعداد — ورفض الإذن فشلٌ بسببه")
 
-# ═══ ٣) التطبيق في البرنامج ═══
+# ═══ ٣) (2.06) الجهاز طبيعي: لا نافذة «السماح» ولا إذن، ولا يبقى شغّالاً على الشاحن ═══
 CALLS, BATT = [], [None]
 ns = {"sys": WIN, "live_keep_awake": lambda on, display=False: CALLS.append(("awake", on, display)),
-      "live_power_request": lambda on, display=False: (CALLS.append(("req", on, display)), (1, 3))[1],
+      "live_power_request": lambda on, display=False: (CALLS.append(("req", on, display)), ())[1],
       "live_on_battery": lambda: BATT[0]}
 exec("class A:\n" + textwrap.indent(member("live_awake_apply") + "\n" + member("live_standby_done"), "    ") + '''
     def live_awake_notice(self, ok, force=False):
@@ -100,35 +101,47 @@ exec("class A:\n" + textwrap.indent(member("live_awake_apply") + "\n" + member("
 a = ns["A"]()
 a._live = {"server": object(), "power_ok": True}
 assert a.live_standby_done((True, False)) is True and a._live["aoac_override"] is False
-assert CALLS == [("awake", True, False), ("req", True, False), ("notice", True, True)], \
-    "سكونٌ حديث لم يُعطَّل: الطلب (بلا شاشة) ثم نافذة «السماح»"
-CALLS.clear()
-a.live_standby_done((True, True))
-assert ("notice", True, True) not in CALLS, "عُطّل (ينتظر إعادة التشغيل): لا نافذة كل مرة"
-CALLS.clear()
-a.live_standby_done((False, True))
-assert CALLS == [("awake", True, False), ("req", True, False)] and a._live["modern_standby"] is False
-assert not any(c[0] in ("awake", "req") and c[2] for c in CALLS), "لا شاشة مضاءة أبداً"
-print("✔ نوع الجهاز وإعداده: «سكونٌ حديث» لم يُعطَّل ← نافذة «السماح»؛ والطلب دائماً بلا شاشة")
+assert CALLS == [("awake", False, False), ("req", False, False)], "سكونٌ حديث: لا نافذة «السماح» — والطلب يُلغى"
+assert not any(c[0] == "notice" for c in CALLS)
+print("✔ (2.06) لا نافذة «السماح» ولا إذن ويندوز، ولا منع نوم على الشاحن ولا البطارية")
 
 tick = member("live_auto_tick")
-assert tick.index("on_ac = live_on_battery() is not True") < tick.index("self.live_awake_apply(None)") \
-    < tick.index("live_keep_awake(on_ac)"), "كل دقيقة: الشاحن وُصل أو فُصل ← الطلب يتبعه، وإلا يُؤكَّد"
-notice = member("live_awake_notice")
-for need in ("الشاشة تنطفئ طبيعياً — والرابط يعمل في الخلفية ما دام الشاحن موصولاً",
-             "على البطارية الجهاز طبيعي: ينام كعادته حمايةً للبطارية", "هذا الجهاز «سكونٌ حديث»",
-             "live_disable_modern_standby()", "self.live_restart_offer()", "أعد تشغيل الجهاز مرةً واحدة"):
-    assert need in notice, need
-offer = member("live_restart_offer")
-assert '["shutdown", "/r", "/t", "60", "/c"' in offer and offer.index("messagebox.askyesno(") < offer.index("shutdown"), \
-    "إعادة التشغيل بموافقةٍ صريحة وبعد دقيقة"
+assert "live_keep_awake(" not in tick and "live_wake_arm" not in tick and "LIVE_POWER_RECHECK_SECS" not in tick
+assert "tk_background(self, live_standby_probe" not in member("start_live_view")
+for name in ("live_standby_done", "live_power_auto", "start_live_view", "live_auto_tick", "live_check_power"):
+    assert "live_awake_notice(" not in member(name) and "live_restart_offer(" not in member(name), name
 auto = member("live_power_auto")
-assert "dc_restore = not load_ui_prefs().get(self.LIVE_DC_RESTORE_PREF)" in auto and "_PWR_DC_RESTORE" in auto
-assert "save_ui_pref(self.LIVE_DC_RESTORE_PREF, True)" in auto, "الغطاء على البطارية يُعاد «سكون» مرةً واحدة"
-assert module_src("_PWR_DC_SETTINGS") == "_PWR_DC_SETTINGS = ()"
-assert "tk_background(self, live_standby_probe, self.live_standby_done)" in member("start_live_view")
+assert "if load_ui_prefs().get(self.LIVE_POWER_NORMAL_PREF):" in auto and auto.index("live_wake_disarm()") < \
+    auto.index("live_power_normal_cmds()"), "مرةً واحدة: مهمة الإيقاظ تُحذف والطاقة لطبيعة ويندوز"
+assert "elevate=True" not in auto and "runas" not in auto
 summary = member("live_state_summary")
-assert "🔋 على البطارية: الجهاز طبيعي (ينام كعادته)" in summary and "⏳ يلزم إعادة تشغيل الجهاز مرة" in summary
-print("✔ كل دقيقة يتبع الشاحن، والبطارية طبيعية (غطاؤها «سكون» مرةً)، ونافذة «السماح» وإعادة التشغيل بموافقة، "
-      "والمدير يرى الحال")
-print("\n✅ 2.04: الشاشة تنطفئ طبيعياً والرابط في الخلفية على الشاحن سليم")
+assert "💤 الجهاز طبيعي (ينام كعادته)" in summary and "🔓 السماح" not in summary and "يُوقَظ الجهاز" not in summary
+print("✔ ما ضبطته النسخ السابقة (الغطاء والنوم ومهمة الإيقاظ) يُعاد لطبيعة ويندوز مرةً بلا إذن، والمدير يرى «الجهاز طبيعي»")
+
+# ═══ ٤) (2.06) ضغط الصفحات ═══
+import gzip, collections, hashlib, threading, json, datetime
+env2 = {"re": re, "time": types.SimpleNamespace(sleep=lambda s: None), "threading": threading, "sys": sys,
+        "hashlib": hashlib, "json": json, "datetime": datetime, "LIVE_SW_JS": "x"}
+for fn in ("live_escape", "live_same", "live_key_hash"):
+    exec(module_src(fn), env2)
+LVS = ast.get_source_segment(src, next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "LiveViewServer"))
+exec(LVS, env2)
+srv = env2["LiveViewServer"]("k1", collections.deque())
+big = ("<p>" + "ذهب " * 2000 + "</p>").encode("utf-8")
+GZ = b"GET /?k=k1 HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip, deflate, br\r\n\r\n"
+body, hd = srv.compress(GZ, 200, big, ())
+assert dict(hd)["Content-Encoding"] == "gzip" and gzip.decompress(body) == big and len(body) * 10 < len(big)
+body, hd = srv.compress(GZ, 200, b'{"a":' + b"1," * 900 + b'2}', (("Content-Type", "application/json; charset=utf-8"),))
+assert dict(hd)["Content-Encoding"] == "gzip"
+assert srv.compress(GZ.replace(b"gzip, ", b""), 200, big, ()) == (big, ()), "المتصفح لا يقبل الضغط: كما هو"
+assert srv.compress(GZ, 200, b"<p>small</p>", ()) == (b"<p>small</p>", ()), "الصغير كما هو"
+assert srv.compress(GZ, 404, big, ()) == (big, ())
+font = (("Content-Type", "font/ttf"),)
+assert srv.compress(GZ, 200, big, font) == (big, font), "الخط كما هو"
+assert "body, headers = self.compress(data, status, body, headers)" in LVS
+print(f"✔ (2.06) ضغط الصفحات والبيانات (gzip) لمن يقبله: صفحةٌ تجريبية من {len(big)//1024} ك.ب إلى أقل من عُشرها")
+
+# ═══ ٥) (2.06) الجوال يحفظ كل الفترات بكل صفحاتها ═══
+assert member("LIVE_PREFETCH_DETAIL").strip().startswith("LIVE_PREFETCH_DETAIL = 10 ** 6")
+print("✔ (2.06) قائمة الصفحات: كل الفترات بكل صفحاتها الفرعية")
+print("\n✅ 2.06: الجهاز طبيعي (بلا «السماح» ولا منع نوم) والجوال يحفظ كل شيء مضغوطاً")

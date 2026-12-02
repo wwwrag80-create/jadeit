@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.05.0"
+APP_VERSION = "2.06.0"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -4968,6 +4968,17 @@ _PWR_AC_EXTRAS = (("SUB_SLEEP", "bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d", "1"),
                   ("fea3413e-7e05-4911-9a71-700331f1c294", "f15576e8-98b7-4186-b944-eafa664402d9", "1"))
 
 
+# (2.06) الجهاز طبيعي: لا يبقى شغّالاً على الشاحن — الرابط على الجوال يعمل من محفوظاته والجهاز نائم أو مطفأ. ما ضبطته
+# النسخ السابقة يُعاد مرةً واحدة بلا إذن: الغطاء «سكون» على الشاحن والبطارية، والنوم على الشاحن بعد ٣٠ دقيقة (افتراض ويندوز)
+_PWR_NORMAL = (("ac", "SUB_BUTTONS", "LIDACTION", "1"), ("dc", "SUB_BUTTONS", "LIDACTION", "1"),
+               ("ac", "SUB_SLEEP", "STANDBYIDLE", "1800"))
+
+
+def live_power_normal_cmds():
+    return ([["powercfg", f"/set{side}valueindex", "SCHEME_CURRENT", sub, key, val] for side, sub, key, val in _PWR_NORMAL]
+            + [["powercfg", "/setactive", "SCHEME_CURRENT"]])
+
+
 def live_power_extras_cmds():
     return ([["powercfg", "/setacvalueindex", "SCHEME_CURRENT", sub, key, val] for sub, key, val in _PWR_AC_EXTRAS]
             + [["powercfg", "/setactive", "SCHEME_CURRENT"]])
@@ -5521,6 +5532,7 @@ class LiveViewServer:
                     rest += chunk
                 data = head + sep + rest
             status, body, head_only, headers = self.respond(data)
+            body, headers = self.compress(data, status, body, headers)
             conn.sendall(self.http(status, b"" if head_only else body, headers))
         except Exception:
             pass
@@ -5604,6 +5616,23 @@ class LiveViewServer:
         if isinstance(html, str):
             html = html.encode("utf-8")
         return int(box.get("status", 200)), html, method == "HEAD", ()
+
+    ZIP_TYPES = ("text/html", "application/json", "application/javascript")
+
+    def compress(self, raw, status, body, headers):
+        """(2.06) الصفحات والبيانات مضغوطة (gzip) إن قبلها المتصفح: تصل إلى الجوال أصغر بعدة مرات فتستهلك باقة أقل"""
+        try:
+            lines = raw.partition(b"\r\n\r\n")[0].lower().split(b"\r\n")
+            if status != 200 or len(body) < 1024 or not any(
+                    x.startswith(b"accept-encoding:") and b"gzip" in x for x in lines[1:]):
+                return body, headers
+            ctype = next((v for k, v in headers if k.lower() == "content-type"), self.HTML).split(";")[0].strip()
+            if ctype not in self.ZIP_TYPES or any(k.lower() == "content-encoding" for k, _v in headers):
+                return body, headers
+            import gzip
+            return gzip.compress(body, 6), tuple(headers) + (("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding"))
+        except Exception:
+            return body, headers
 
     def key_ok(self, given):
         verifier = self.verifier
@@ -26863,17 +26892,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             parts.append(f"رابط التفعيل: {st['action_url']}")      # المدير يفعّله من جهازه بحساب Tailscale نفسه
         if st.get("account"):
             parts.append(f"حساب Tailscale: {st['account']}")
-        if st.get("power_ok") is False:
-            parts.append("⚠️ الجهاز ينام عند إغلاق الغطاء")
-        live = self.__dict__.get("_live") or {}
-        if live.get("modern_standby") and not live.get("aoac_override"):
-            parts.append("⚠️ سكونٌ حديث: انطفاء الشاشة يوقف الرابط — «🔓 السماح» على الجهاز ثم إعادة تشغيله")
-        elif live.get("modern_standby"):
-            parts.append("⏳ يلزم إعادة تشغيل الجهاز مرة")
-        if live.get("awake_ac") is False:
-            parts.append("🔋 على البطارية: الجهاز طبيعي (ينام كعادته)")
-        if live.get("wake_ok"):
-            parts.append("⏰ يُوقَظ الجهاز إن نام (على الشاحن)")
+        parts.append("💤 الجهاز طبيعي (ينام كعادته) — والجوال يعرض محفوظاته حين ينام")
         slept = st.get("slept")
         if slept and time.time() - slept[1] < 86400:
             parts.append(f"⚠️ نام الجهاز {datetime.datetime.fromtimestamp(slept[0]):%H:%M}–"
@@ -26950,8 +26969,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self._live = {"server": server, "pending": pending, "msgs": {}, "nonces": collections.deque(maxlen=500),
                       "tick_at": time.time(),
                       "auto_check_at": time.time() - self.LIVE_AUTO_CHECK_SECS + self.LIVE_AUTO_FIRST_SECS}
-        self.live_awake_apply(None)                       # (2.00.1) طلب طاقة باسم البرنامج فوراً، ثم نوع الجهاز
-        tk_background(self, live_standby_probe, self.live_standby_done)     # (2.04) ونوع سكونه وإعداده
+        self.live_awake_apply(None)                       # (2.06) الجهاز طبيعي: لا طلب طاقة ولا منع نوم
         self.live_start_relay()
         save_ui_pref(LIVE_ENABLED_PREF, True)
         self.live_sync_async()
@@ -27094,23 +27112,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 self.start_live_view()
             live = self.__dict__.get("_live")
             if live and live.get("server") is not None:
-                # (2.04) كل دقيقة: على الشاحن لا نوم (والشاشة تنطفئ طبيعياً)، وعلى البطارية طبيعي — ويتبع وصل الشاحن وفصله
-                on_ac = live_on_battery() is not True
-                if "awake_ac" in live and on_ac != live["awake_ac"]:
-                    self.live_awake_apply(None)
-                else:
-                    live_keep_awake(on_ac)
+                # (2.06) الجهاز طبيعي: لا منع نوم ولا إيقاظ — ينام كعادته على الشاحن والبطارية، والجوال يعرض محفوظاته
+                # حين ينام ويرسل ما سُجّل حين يعود. ما ضبطته النسخ السابقة يُعاد مرةً بلا إذن ولا نافذة
                 auto = self.__dict__.setdefault("_live_auto", {})
-                now = time.time()
-                # (2.02) الطاقة تُراجع كل ١٥ دقيقة وتُعاد إن غيّرها أحد (الغطاء أو النوم) — بإذن ويندوز أول مرة وحدها
-                if now - auto.get("power_at", 0) > self.LIVE_POWER_RECHECK_SECS:
-                    first = not auto.get("power_at")
-                    auto["power_at"] = now
-                    self.live_power_auto(elevate=first)
-                # ومهمة الإيقاظ موعدها أمامنا دائماً (إن نام الجهاز يوقظه ويندوز فيعود الرابط)
-                if now - auto.get("wake_at", 0) > self.LIVE_WAKE_EVERY_SECS:
-                    auto["wake_at"] = now
-                    tk_background(self, live_wake_arm, lambda ok_, live=live: live.__setitem__("wake_ok", bool(ok_)))
+                if not auto.get("power_at"):
+                    auto["power_at"] = time.time()
+                    self.live_power_auto()
                 if (not live.get("auto_busy")
                         and time.time() - live.get("auto_check_at", 0) > self.LIVE_AUTO_CHECK_SECS):
                     self.live_auto_check()
@@ -27123,61 +27130,50 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 pass
 
     def live_awake_apply(self, modern):
-        """(2.04) الشاشة تنطفئ طبيعياً دائماً (كانت تبقى مضاءة على أجهزة «السكون الحديث» — 2.00.1)؛ وما دام الشاحن موصولاً
-        لا ينام الجهاز: طلب طاقة رسمي باسم البرنامج (النظام يعمل، والبرنامج لا يُجمَّد) فيعمل الرابط في الخلفية والشاشة
-        مطفأة — وعلى البطارية يُلغى الطلب فالجهاز طبيعي (ينام كعادته حمايةً للبطارية). يرجع: هل الطلب قائم (الشاحن)"""
+        """(2.06) الجهاز طبيعي: يُلغى أي طلب طاقة أو منع نوم (كان على الشاحن منذ 2.04) — ينام كعادته ولا يبقى شغّالاً
+        على الشاحن، والرابط على الجوال يعمل من محفوظاته حتى يستيقظ. يرجع False (لا طلب قائم)"""
         live = self.__dict__.get("_live")
         if not live or live.get("server") is None or not sys.platform.startswith("win"):
             return None
         if modern is not None or "modern_standby" not in live:
             live["modern_standby"] = modern
         live["display_on"] = False
-        on_ac = live_on_battery() is not True
-        live["awake_ac"] = on_ac
-        live_keep_awake(on_ac)
-        live["power_request"] = live_power_request(on_ac)
-        return on_ac
+        live["awake_ac"] = False
+        live_keep_awake(False)
+        live["power_request"] = live_power_request(False)
+        return False
 
     def live_standby_done(self, probe):
-        """(2.04) نوع سكون الجهاز وإعداده: «سكونٌ حديث» لم يُعطَّل ← نافذة «السماح» (مرة، ثم إعادة تشغيل)"""
+        """(2.04) نوع سكون الجهاز وإعداده — (2.06) للعلم وحده: لا نافذة «السماح» ولا إذن (الجهاز طبيعي)"""
         modern, override = probe if isinstance(probe, tuple) and len(probe) == 2 else (None, None)
         live = self.__dict__.get("_live")
         if live is None:
             return None
         live["aoac_override"] = override
         self.live_awake_apply(modern)
-        if modern and not override and sys.platform.startswith("win"):
-            self.live_awake_notice(live.get("power_ok", True), force=True)
         return modern
 
     LIVE_DC_RESTORE_PREF = "live_dc_lid_restored_v1"
 
-    def live_power_auto(self, elevate=True):
-        """الطاقة وحدها: بلا إذنٍ أولاً، وإن احتاج إذن ويندوز طُلب (elevate: أول مرة وحدها) — والنتيجة للمدير، وعلى الجهاز
-        نافذة «السماح» مرة (live_awake_notice). (2.02) يُعاد كل ١٥ دقيقة بلا إذن: ما غيّره أحدٌ يعود، ومؤقتات الإيقاظ
-        والاتصال في السكون تُضبط كل مرة"""
-        dc_restore = not load_ui_prefs().get(self.LIVE_DC_RESTORE_PREF)
+    LIVE_POWER_NORMAL_PREF = "live_power_normal_v1"
+
+    def live_power_auto(self, elevate=False):
+        """(2.06) الجهاز طبيعي: ما ضبطته النسخ السابقة ليبقى شغّالاً (الغطاء «لا شيء» والنوم «أبداً» على الشاحن، ومهمة
+        الإيقاظ) يُعاد مرةً واحدة إلى طبيعة ويندوز — بلا إذن ولا نافذة (elevate لا يُستعمل)"""
+        if load_ui_prefs().get(self.LIVE_POWER_NORMAL_PREF):
+            return
 
         def work():
-            if dc_restore:
-                # (2.04) البطارية طبيعية: الغطاء عليها «سكون» كما كان قبل 2.00 (مرة واحدة)
-                for sub, key, val in _PWR_DC_RESTORE:
-                    live_run_capture(["powercfg", "/setdcvalueindex", "SCHEME_CURRENT", sub, key, val], timeout=15)
-            if live_power_ok(live_power_read()):
-                for cmd in live_power_extras_cmds():
-                    live_run_capture(cmd, timeout=15)
-                return True, ""
-            return live_power_fix(elevate=elevate)
+            live_wake_disarm()
+            codes = [live_run_capture(cmd, timeout=15)[0] for cmd in live_power_normal_cmds()]
+            return all(c == 0 for c in codes)
 
-        def done(res):
-            ok_ = bool(res[0]) if isinstance(res, tuple) else False
+        def done(ok_):
             live = self.__dict__.get("_live")
-            if live is not None and sys.platform.startswith("win"):
-                live["power_ok"] = ok_
-                if dc_restore:
-                    save_ui_pref(self.LIVE_DC_RESTORE_PREF, True)
-                if elevate:
-                    self.live_awake_notice(ok_)
+            if live is not None:
+                live["power_ok"] = True
+            if ok_ is not None and sys.platform.startswith("win"):
+                save_ui_pref(self.LIVE_POWER_NORMAL_PREF, True)
         tk_background(self, work, done)
 
     LIVE_AWAKE_NOTICE_PREF = "live_awake_notice_v3"      # (2.04) مرةً أخرى: الشاشة تنطفئ طبيعياً والرابط في الخلفية
@@ -27397,31 +27393,14 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         return steps
 
     def live_check_power(self, add, snap):
-        """(خيط خلفي) خطوة الطاقة: الجهاز النائم لا يشغّل الرابط — الغطاء والنوم عند توصيل الشاحن، والشاحن نفسه"""
-        power = live_power_read()
-        live = self.__dict__.get("_live")
-        if power is None:
-            return
-        ok_ = live_power_ok(power)
-        if live is not None:
-            live["power_ok"] = ok_
+        """(2.06) خطوة الطاقة: الجهاز طبيعي — ينام كعادته ولا يبقى شغّالاً على الشاحن، والرابط على الجوال من محفوظاته"""
         slept = snap.get("slept")
         note = ""
         if slept and time.time() - slept[1] < 86400:
             note = (f"\nنام الجهاز من {datetime.datetime.fromtimestamp(slept[0]):%H:%M} إلى "
-                    f"{datetime.datetime.fromtimestamp(slept[1]):%H:%M} — كان الرابط متوقفاً، وعاد وحده بعد الاستيقاظ")
-        if live is not None and live.get("modern_standby") and not live.get("aoac_override"):
-            note += ("\nهذا الجهاز «سكونٌ حديث»: انطفاء شاشته يُنيمه فيتوقف الرابط — على الجهاز نافذة «🔓 السماح»: يُضغط مرةً "
-                     "ثم يُعاد تشغيل الجهاز، فتنطفئ الشاشة والرابط يعمل")
-        elif live is not None and live.get("modern_standby"):
-            note += "\n⏳ ضُبط الجهاز لتنطفئ شاشته والرابط يعمل — يلزم إعادة تشغيله مرة"
-        add(ok_, "الجهاز لا ينام (غطاء اللابتوب)",
-            ("عند توصيل الشاحن: إغلاق الغطاء لا يفعل شيئاً، ولا نوم ولا إسبات — أغلق الغطاء والرابط يعمل" if ok_ else
-             "إغلاق الغطاء (أو ترك الجهاز) ينيمه فيتوقف الرابط — اضغط «💤 امنع النوم» مرة واحدة (قد يطلب ويندوز إذنك: "
-             "اضغط نعم)") + note, None if ok_ else "power")
-        if live_on_battery():
-            add(False, "الشاحن موصول", "اللابتوب على البطارية: الجهاز طبيعي — ينام كعادته حمايةً للبطارية فيتوقف الرابط "
-                "حتى الشحن والاستيقاظ — صِل الشاحن وأبقِه موصولاً")
+                    f"{datetime.datetime.fromtimestamp(slept[1]):%H:%M} — عرض الجوال محفوظاته، وعاد الرابط وحده بعد الاستيقاظ")
+        add(True, "الجهاز طبيعي", "ينام كعادته ولا يبقى شغّالاً على الشاحن — وحين ينام أو يُطفأ يعرض الجوال كل البيانات "
+            "من محفوظاته ويرسل ما سُجّل حين يعود" + note, None)
 
     LIVE_CHECK_ACTIONS = {"start": "▶️ شغّل الآن", "install": "⬇️ ثبّت الآن", "login": "🔑 سجّل الدخول",
                           "enable": "✅ فعّل الآن", "relay": "🔄 أعد المحاولة", "sync": "📤 أرسل الآن",
@@ -27908,7 +27887,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         return {"status": status, "html": html}
 
     # ══ (2.05) الجوال يحفظ كل شيء: البصمة، وقائمة الصفحات ببصماتها، وبيانات الكشوف ══
-    LIVE_PREFETCH_DETAIL = 2          # آخر فترتين بكل صفحاتهما الفرعية (الأقسام والعمال)، والأقدم بشاشاتها
+    LIVE_PREFETCH_DETAIL = 10 ** 6    # (2.06) كل الفترات بكل صفحاتها الفرعية (الأقسام والعمال وأنواع المبيعات)
     LIVE_OPS_SQL = "CREATE TABLE IF NOT EXISTS live_ops (uid TEXT PRIMARY KEY, ts TEXT, ok INTEGER, result TEXT)"
     LIVE_OPS_KEEP_DAYS = 180
     _LIVE_UID = re.compile(r"[A-Za-z0-9_.\-]{8,80}")
@@ -27984,7 +27963,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         return out
 
     def live_manifest(self):
-        """كل صفحات الرابط ببصماتها، والأحدث أولاً: الرئيسية، وشاشات كل فترة (وصفحات آخر فترتين الفرعية)، والنماذج،
+        """كل صفحات الرابط ببصماتها، والأحدث أولاً: الرئيسية، وشاشات كل فترة بكل صفحاتها الفرعية، والنماذج،
         والعمليات، و«📒 الكشوف» — وبيانات الكشوف لكل فترة"""
         from urllib.parse import urlencode
         sig, fps, cur = self.live_data_sig(), self.live_period_fps(), self.current_display_month

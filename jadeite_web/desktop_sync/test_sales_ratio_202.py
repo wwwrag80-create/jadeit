@@ -257,7 +257,7 @@ assert not any("/setdcvalueindex" in c for c in extras), "ولا إيقاظ عل
 assert "cmds += live_power_extras_cmds()" in module_src("live_power_fix")
 assert "live_wake_disarm()" in member("on_app_closing")
 tick = member("live_auto_tick")
-assert "self.live_power_auto(elevate=first)" in tick and "tk_background(self, live_wake_arm," in tick
+assert "self.live_power_auto()" in tick and "live_wake_arm" not in tick, "(2.06) لا إيقاظ: الجهاز طبيعي"
 assert '= "live_awake_notice_v' in member("LIVE_AWAKE_NOTICE_PREF"), "نافذة «السماح» مرةً أخرى بما أُضيف"
 assert "يوقظه ويندوز خلال ١٠ دقائق" in member("live_awake_notice")
 print("✔ الرابط في الخلفية: الطاقة تُراجع كل ١٥ دقيقة بلا إذن، ومهمة إيقاظ يتقدّم موعدها (UTF-16، على الشاحن وحده) "

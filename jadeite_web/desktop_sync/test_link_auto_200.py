@@ -90,16 +90,14 @@ t.live_auto_tick()
 assert t.calls == ["start", "start", "power"], "شُغّل: الطاقة مرة، ولا فحص قبل وقته"
 t.live_auto_tick()
 assert t.calls == ["start", "start", "power"], "يعمل: لا تشغيل ولا طاقة مرةً ثانية (قبل ١٥ دقيقة)"
-assert WAKE == ["arm"] and t._live.get("wake_ok") is True, "(2.02) ومهمة الإيقاظ مرة (ثم كل ٥ دقائق)"
+assert WAKE == [], "(2.06) لا مهمة إيقاظ: الجهاز طبيعي"
 t._live_auto["power_at"] -= 901
-t._live_auto["wake_at"] -= 301
 t.live_auto_tick()
-assert t.calls[-1] == "power-recheck" and WAKE == ["arm", "arm"], "(2.02) كل ١٥ دقيقة تُراجع الطاقة بلا إذن، والإيقاظ يتقدّم"
-del t.calls[-1]
+assert t.calls == ["start", "start", "power"], "(2.06) والطاقة تُعاد لطبيعتها مرةً واحدة فقط"
 t._live["auto_check_at"] = _time.time() - 601
 t.live_auto_tick()
 assert t.calls[-1] == "check" and len(t.scheduled) == 5, "حان وقت الفحص (١٠ دقائق)"
-assert AWAKE and all(a == (True, False) for a in AWAKE), "ومنع السكون يُؤكَّد في كل دورةٍ والرابط يعمل"
+assert not any(a[0] for a in AWAKE), "(2.06) لا منع نوم أبداً: الجهاز طبيعي"
 t.on = False
 t.live_auto_tick()
 assert len(t.scheduled) == 5, "ليس حساب عميل: تتوقف الدورة"
@@ -165,9 +163,9 @@ assert pw.startswith("_PWR_DC_SETTINGS = ()") and '_PWR_DC_RESTORE = (("SUB_BUTT
 fix = ast.get_source_segment(src, next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "live_power_fix"))
 assert '"/setdcvalueindex"' in fix and "if not elevate:" in fix and fix.index("if not elevate:") < fix.index('"runas"')
 auto = member("live_power_auto")
-assert "live_power_ok(live_power_read())" in auto and "live_power_fix(elevate=elevate)" in auto
-assert "if elevate:" in auto and "self.live_awake_notice(ok_)" in auto, "(2.02) المراجعة الدورية بلا إذن ولا نافذة"
-print("✔ الطاقة وحدها: الغطاء «لا شيء» على الشاحن والبطارية، بلا إذنٍ أولاً ثم إذن ويندوز مرة إن لزم")
+assert "live_power_normal_cmds()" in auto and "live_power_fix" not in auto and "live_awake_notice" not in auto, \
+    "(2.06) الجهاز طبيعي: ما ضُبط يُعاد لطبيعة ويندوز مرةً بلا إذن ولا نافذة"
+print("✔ الطاقة: (2.06) الجهاز طبيعي — لا يُفرض شيء، وما ضبطته النسخ السابقة يُعاد مرةً بلا إذن")
 
 # ═══ ٥) «الرصيد» في كاستنج الرابط ═══
 render = member("render_stage_ops_table")

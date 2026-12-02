@@ -661,9 +661,10 @@ assert "live_keep_awake(False)" in member("stop_live_view")
 tick2 = member("_live_tick")
 assert "if now - last > self.LIVE_SLEEP_GAP:" in tick2 and 'live["slept"] = (last, now)' in tick2 \
     and "self.live_start_relay()" in tick2, "بعد الاستيقاظ: الوسيط يُعاد ويُبلَّغ المدير"
-assert "self.live_check_power(add, snap)" in check and '"power")' in member("live_check_power")
+assert "self.live_check_power(add, snap)" in check and 'add(True, "الجهاز طبيعي"' in member("live_check_power"), \
+    "(2.06) الجهاز طبيعي: ينام كعادته والجوال من محفوظاته"
 assert "tk_background(win, live_power_fix, powered)" in member("open_live_check")
-assert '"⚠️ الجهاز ينام عند إغلاق الغطاء"' in member("live_state_summary") and "نام الجهاز" in member("live_state_summary")
+assert "💤 الجهاز طبيعي (ينام كعادته)" in member("live_state_summary") and "نام الجهاز" in member("live_state_summary")
 # 1.96.4: الرابط — الخط، والجداول على قدر محتواها، وبلا المحذوفات، وتاريخ الكاستنج أولاً، وبلا شروحٍ ولا معادلات
 css = member("LIVE_CSS")
 assert '"Jadeite Plex"' in css and "width:fit-content" in css and "table{border-collapse:collapse;width:auto" in css

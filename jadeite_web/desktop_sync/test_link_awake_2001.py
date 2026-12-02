@@ -135,20 +135,21 @@ a = ns["A"]()
 a._live = {"server": object()}
 CALLS.clear()
 # (2.04) الشاشة تنطفئ طبيعياً دائماً (لا ES_DISPLAY_REQUIRED) — والطلب على الشاحن وحده
-assert a.live_awake_apply(None) is True and a._live["display_on"] is False, "الشاحن (أو جهاز مكتبي): لا نوم، والشاشة طبيعية"
-assert a.live_awake_apply(True) is True and a._live["modern_standby"] is True and not a._live["display_on"]
+# (2.06) الجهاز طبيعي على الشاحن والبطارية: يُلغى أي طلب طاقة ومنع نوم (الرابط على الجوال من محفوظاته)
+assert a.live_awake_apply(None) is False and a._live["display_on"] is False and a._live["awake_ac"] is False
+assert a.live_awake_apply(True) is False and a._live["modern_standby"] is True and not a._live["display_on"]
 BATT[0] = True
-assert a.live_awake_apply(None) is False and a._live["awake_ac"] is False, "البطارية: يُلغى الطلب — الجهاز طبيعي"
-assert CALLS == [("awake", True, False), ("req", True, False), ("awake", True, False), ("req", True, False),
-                 ("awake", False, False), ("req", False, False)]
+assert a.live_awake_apply(None) is False
+assert CALLS == [("awake", False, False), ("req", False, False)] * 3
 BATT[0] = None
 a._live = {}
 assert a.live_awake_apply(True) is None, "الرابط لا يعمل: لا شيء"
 start = member("start_live_view")
-assert "self.live_awake_apply(None)" in start and "tk_background(self, live_standby_probe, self.live_standby_done)" in start
+assert "self.live_awake_apply(None)" in start and "live_standby_probe" not in start, "(2.06) لا فحص سكون ولا نافذة"
 assert "live_power_request(False)" in member("stop_live_view")
 tick = member("live_auto_tick")
-assert "on_ac = live_on_battery() is not True" in tick and "live_keep_awake(on_ac)" in tick, "يُؤكَّد كل دقيقة ويتبع الشاحن"
+assert "live_keep_awake(" not in tick and "live_wake_arm" not in tick and "self.live_power_auto()" in tick, \
+    "(2.06) لا منع نوم ولا إيقاظ — والطاقة تُعاد لطبيعتها مرة"
 assert "display=True" not in src.split("def live_awake_apply")[1].split("def live_power_auto")[0], "لا شاشة مضاءة"
 fix = ast.get_source_segment(src, next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "live_power_fix"))
 assert "*_PWR_WIFI" in fix, "والواي فاي «أقصى أداء»"
@@ -161,9 +162,18 @@ assert "self.LIVE_AWAKE_NOTICE_PREF" in notice and \
 assert "🔓 السماح" in notice and "live_power_fix(elevate=True)" in notice and "if not good:" in notice, \
     "وإن لم يسمح ويندوز: زر «🔓 السماح» يطلب إذنه"
 assert "الشاشة تنطفئ طبيعياً" in notice and "الشاشة تبقى مضاءة" not in notice
-assert "self.live_awake_notice(ok_)" in member("live_power_auto")
+auto = member("live_power_auto")
+assert "live_awake_notice" not in auto and "elevate=True" not in auto and "live_wake_disarm()" in auto \
+    and "live_power_normal_cmds()" in auto and "save_ui_pref(self.LIVE_POWER_NORMAL_PREF, True)" in auto, \
+    "(2.06) لا نافذة ولا إذن: ما ضُبط يُعاد لطبيعة ويندوز مرة"
+assert "live_awake_notice" not in member("live_standby_done") and "live_awake_notice" not in member("start_live_view")
+cmds = {"sys": WIN}
+exec(module_src("_PWR_NORMAL") + "\n" + module_src("live_power_normal_cmds"), cmds)
+nc = cmds["live_power_normal_cmds"]()
+assert ["powercfg", "/setacvalueindex", "SCHEME_CURRENT", "SUB_BUTTONS", "LIDACTION", "1"] in nc
+assert ["powercfg", "/setdcvalueindex", "SCHEME_CURRENT", "SUB_BUTTONS", "LIDACTION", "1"] in nc
+assert ["powercfg", "/setacvalueindex", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE", "1800"] in nc
 summary = member("live_state_summary")
-assert "سكونٌ حديث: انطفاء الشاشة يوقف الرابط" in summary and "الشاشة مضاءة" not in summary
-assert "سكونٌ حديث" in member("live_check_power")
+assert "سكونٌ حديث" not in summary and "الشاشة مضاءة" not in summary and "💤 الجهاز طبيعي" in summary
 print("✔ على الجهاز نافذة «السماح» بما فُعّل (وزر «🔓 السماح» إن احتاج ويندوز إذنه)، والمدير يرى حال الجهاز")
 print("✔ الرابط والشاشة مطفأة 2.00.1 سليم")
