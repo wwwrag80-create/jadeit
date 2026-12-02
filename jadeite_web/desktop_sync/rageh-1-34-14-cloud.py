@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.04.0"
+APP_VERSION = "2.05.0"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -5266,6 +5266,129 @@ def open_url_window(url):
         return False
 
 
+# ── (2.05) رابط المدير يعمل والجهاز مطفأ: «عامل الخدمة» على الجوال (Service Worker) يقف بين الصفحة والجهاز ──
+#   • كل صفحة تُطلب من الجهاز أولاً، وإن لم يرد خلال ثوانٍ (أو كان مطفأً) تُعرض آخر نسخةٍ محفوظة على الجوال؛
+#   • صفحةٌ لم تُحفظ بعد ← «📒 الكشوف» (يحسبها الجوال من البيانات المحفوظة)؛
+#   • عمليةٌ تُرسل والجهاز مطفأ تُحفظ على الجوال بترتيبها ورقمها الفريد، وتُرسل وحدها حين يعود (ولا تُسجَّل مرتين أبداً).
+LIVE_SW_JS = r"""'use strict';
+var C='jadeite-v1',DB='jadeite',ST='outbox',DROP=['m','n','qd','miss','_'];
+self.addEventListener('install',function(){self.skipWaiting()});
+self.addEventListener('activate',function(e){e.waitUntil(self.clients.claim())});
+function idb(){return new Promise(function(res,rej){var r=indexedDB.open(DB,1);
+r.onupgradeneeded=function(){r.result.createObjectStore(ST,{keyPath:'seq',autoIncrement:true})};
+r.onsuccess=function(){res(r.result)};r.onerror=function(){rej(r.error)}})}
+function tx(mode,fn){return idb().then(function(db){return new Promise(function(res,rej){
+var t=db.transaction(ST,mode),q=fn(t.objectStore(ST));t.oncomplete=function(){res(q?q.result:null)};
+t.onerror=function(){rej(t.error)}})})}
+function qAdd(url,body){return tx('readwrite',function(s){return s.add({url:url,body:body,ts:Date.now()})})}
+function qAll(){return tx('readonly',function(s){return s.getAll()})}
+function qDel(seq){return tx('readwrite',function(s){return s.delete(seq)})}
+function qCount(){return tx('readonly',function(s){return s.count()})}
+function clean(u){var x=new URL(u);DROP.forEach(function(k){x.searchParams.delete(k)});x.searchParams.sort();return x}
+function norm(u){return clean(u).toString()}
+function late(p,ms){return new Promise(function(res,rej){var t=setTimeout(function(){rej('timeout')},ms);
+p.then(function(r){clearTimeout(t);res(r)},function(e){clearTimeout(t);rej(e)})})}
+async function loose(cache,u){var x=clean(u),want={};x.searchParams.forEach(function(v,k){want[k]=v});
+var keys=await cache.keys(),best=null,bp='';
+for(var i=0;i<keys.length;i++){var y=new URL(keys[i].url),ys={},ok=y.pathname===x.pathname;
+y.searchParams.forEach(function(v,k){ys[k]=v});
+if(ok)for(var k in want){if(k!=='p'&&ys[k]!==want[k]){ok=false;break}}
+if(ok)for(var k2 in ys){if(k2!=='p'&&!(k2 in want)){ok=false;break}}
+if(!ok||(want.p&&ys.p!==want.p))continue;if(!best||(ys.p||'')>bp){best=keys[i];bp=ys.p||''}}
+return best?cache.match(best):null}
+var downAt=0;
+function isDown(){return downAt&&Date.now()-downAt<120000}
+async function netFirst(req,ms){var cache=await caches.open(C),key=norm(req.url),nav=req.mode==='navigate';
+var p=fetch(req).then(function(r){downAt=r.status>=500?Date.now():0;
+if(r.status===200&&r.type==='basic'){cache.put(key,r.clone())}return r},function(e){downAt=Date.now();throw e});
+p.catch(function(){});
+if(nav&&isDown())ms=Math.min(ms,1500);
+try{var r=await late(p,ms);if(r.status>=500)throw 'down';return r}
+catch(e){var hit=(await cache.match(key))||(await loose(cache,req.url));if(hit)return hit;
+if(e==='timeout'&&!isDown()){try{r=await late(p,25000);if(r.status<500)return r}catch(_){}downAt=Date.now()}
+var u=new URL(req.url),k=u.searchParams.get('k');
+if(req.mode==='navigate'&&k&&u.searchParams.get('v')!=='book'){
+return Response.redirect('/?k='+encodeURIComponent(k)+'&v=book&miss=1',302)}
+return new Response('',{status:504})}}
+async function post(req){var body=await req.clone().text();
+try{var r=await late(fetch(req),20000);if(r.status>=500&&r.status!==503)throw 'down';return r}
+catch(e){await qAdd(req.url,body);try{await self.registration.sync.register('jd-outbox')}catch(_){}
+var p=new URLSearchParams(body),a=new URL(req.url),back=new URL('/',self.location.origin);
+['k','v','p','f','op','kind','q','id','c','w','s','o'].forEach(function(k){var v=p.get(k)||a.searchParams.get(k);
+if(v)back.searchParams.set(k,v)});
+back.searchParams.set('qd','1');return Response.redirect(back.toString(),303)}}
+var flushing=null;
+function flush(){if(flushing)return flushing;flushing=(async function(){var out=[],items=await qAll();
+for(var i=0;i<items.length;i++){var it=items[i];
+try{var r=await late(fetch(it.url||'/',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+body:it.body+'&_q=1',credentials:'same-origin'}),45000);if(r.status!==200)break;
+out.push(await r.json());await qDel(it.seq)}catch(e){break}}
+if(out.length){(await self.clients.matchAll()).forEach(function(c){c.postMessage({t:'flushed',r:out})})}
+return out})().finally(function(){flushing=null});return flushing}
+self.addEventListener('sync',function(e){if(e.tag==='jd-outbox')e.waitUntil(flush())});
+self.addEventListener('message',function(e){var d=e.data||{},port=e.ports&&e.ports[0];
+var job=d.t==='flush'?flush().then(function(r){return {r:r}}):d.t==='count'?qCount().then(function(n){return {n:n}}):
+Promise.resolve(null);
+e.waitUntil(job.then(function(x){if(port)port.postMessage(x)},function(){if(port)port.postMessage(null)}))});
+self.addEventListener('fetch',function(e){var req=e.request,u=new URL(req.url);
+if(u.origin!==self.location.origin||u.pathname==='/sw.js')return;
+if(req.method==='POST'){e.respondWith(post(req));return}
+if(req.method!=='GET')return;var v=u.searchParams.get('v');if(v==='sig')return;
+e.respondWith(netFirst(req,(v==='manifest'||v==='data')?60000:(req.mode==='navigate'?5000:9000)))});
+"""
+
+# في كل صفحة: يسجّل «عامل الخدمة»، ويسأل الجهاز كل دقيقة «هل تغيّر شيء؟» (البصمة) — تغيّرت ← تتحدث الصفحة وحدها (لا وأنت
+# تكتب)، ويُنزَّل في الخلفية ما تغيّر وحده؛ ويُرسل ما حُفظ على الجوال والجهاز مطفأ — بلا أزرار ولا شروح
+LIVE_CLIENT_JS = r"""(function(){'use strict';
+var q=new URLSearchParams(location.search),K=q.get('k');if(!K)return;
+var H=document.documentElement,SIG=H.getAttribute('data-sig')||'',SW='serviceWorker' in navigator;
+var FPK='jd_fp:'+K.slice(0,10),PFK='jd_pf:'+K.slice(0,10);
+if(SW)navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});
+var dirty=false;document.addEventListener('input',function(){dirty=true},true);
+function typing(){var a=document.activeElement;return dirty||!!(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))}
+function uid(){try{return crypto.randomUUID()}catch(e){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}}
+Array.prototype.forEach.call(document.forms,function(f){if((f.getAttribute('method')||'').toLowerCase()!=='post')return;
+f.addEventListener('submit',function(e){if(f.getAttribute('data-sent')){e.preventDefault();return}
+f.setAttribute('data-sent','1');var n=f.querySelector('input[name=n]');if(n)n.value=uid()})});
+var pill=document.createElement('div');pill.id='jd-net';pill.style.cssText='position:fixed;bottom:10px;left:10px;'
++'z-index:99;padding:6px 12px;border-radius:999px;font-size:13px;background:#13213F;color:#fff;opacity:.93;'
++'display:none;max-width:86vw;box-shadow:0 2px 8px rgba(0,0,0,.2)';document.body.appendChild(pill);
+function show(t,ms){pill.textContent=t||'';pill.style.display=t?'block':'none';
+if(t&&ms)setTimeout(function(){if(pill.textContent===t)show('')},ms)}
+function url(s){return '/?k='+encodeURIComponent(K)+(s?'&'+s:'')}
+function get(u,ms){var c=new AbortController(),t=setTimeout(function(){c.abort()},ms);
+return fetch(u,{cache:'no-store',signal:c.signal}).finally(function(){clearTimeout(t)})}
+function sw(m){return new Promise(function(res){var c=SW&&navigator.serviceWorker.controller;if(!c)return res(null);
+var ch=new MessageChannel();ch.port1.onmessage=function(e){res(e.data)};c.postMessage(m,[ch.port2]);
+setTimeout(function(){res(null)},60000)})}
+function flushed(r){if(!r||!r.length)return;var bad=r.filter(function(x){return !x.ok});
+show('✔ أُرسلت '+r.length+' عملية محفوظة إلى الجهاز'+(bad.length?' — لم تُقبل '+bad.length+': '+((bad[0].lines||[''])[0]||''):''),12000)}
+if(SW)navigator.serviceWorker.addEventListener('message',function(e){if(e.data&&e.data.t==='flushed')flushed(e.data.r)});
+var busy=false;
+async function prefetch(){if(busy)return;busy=true;try{var r=await get(url('v=manifest'),60000);if(!r.ok)return;
+var m=await r.json(),old={};try{old=JSON.parse(localStorage.getItem(FPK)||'{}')}catch(e){}
+var all=m.pages.concat(m.data),n=0;
+for(var i=0;i<all.length;i++){var s=all[i][0],fp=all[i][1];if(old[s]===fp)continue;
+var x=await get(url(s),90000).catch(function(){return null});if(!x||!x.ok)return;await x.arrayBuffer();
+old[s]=fp;if(++n%5===0)localStorage.setItem(FPK,JSON.stringify(old));await new Promise(function(z){setTimeout(z,500)})}
+localStorage.setItem(FPK,JSON.stringify(old));localStorage.setItem(PFK,m.sig)}catch(e){}finally{busy=false}}
+var LV=document.querySelector('header .live'),LV0=LV?LV.textContent:'';
+async function tick(){var j=null;try{var r=await get(url('v=sig'),8000);if(r.ok)j=await r.json()}catch(e){}
+if(!j||!j.sig){var c=await sw({t:'count'}),lv=LV;
+if(lv)lv.textContent='📴 غير متصل · آخر نسخة '+(H.getAttribute('data-gen')||'');
+show('📴 الجهاز غير متصل — آخر نسخة '+(H.getAttribute('data-gen')||'')
++(c&&c.n?' · 🕓 '+c.n+' عملية بانتظار الإرسال':''));return}
+if(pill.textContent.indexOf('📴')===0)show('');if(LV)LV.textContent=LV0;
+var f=await sw({t:'flush'});if(f&&f.r&&f.r.length){flushed(f.r);if(!typing()){setTimeout(function(){location.reload()},2500);return}}
+if(j.sig!==SIG&&!typing()){location.reload();return}
+if(j.sig!==localStorage.getItem(PFK))prefetch()}
+if(q.get('qd'))sw({t:'count'}).then(function(c){show('🕓 حُفظت على الجوال — تُرسل وحدها حين يعود الجهاز'
++(c&&c.n>1?' ('+c.n+' عمليات)':''),9000)});
+setTimeout(tick,2500);setInterval(tick,60000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)tick()});
+})();"""
+
+
 class LiveViewServer:
     """خادم الرابط المباشر — يعمل في خيوط خلفية ولا يلمس الواجهة (pending: طابور إلى خيط الواجهة)"""
     MAX_REQUEST = 8192                # رأس الطلب
@@ -5278,7 +5401,7 @@ class LiveViewServer:
                ("X-Robots-Tag", "noindex, nofollow"), ("Referrer-Policy", "no-referrer"),
                ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"),
                ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-                                           "connect-src 'self'; font-src 'self'; "
+                                           "connect-src 'self'; font-src 'self'; worker-src 'self'; "
                                            "img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
                ("Connection", "close"))
     REASONS = {200: "OK", 303: "See Other", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
@@ -5314,6 +5437,7 @@ class LiveViewServer:
         self._stop = threading.Event()
         self._slots = threading.BoundedSemaphore(8)
         self.served = 0
+        self.sig = None              # (2.05) آخر بصمة يكتبها البرنامج كل ثانية — «هل تغيّر شيء؟» يُجاب منها فوراً
 
     def start(self, port=0):
         import socket
@@ -5439,6 +5563,11 @@ class LiveViewServer:
             form = {k: v[-1] for k, v in parse_qs(body_b[:need].decode("utf-8", "replace"),
                                                  keep_blank_values=True).items()}
         given = str(params.get("k") or form.get("k") or "")
+        if path == "/sw.js" and method != "POST":
+            # (2.05) «عامل الخدمة»: برنامجٌ صغير بلا أي بيانات — يُسجَّل من الصفحة نفسها (والصفحات بالمفتاح كما هي)
+            return 200, LIVE_SW_JS.encode("utf-8"), method == "HEAD", (
+                ("Content-Type", "application/javascript; charset=utf-8"), ("Cache-Control", "no-cache"),
+                ("Service-Worker-Allowed", "/"))
         if path in self.FONTS and method != "POST" and given and self.key_ok(given):
             font = self.font_bytes(path)
             if font:
@@ -5447,6 +5576,11 @@ class LiveViewServer:
         if path not in ("/", "") or not given or not self.key_ok(given):
             time.sleep(self.FAIL_DELAY)                     # تخمين المفتاح بطيء — والرد لا يكشف شيئاً
             return 404, self.message_page("غير موجود"), method == "HEAD", ()
+        sig = self.sig
+        if method != "POST" and params.get("v") == "sig" and sig:
+            # (2.05) «هل تغيّر شيء؟» من خيط الخادم نفسه بلا انتظار البرنامج: جهازٌ مشغولٌ بعرض صفحةٍ لا يبدو مطفأً
+            body = json.dumps({"sig": sig, "t": datetime.datetime.now().strftime("%H:%M")}).encode("utf-8")
+            return 200, body, method == "HEAD", (("Content-Type", "application/json; charset=utf-8"),)
         if method == "POST":
             # نموذجٌ من صفحةٍ أخرى (موقعٌ غريب) يُرفض: المتصفح يرسل مصدر النموذج، ويجب أن يكون هذا الرابط نفسه
             origin = headers.get("origin", "")
@@ -26593,7 +26727,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     LIVE_SCREENS = (("stages", "مراحل التصنيع", "🏭"), ("khayas", "صناديق الخياس", "⚖️"), ("sales", "المبيعات", "🧾"),
                     ("inbound", "الوارد", "📥"), ("factory", "صناديق المصنع", "🏦"), ("losses", "شاشة الخسائر", "📉"))
     LIVE_TOOLS = (("add", "إضافة عملية", "➕"), ("recent", "العمليات: تعديل وحذف", "🗂️"), ("set", "رقم تشغيل / حركة", "🔎"),
-                  ("control", "لوحة التحكم", "⚙️"))
+                  ("book", "الكشوف", "📒"), ("control", "لوحة التحكم", "⚙️"))
     LIVE_ALL_SCREENS = ("factory", "losses", "recent")  # تقبل «كل الفترات» (والعمليات بها افتراضياً)
     # (1.99) صفحاتٌ بلا زرٍّ في الشريط: تعديل فاتورة مبيعات، وأين الرصيد
     LIVE_HIDDEN_VIEWS = (("sedit", "تعديل فاتورة مبيعات", "✏️"), ("bal", "الرصيد", "💰"))
@@ -26908,16 +27042,25 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             live["auto_check_at"] = 0                     # (2.00) وفحصٌ تلقائي فور الاستيقاظ
             self.live_start_relay()
         pending = live["pending"]
+        posted = False
         for _ in range(4):
             if not pending:
                 break
             params, box = pending.popleft()
+            posted = posted or box.get("method") == "POST"
             try:
                 box.update(self.live_respond(params, box.get("method", "GET")))
             except Exception as e:
                 log_cloud_error("تعذّر عرض صفحة الرابط المباشر", e)
                 box.update(status=200, html=self.live_error_html(str(e)))
             box["event"].set()
+        if posted or now - live.get("sig_at", 0) >= 1:
+            # (2.05) البصمة للخادم: يجيب بها «هل تغيّر شيء؟» فوراً من خيطه (ولو كان البرنامج مشغولاً بصفحة)
+            live["sig_at"] = now
+            try:
+                live["server"].sig = self.live_data_sig()
+            except Exception:
+                pass
         state = self.live_state()
         if state["relay"] != live.get("last_relay"):
             live["last_relay"] = state["relay"]
@@ -27754,8 +27897,215 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             return self.live_backup()
         if params.get("v") == "fill":
             return self.live_fill(params)
+        view = params.get("v")
+        if view == "sig":                                  # (2.05) «هل تغيّر شيء؟» — بصمة صغيرة
+            return self.live_json({"sig": self.live_data_sig(), "t": datetime.datetime.now().strftime("%H:%M")})
+        if view == "manifest":                             # كل الصفحات وبصماتها — الجوال ينزّل ما تغيّر وحده
+            return self.live_json(self.live_manifest())
+        if view == "data":                                 # بيانات الكشوف للجوال (يحسب بها والجهاز مطفأ)
+            return self.live_json(self.live_data_bundle(str(params.get("p") or "")))
         status, html = self.live_page(params)
         return {"status": status, "html": html}
+
+    # ══ (2.05) الجوال يحفظ كل شيء: البصمة، وقائمة الصفحات ببصماتها، وبيانات الكشوف ══
+    LIVE_PREFETCH_DETAIL = 2          # آخر فترتين بكل صفحاتهما الفرعية (الأقسام والعمال)، والأقدم بشاشاتها
+    LIVE_OPS_SQL = "CREATE TABLE IF NOT EXISTS live_ops (uid TEXT PRIMARY KEY, ts TEXT, ok INTEGER, result TEXT)"
+    LIVE_OPS_KEEP_DAYS = 180
+    _LIVE_UID = re.compile(r"[A-Za-z0-9_.\-]{8,80}")
+
+    @staticmethod
+    def live_json(data):
+        return {"status": 200, "ctype": "application/json; charset=utf-8",
+                "body": json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")}
+
+    def live_data_sig(self):
+        """بصمةٌ صغيرة تتغيّر مع كل حفظ: الحركات (إضافةً وتعديلاً وحذفاً)، والأسماء والأقسام، وإقفال الفترات، والفترة"""
+        cats = self.__dict__.get("categories") or {}
+        parts = (len(self.invoices), getattr(self, "invoice_counter", 0), self.__dict__.get("_inv_version", 0),
+                 self.__dict__.get("_inv_edits", 0), id(self.invoices), sorted((k, len(v)) for k, v in cats.items()),
+                 sorted(self.locked_periods()), self.current_display_month, APP_VERSION)
+        return hashlib.sha1(repr(parts).encode("utf-8")).hexdigest()[:16]
+
+    def live_period_fps(self):
+        """بصمة كل فترة: حركاتها وما قبلها (الرصيد المُرحَّل)، والأسماء — تتغيّر بتغيّر ما تعرضه صفحاتها وحده"""
+        sig = self.live_data_sig()
+        cached = self.__dict__.get("_live_pfp")
+        if cached and cached[0] == sig:
+            return cached[1]
+        per = {}
+        for inv in self.invoices.values():
+            h = per.setdefault(self.inv_period(inv), hashlib.sha1())
+            h.update(repr(tuple(inv.get(k) for k in ("رقم الفاتورة", "التاريخ", "الاسم", "النوع", "الوزن", "settled_status",
+                                                        "set_number", "row_number", "البيان", "قبل", "بعد",
+                                                        "trees_count", "رقم الفاتورة اليدوي", "sale_kind"))).encode("utf-8"))
+        acc = hashlib.sha1(repr((sorted((k, tuple(v)) for k, v in self.categories.items()),
+                                 sorted(self.locked_periods()))).encode("utf-8"))
+        out = {}
+        for period in sorted(set(per) | set(self.live_periods())):
+            if period in per:
+                acc.update(per[period].digest())
+            out[period] = acc.hexdigest()[:12]
+        self._live_pfp = (sig, out)
+        return out
+
+    def live_detail_pages(self, period):
+        """صفحات الفترة الفرعية: كل قسمٍ في مراحل التصنيع (وكل عاملٍ في المصنعين والمركبين، وكل عملية كاستنج)،
+        وكل صندوق خياس، ونوعا المبيعات"""
+        from urllib.parse import urlencode
+        out = []
+        stages = ["الكاستنج", "المصنعين", "المركبين", "التلميع", "التلميع/البف"] + list(
+            self.categories.get("أقسام_خياس_إضافية", [])) + [self.SET_TRACK_KEY]
+        for stage in stages:
+            if stage in ("المصنعين", "المركبين"):
+                out += [urlencode({"v": "stages", "p": period, "c": stage, "w": w}) for w in self.categories.get(stage, [])]
+            elif stage == "الكاستنج":
+                out += [urlencode({"v": "stages", "p": period, "c": stage, "w": op}) for op in self.CAST_OPERATIONS]
+            else:
+                out.append(urlencode({"v": "stages", "p": period, "c": stage}))
+        for cat in ["الكاستنج", "المصنعين", "المركبين", "التلميع", "التلميع/البف", "خياس الطقوم"] + list(
+                self.categories.get("أقسام_خياس_إضافية", [])):
+            out.append(urlencode({"v": "khayas", "p": period, "c": cat}))
+        out += [urlencode({"v": "sales", "p": period, "kind": k}) for k in self.SALE_KINDS]
+        return out
+
+    def live_add_pages(self, period):
+        """نماذج «➕ إضافة عملية» (وأنواعها) للفترة — محفوظةً على الجوال يُسجَّل بها والجهاز مطفأ"""
+        from urllib.parse import urlencode
+        out = []
+        for key, _t, _i in self.live_forms():
+            out.append(urlencode({"v": "add", "f": key, "p": period}))
+            try:
+                subs = (self.live_form(key, {"p": period, "f": key}) or {}).get("subs")
+            except Exception:
+                subs = None
+            if subs:
+                sub_key, _sel, items = subs
+                out += [urlencode({"v": "add", "f": key, "p": period, sub_key: val}) for val, _l in items]
+        return out
+
+    def live_manifest(self):
+        """كل صفحات الرابط ببصماتها، والأحدث أولاً: الرئيسية، وشاشات كل فترة (وصفحات آخر فترتين الفرعية)، والنماذج،
+        والعمليات، و«📒 الكشوف» — وبيانات الكشوف لكل فترة"""
+        from urllib.parse import urlencode
+        sig, fps, cur = self.live_data_sig(), self.live_period_fps(), self.current_display_month
+        periods = list(self.live_periods())
+        pages = [(urlencode({"p": cur}), fps.get(cur, sig)), (urlencode({"v": "book"}), "b" + APP_VERSION)]
+        for i, period in enumerate(periods):
+            fp = fps.get(period, sig)
+            pages += [(urlencode({"v": v, "p": period}), fp) for v, _t, _i in self.LIVE_SCREENS]
+            if i < self.LIVE_PREFETCH_DETAIL:
+                pages += [(qs, fp) for qs in self.live_detail_pages(period)]
+        pages += [(qs, fps.get(cur, sig)) for qs in self.live_add_pages(cur)]
+        pages.append((urlencode({"v": "recent"}), sig))
+        data = [(urlencode({"v": "data", "p": "_meta"}), sig)] + [
+            (urlencode({"v": "data", "p": period}), fps.get(period, sig)) for period in periods]
+        return {"sig": sig, "cur": cur, "pages": pages, "data": data}
+
+    def live_ledger_cache(self):
+        """كل الحسابات بكل صفوفها (مرةً لكل بصمة): {الحساب: (مدينٌ بطبيعته؟، الصفوف بفتراتها)}"""
+        sig = self.live_data_sig()
+        cached = self.__dict__.get("_live_ledger")
+        if cached and cached[0] == sig:
+            return cached[1]
+        out = {}
+        for name in self.get_account_statement_options():
+            try:
+                rows = self._account_ledger_rows_all(name)
+            except Exception as e:
+                log_cloud_error(f"تعذّر كشف ({name}) للرابط", e)
+                continue
+            if rows:
+                out[name] = (bool(self.is_debit_nature_account(name)), rows, 0)
+        # العمال (المصنعين والمركبين): «ذهب/باقي» في كل فترة بمعادلة صناديق الخياس نفسها — ما يزيده (الصرف والليز) مدين،
+        # وما ينقصه (القبض، وفي المصنعين البوليش والمفنش ٨ و٤) دائن؛ لا رصيد مُرحَّل بين الفترات (كالشاشة)
+        for cat, adds, subs in (("المصنعين", ("صرف ذهب", "الليز"), ("قبض ذهب", "البوليش", "المفنش ٨ بالالف",
+                                                                        "المفنش ٤ بالالف")),
+                                ("المركبين", ("صرف ذهب", "الليز"), ("قبض ذهب",))):
+            for name in self.categories.get(cat, []):
+                rows = []
+                for inv in sorted(self.invoices_by_name().get(name, ()),
+                                  key=lambda x: (str(x.get("التاريخ", "")), x.get("رقم الفاتورة", 0) or 0)):
+                    if inv.get("settled_status") != "ACTIVE" or not inv.get("التاريخ"):
+                        continue
+                    t, w = inv.get("النوع"), float(inv.get("الوزن") or 0.0)
+                    tail = "".join(x for x in (f" · الصف {inv.get('row_number')}" if inv.get("row_number") else "",
+                                               f" · {inv.get('set_number')}" if inv.get("set_number") else ""))
+                    rows.append({"رقم الفاتورة": inv.get("رقم الفاتورة"), "التاريخ": inv.get("التاريخ", ""), "الاسم": name,
+                                 "مدين": w if t in adds else 0.0, "دائن": w if t in subs else 0.0,
+                                 "البيان": f"{t}{tail}", "period": self.inv_period(inv)})
+                if rows and name not in out:
+                    out[name] = (True, rows, 1)
+        self._live_ledger = (sig, out)
+        return out
+
+    def live_data_bundle(self, period):
+        """بيانات الجوال: «_meta» (الأسماء بطبيعتها، والفترات، والأطقم: المصنّع والبيع)، أو صفوف كشوف فترةٍ واحدة لكل
+        حساب [رقم، التاريخ، مدين، دائن، البيان، الاسم] — الجوال يجمعها فيحسب الرصيد في أي فترة"""
+        ledger = self.live_ledger_cache()
+        if period == "_meta":
+            mfg = set(self.categories.get("المصنعين", []))
+            sets = {}
+            for inv in self.invoices.values():
+                sn = self.normalize_set_number(inv.get("set_number"))
+                if not sn or inv.get("النوع") in self.JOURNAL_TYPES or \
+                        inv.get("settled_status") not in SALE_READ_STATUSES + ("SETTLED",):
+                    continue
+                e = sets.setdefault(sn, {"m": [], "s": None})
+                if inv.get("الاسم") in mfg and inv.get("الاسم") not in e["m"]:
+                    e["m"].append(inv.get("الاسم"))
+                if inv.get("النوع") in self.SALE_TYPES:
+                    order = (str(inv.get("التاريخ", "")), inv.get("رقم الفاتورة", 0) or 0)
+                    if e["s"] is None or order > e["s"][0]:
+                        e["s"] = (order, inv)
+            out_sets = {}
+            for sn, e in sets.items():
+                sale = e["s"][1] if e["s"] else None
+                out_sets[sn] = ["، ".join(e["m"]), [str(sale.get("رقم الفاتورة اليدوي") or ""), str(sale.get("التاريخ", ""))[:10],
+                                                     str(sale.get("الاسم", "") or ""), str(sale.get("row_number") or ""),
+                                                     self.sale_note_of(sale.get("البيان"))] if sale else None]
+            return {"f": self.brand_display_name(), "cur": self.current_display_month, "periods": list(self.live_periods()),
+                    "names": [[n, 1 if d else 0, w] for n, (d, _r, w) in ledger.items()], "sets": out_sets}
+        acc = {}
+        for name, (_debit, rows, _w) in ledger.items():
+            rr = [[r.get("رقم الفاتورة"), str(r.get("التاريخ", ""))[:16], round(float(r.get("مدين") or 0), 3),
+                   round(float(r.get("دائن") or 0), 3), str(r.get("البيان") or "")[:90],
+                   "" if r.get("الاسم") == name else str(r.get("الاسم") or "")]
+                  for r in rows if r.get("period") == period and not r.get("is_opening")]
+            if rr:
+                acc[name] = rr
+        return {"p": period, "a": acc}
+
+    def live_op_result(self, uid):
+        """(2.05) نتيجة عمليةٍ وصلت برقمها الفريد من قبل — أو None (لم تصل)"""
+        if getattr(self, "view_only", False) or not uid:
+            return None
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(self.LIVE_OPS_SQL)
+                row = conn.execute("SELECT result FROM live_ops WHERE uid = ?", (uid,)).fetchone()
+            return json.loads(row[0]) if row else None
+        except (sqlite3.Error, ValueError, TypeError) as e:
+            log_cloud_error("تعذّر قراءة عمليات الرابط", e)
+            return None
+
+    def live_op_save(self, uid, result):
+        """الرقم الفريد يُحفظ مع نتيجة العملية وأرقام حركاتها — فلا تُسجَّل مرتين أبداً (ولو أُعيد إرسالها بعد انقطاع)"""
+        if getattr(self, "view_only", False) or not uid:
+            return
+        keep = {"ok": bool(result.get("ok")), "lines": [str(x) for x in (result.get("lines") or [])][:12],
+                "ids": list(result.get("ids") or [])}
+        now = datetime.datetime.now()
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(self.LIVE_OPS_SQL)
+                conn.execute("INSERT OR IGNORE INTO live_ops (uid, ts, ok, result) VALUES (?, ?, ?, ?)",
+                             (uid, now.strftime("%Y-%m-%d %H:%M:%S"), 1 if keep["ok"] else 0,
+                              json.dumps(keep, ensure_ascii=False, default=str)))
+                conn.execute("DELETE FROM live_ops WHERE ts < ?",
+                             ((now - datetime.timedelta(days=self.LIVE_OPS_KEEP_DAYS)).strftime("%Y-%m-%d %H:%M:%S"),))
+                conn.commit()
+        except sqlite3.Error as e:
+            log_cloud_error("تعذّر حفظ رقم عملية الرابط", e)
 
     def live_page(self, params):
         """صفحة الرابط للطلب: (الحالة، HTML). v الشاشة أو الأداة، p الفترة، c القسم، w العامل، kind نوع المبيعات،
@@ -28268,7 +28618,16 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         action = str(params.get("a") or "")
         import collections
         nonces = live.setdefault("nonces", collections.deque(maxlen=500))
-        if not nonce or nonce in nonces:
+        # (2.05) الرقم الفريد لكل عملية (يضعه الجوال عند الإرسال) يُحفظ في القاعدة مع نتيجتها: عمليةٌ وصلت من قبل — ولو
+        # أُعيد إرسالها بعد انقطاع أو من «محفوظات الجوال» — تُرجع نتيجتها الأولى ولا تُسجَّل مرة ثانية
+        if nonce and not self._LIVE_UID.fullmatch(nonce):
+            nonce = ""
+        prior = self.live_op_result(nonce) if nonce else None
+        if prior is not None:
+            result = {"ok": bool(prior.get("ok")), "dup": True, "ids": prior.get("ids") or [],
+                      "lines": [("↩️ هذه العملية وصلت من قبل وسُجّلت مرةً واحدة — لم يُكرَّر شيء" if prior.get("ok") else
+                                 "↩️ هذه العملية وصلت من قبل ولم تُقبل — لم يُكرَّر شيء")] + list(prior.get("lines") or [])}
+        elif not nonce or nonce in nonces:
             result = {"ok": False, "lines": ["هذا النموذج أُرسل من قبل — لم يُكرَّر شيء. افتح النموذج من جديد."]}
         else:
             nonces.append(nonce)
@@ -28286,6 +28645,11 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 result["values"] = {k: v for k, v in params.items() if k not in ("k", "n", "a")}
             if self.__dict__.pop("_live_last_touched", None) and result.get("ok"):
                 self.live_device_notice(result)
+            self.live_op_save(nonce, result)
+        if str(params.get("_q") or "") == "1":
+            # إرسالٌ من «محفوظات الجوال» (حُفظت والجهاز مطفأ): النتيجة نفسها بلا تحويل
+            return self.live_json({"ok": bool(result.get("ok")), "dup": bool(result.get("dup")), "uid": nonce,
+                                   "lines": [str(x) for x in (result.get("lines") or [])]})
         msgs = live.setdefault("msgs", {})
         mid = new_live_token()[:12]
         msgs[mid] = result
@@ -28379,6 +28743,54 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 "headers": (("Content-Disposition", f'attachment; filename="{name}"'),)}
 
     # ── صفحات الأدوات ──
+    # (2.05) «📒 الكشوف»: يحسبها الجوال نفسه من البيانات المحفوظة عليه — كشف أي اسمٍ في أي فترة (رصيد أول المدة ثم كل سطرٍ
+    # برصيده)، والبحث في الأسماء وأرقام التشغيل (المصنّع، وخرج مبيعات؟) — يعمل والجهاز مطفأ
+    LIVE_BOOK_JS = r"""(function(){'use strict';
+var P=new URLSearchParams(location.search),K=P.get('k'),Q=document.getElementById('bk-q'),
+L=document.getElementById('bk-list'),O=document.getElementById('bk-out'),meta=null,mem={};
+function u(p){return '/?k='+encodeURIComponent(K)+'&v=data&p='+encodeURIComponent(p)}
+async function J(p){if(mem[p])return mem[p];var r=await fetch(u(p));if(!r.ok)throw 0;return mem[p]=await r.json()}
+function E(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function N(x){var v=Math.round((x||0)*100)/100;return '<span class="'+(v<0?'neg':'')+'">'+v.toFixed(2)+'</span>'}
+function pick(t){L.innerHTML='';if(!meta||!t)return;var out=[];
+meta.names.forEach(function(n){if(n[0].indexOf(t)>=0)out.push(['n',n[0]])});
+Object.keys(meta.sets).forEach(function(s){if(s.indexOf(t)>=0)out.push(['s',s])});
+out.slice(0,40).forEach(function(x){var a=document.createElement('a');a.href='#';
+a.textContent=(x[0]==='s'?'🔢 ':'👤 ')+x[1];a.onclick=function(e){e.preventDefault();L.innerHTML='';
+x[0]==='s'?set(x[1]):book(x[1])};L.appendChild(a)})}
+async function book(name,period){var d=meta.names.filter(function(n){return n[0]===name})[0],deb=d&&d[1],wk=d&&d[2];
+var ps=meta.periods.slice().sort(),sel=period||meta.cur;if(ps.indexOf(sel)<0)sel=ps[ps.length-1];
+O.innerHTML='<div class="note">⏳</div>';var open=0,rows=[];
+for(var i=0;i<ps.length&&ps[i]<=sel;i++){var b;try{b=await J(ps[i])}catch(e){continue}
+(b.a[name]||[]).forEach(function(r){var v=deb?(r[2]-r[3]):(r[3]-r[2]);if(ps[i]<sel){if(!wk)open+=v}else rows.push([r,v])})}
+var opts=meta.periods.map(function(p){return '<option'+(p===sel?' selected':'')+'>'+E(p)+'</option>'}).join('');
+var h='<div class="bar"><b>👤 '+E(name)+'</b><select id="bk-p">'+opts+'</select></div>'
++'<div class="wrap"><table><thead><tr><th>التاريخ</th><th>مدين</th><th>دائن</th><th>الرصيد</th><th>البيان</th></tr></thead><tbody>'
++(wk?'':'<tr class="total"><td>رصيد أول المدة</td><td>-</td><td>-</td><td>'+N(open)+'</td><td>-</td></tr>'),run=open,md=0,dn=0;
+rows.forEach(function(x){var r=x[0];run+=x[1];md+=r[2];dn+=r[3];
+h+='<tr><td>'+E(r[1])+'</td><td>'+(r[2]?N(r[2]):'-')+'</td><td>'+(r[3]?N(r[3]):'-')+'</td><td>'+N(run)
++'</td><td class="long">'+E(r[4]+(r[5]?' — '+r[5]:''))+'</td></tr>'});
+h+='<tr class="total"><td>'+(wk?'ذهب/باقي':'الرصيد')+'</td><td>'+N(md)+'</td><td>'+N(dn)+'</td><td>'+N(run)+'</td><td>-</td></tr></tbody></table></div>';
+O.innerHTML=h;document.getElementById('bk-p').onchange=function(){book(name,this.value)}}
+function set(sn){var s=meta.sets[sn],m=s[0],sale=s[1];
+O.innerHTML='<div class="cards"><div class="card"><h3>🔢 '+E(sn)+'</h3>'
++'<div class="row"><span>المصنّع</span><b>'+E(m||'-')+'</b></div>'
++(sale?'<div class="row"><span>🧾 خرج مبيعات</span><b>فاتورة '+E(sale[0]||'-')+'</b></div>'
++'<div class="row"><span>التاريخ</span><b>'+E(sale[1])+'</b></div><div class="row"><span>العميل</span><b>'+E(sale[2])+'</b></div>'
++'<div class="row"><span>رقم الصف في الدفعة</span><b>'+E(sale[3]||'-')+'</b></div>'
++'<div class="row"><span>البيان</span><b>'+E(sale[4]||'-')+'</b></div>'
+:'<div class="row"><span>المبيعات</span><b>لم يخرج بعد</b></div>')+'</div></div>'}
+Q.addEventListener('input',function(){pick(Q.value.trim())});
+J('_meta').then(function(m){meta=m;var n=P.get('n');if(n)book(n);else if(Q.value)pick(Q.value.trim())},
+function(){O.innerHTML='<div class="note">📴</div>'});
+})();"""
+
+    def live_view_book(self, period, params):
+        html = ('<div class="bar"><input id="bk-q" type="search" placeholder="🔎 اسم أو رقم تشغيل" autocomplete="off">'
+                '</div><div class="chips" id="bk-list"></div><div id="bk-out"></div>'
+                f"<script>{self.LIVE_BOOK_JS}</script>")
+        return {"no_period": True, "blocks": [("html", html)]}
+
     def live_view_add(self, period, params):
         forms = self.live_forms()
         keys = [k for k, _t, _i in forms]
@@ -29379,8 +29791,11 @@ margin-left:4px}
         key = quote(str(params.get("k") or ""), safe="")
         fonts = "".join(f'@font-face{{font-family:"Jadeite Plex";src:url("{path}?k={key}") format("truetype");'
                         f"font-weight:{path.rsplit('/', 1)[1]};font-display:swap}}" for path in LiveViewServer.FONTS)
-        out = ['<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
-               '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">',
+        now = datetime.datetime.now()
+        out = [f'<!doctype html><html lang="ar" dir="rtl" data-sig="{esc(self.live_data_sig())}" '
+               f'data-gen="{esc(now.strftime("%Y-%m-%d %H:%M"))}"><head><meta charset="utf-8">'
+               '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
+               '<meta name="theme-color" content="#13213F">',
                f"<title>{esc(title)} — {esc(factory)}</title><style>{fonts}{self.LIVE_CSS}</style></head><body>",
                f'<header><div class="brand">◆ {esc(factory)}</div><div class="live"><b>●</b> مباشر · '
                f'{esc(datetime.datetime.now().strftime("%Y-%m-%d %H:%M"))}</div></header><nav>',
@@ -29470,7 +29885,8 @@ margin-left:4px}
         if not home and not blocks:
             out.append(f'<div class="note">{esc(note or "لا بيانات لهذه الفترة")}</div>')
         out.append(f'<footer>جاديت {esc(APP_VERSION)} · '
-                   f'<a href="{esc(self.live_url(params))}">↻ تحديث</a></footer></body></html>')
+                   f'<a href="{esc(self.live_url(params))}">↻ تحديث</a></footer>'
+                   f"<script>{LIVE_CLIENT_JS}</script></body></html>")
         return "".join(out)
 
     # (1.96.4) الرابط بلا شروحٍ ولا معادلات: من نصوص الشاشات يُحذف كل سطرٍ فيه معادلة («=») أو نصيحة (💡/ℹ️)،

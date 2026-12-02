@@ -484,8 +484,8 @@ page = member("live_page")
 assert "self.ensure_screen_built(screen, background=True)" in page and "p if p in periods else self.current_display_month" in page
 assert set(re.findall(r'\("(\w+)", "[^"]+", "[^"]+"\)', member("LIVE_SCREENS"))) == {
     "stages", "khayas", "sales", "inbound", "factory", "losses"}
-assert set(re.findall(r'\("(\w+)", "[^"]+", "[^"]+"\)', member("LIVE_TOOLS"))) == {"add", "recent", "set", "control"}, \
-    "1.96.4: المحذوفات ليست في الرابط (تبقى في البرنامج)"
+assert set(re.findall(r'\("(\w+)", "[^"]+", "[^"]+"\)', member("LIVE_TOOLS"))) == {"add", "recent", "set", "book", "control"}, \
+    "1.96.4: المحذوفات ليست في الرابط (تبقى في البرنامج) — و2.05: «📒 الكشوف» يحسبها الجوال"
 respond = member("live_respond")
 assert 'if method == "POST":' in respond and "self.live_post(params)" in respond and "self.live_backup()" in respond
 post = member("live_post")
