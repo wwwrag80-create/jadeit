@@ -34,7 +34,8 @@ env = {"re": re, "time": time, "threading": threading, "sys": sys, "os": os, "ha
        "APP_VERSION": "2.07.0", "APP_DATA_DIR": tempfile.mkdtemp(), "APP_LOGO_B64": "",
        "log_cloud_error": lambda *a: None, "live_run_capture": lambda cmd, timeout=30: (0, "")}
 for fn in ("live_escape", "live_same", "live_key_hash", "live_hmac", "LIVE_SECRET_FILE", "LIVE_PIN_PREF", "live_device_secret",
-           "live_pin_make", "live_pin_check", "live_pin_valid", "LIVE_LINK_RE", "live_link", "LIVE_OFFLINE_LAYOUT"):
+           "live_pin_make", "live_pin_check", "live_pin_valid", "LIVE_LINK_RE", "live_link", "LIVE_OFFLINE_LAYOUT",
+           "LIVE_PATH_PREFIX", "live_is_ours"):
     exec(module_src(fn), env)
 env["LIVE_SW_JS"] = "/*sw*/"
 exec(module_src("_LiveTxnConn"), env)
@@ -56,8 +57,14 @@ rec = env["live_pin_make"]("2468")
 assert rec.startswith("pbkdf2$") and "2468" not in rec and env["live_pin_check"](rec, "2468")
 assert not env["live_pin_check"](rec, "2469") and not env["live_pin_check"]("", "2468")
 assert env["live_pin_valid"]("1234") and not env["live_pin_valid"]("12a4") and not env["live_pin_valid"]("123")
-link = env["live_link"]("https://factory.tail1.ts.net", "A" * 40)
-assert link == "https://factory.tail1.ts.net/m/" + "A" * 40 + "/" and env["LIVE_LINK_RE"].match(link)
+link = env["live_link"]("https://factory.tail1.ts.net/jadeite", "A" * 40)
+assert link == "https://factory.tail1.ts.net/jadeite/m/" + "A" * 40 + "/" and env["LIVE_LINK_RE"].match(link)
+assert env["LIVE_LINK_RE"].match("https://factory.tail1.ts.net/m/" + "A" * 40 + "/")
+class Hd(dict):
+    pass
+assert env["live_is_ours"](Hd({"X-Jd": "1", "X-Mw": "1"}), "") and not env["live_is_ours"](Hd({"X-Mw": "1"}), "جاديت")
+assert env["live_is_ours"](Hd(), "<title>جاديت</title>") and not env["live_is_ours"](Hd(), "404")
+print("✔ (2.07.1) مسار البرنامج /jadeite على عنوان Tailscale المشترك، وعلامته X-JD تميّزه عن برنامجٍ آخر على الجهاز نفسه")
 assert env["LIVE_LINK_RE"].match("https://factory.tail1.ts.net/?k=" + "A" * 40), "والشكل القديم"
 print("✔ سرّ الجهاز عشوائيٌّ ثابت على الجهاز وحده، ورمز الدخول ببصمته وحدها (PBKDF2)، والرابط /m/<المفتاح>/ (والقديم مقبول)")
 
@@ -92,15 +99,17 @@ def answer(html="<p>ok</p>", **extra):
     threading.Thread(target=run, daemon=True).start()
 
 
-B = f"/m/{KEY}/"
-assert ("X-MW", "1") in srv.HEADERS and "manifest-src 'self'" in dict(srv.HEADERS)["Content-Security-Policy"]
+B = f"/jadeite/m/{KEY}/"
+assert ("X-MW", "1") in srv.HEADERS and ("X-JD", "1") in srv.HEADERS and "manifest-src 'self'" in dict(srv.HEADERS)["Content-Security-Policy"]
 st, _b, _h, hd = req(f"/?k={KEY}&v=khayas&p=2026-12")
 assert st == 302 and dict(hd)["Location"] == B + "?v=khayas&p=2026-12", "الرابط القديم يُحوَّل إلى /m/"
 answer()
 st, b, _h, hd = req(B + "?v=khayas")
 assert st == 200 and b == b"<p>ok</p>" and answer.last["k"] == KEY and answer.last["v"] == "khayas"
 assert dict(hd)["X-MW-V"] == "sig1"
-st, _b, _h, hd = req("/m/" + "z" * 30 + "/")
+answer()
+assert req(f"/m/{KEY}/?v=khayas")[0] == 200, "(2.07.1) ومن غير مسار البرنامج (Tailscale يحذفه أحياناً)"
+st, _b, _h, hd = req("/jadeite/m/" + "z" * 30 + "/")
 assert st == 404 and dict(hd)["X-MW-Gone"] == "1", "رابطٌ أُوقف أو تغيّر: X-MW-Gone"
 st, _b, _h, hd = req("/")
 assert st == 404 and "X-MW-Gone" not in dict(hd), "بلا مفتاح: لا شيء"
@@ -110,6 +119,7 @@ assert st == 503 and dict(hd)["X-MW-Wait"] == "1", "البرنامج لم يجه
 st, man, _h, hd = req(B + "manifest.webmanifest")
 m = json.loads(man)
 assert st == 200 and m["start_url"] == B and m["icons"][0]["src"] == B + "icon-192.png" and m["display"] == "standalone"
+assert m["scope"] == "/jadeite/"
 st, _b, _h, hd = req(B + "icon-192.png")
 assert st == 200 and dict(hd)["Content-Type"] == "image/png"
 print("✔ الخادم: علامة X-MW على كل رد، والقديم ?k= يُحوَّل، والمفتاح الخطأ «X-MW-Gone»، والبرنامج غير الجاهز «X-MW-Wait»، "
@@ -329,9 +339,17 @@ def probe(url, timeout=4):
     return q.pop(0) if q else (200, True)
 
 
+SERVE = {"out": '{"Web":{"x:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:5050"},"/jadeite":{"Proxy":'
+                '"http://127.0.0.1:47815"}}}}}'}
 g = env["LiveGuard"](lambda: 47815, lambda: relay, tempfile.mkdtemp(), probe,
-                     lambda cmd, timeout=30: (RUN.append(cmd), (0, '{"Web":{"x:443":{"Handlers":{"/":{"Proxy":'
-                                                                    '"http://127.0.0.1:47815"}}}}}'))[1])
+                     lambda cmd, timeout=30: (RUN.append(cmd), (0, SERVE["out"]))[1])
+assert g.serve_ok(relay, 47815), "الجذر لبرنامجٍ آخر ومسارنا لنا: سليم"
+SERVE["out"] = '{"Web":{"x:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47815"}}}}}'
+assert not g.serve_ok(relay, 47815), "مسارنا غائب: يُعاد"
+relay.root_only = True
+assert g.serve_ok(relay, 47815), "Tailscale قديم (الجذر لنا): سليم"
+relay.root_only = False
+SERVE["out"] = '{"Web":{"x:443":{"Handlers":{"/jadeite":{"Proxy":"http://127.0.0.1:47815"}}}}}'
 g.check(now=1000)
 assert g.ok is True and RUN[-1] == ["ts", "serve", "status", "--json"]
 P["local"] = [(0, False)] * 3
@@ -360,10 +378,19 @@ RUN.clear()
 g.check(now=1320)
 assert ["ts", "up"] not in RUN, "يُعاد وصله مرةً كل ١٠ دقائق على الأكثر"
 relay.backend = "Running"
+relay.state, relay.error = "enable", "فعّل Funnel"
+g.check(now=2000)
+assert g.ok is False and g.why == "فعّل Funnel", "الوسيط لم يجهز: منقطعٌ بسببه (لا «يعمل»)"
+relay.state = "ready"
+g2 = env["LiveGuard"](lambda: 47815, lambda: None, tempfile.mkdtemp(), probe, lambda cmd, timeout=30: (0, ""))
+g2.check(now=10)
+assert g2.ok is False and "Tailscale" in g2.why, "بلا وسيط: منقطع"
 log = open(g.log_path, encoding="utf-8").read()
-assert "خادمٌ عالق" in log and "إعادة التوجيه" in log and "Tailscale كان موقوفاً" in log
+assert "أصلح: خادم الرابط العالق" in log and "أصلح: توجيه Tailscale" in log and "أصلح: وصل Tailscale" in log
 low = {"x-mw": "1"}
-assert any(k.lower() == "x-mw" for k in {"X-Mw": "1"}) and "str(k).lower() == \"x-mw\"" in module_src("live_mark_probe")
+assert "str(k).lower() == \"x-jd\"" in module_src("live_mark_probe")
+lt = ast.get_source_segment(src, module_node("LiveTailscale"))
+assert '"--set-path", LIVE_PATH_PREFIX' in lt and 'self.root_only = True' in lt and 'f"https://{dns}{LIVE_PATH_PREFIX}"' in lt
 print("✔ حارس الطريق: كل ٥ ثوانٍ البرنامج (٣ فشل ← يُعاد الخادم)، وكل ١٥ ثانية Tailscale (موقوف ← يُوصل مرةً كل ١٠ دقائق)، "
       "وكل ٣٠ ثانية الاسم الثابت (ردّان بلا علامة ← إعادة توجيه مرةً كل ٥ دقائق)، والعلامة بأي حالة حروف، وسجلّه")
 tick = member("_live_tick")
@@ -375,7 +402,7 @@ assert "configured = False" in ast.get_source_segment(src, module_node("LiveTail
 form = member("live_form_html")
 assert "_cs=srv.csrf(params.get(\"k\"))" in form and 'data-k="{esc(k)}"' in form
 url = member("live_url")
-assert 'f"/m/{quote(str(key), safe=\'\')}/"' in url
+assert 'f"{LIVE_PATH_PREFIX}/m/{quote(str(key), safe=\'\')}/"' in url
 html = member("live_html")
 assert 'rel="manifest"' in html and "apple-touch-icon" in html and 'data-app="{esc(APP_VERSION)}"' in html
 assert '<details class="more" open><summary>المزيد</summary>' in html and '<div class="navtrack"><i></i></div>' in html
@@ -396,7 +423,7 @@ if node:
         io.open(path, "w", encoding="utf-8").write(js)
         r = subprocess.run([node, "--check", path], capture_output=True, text=True)
         assert r.returncode == 0, (name, r.stderr[-400:])
-for need in ("PC='mw-pages-v1'", "h.delete('Content-Encoding');h.delete('Content-Length')", "r.headers.get('X-MW-Offline')!=='no'",
+for need in ("PC='jd-pages-v1'", "MINE=/^(jd-|jadeite-)/", "return k!==PC&&MINE.test(k)", "h.delete('Content-Encoding');h.delete('Content-Length')", "r.headers.get('X-MW-Offline')!=='no'",
              "if(r.headers.get('X-MW-Gone')){why='gone';ev.waitUntil(wipe())", "if(!mw(r)){downAt=Date.now();why='proxy'",
              "ms=nav?(hit?2000:9000)", "return fromCache(hit)", "if(r.status===401){state='auth';break}",
              "it.rej=(j&&j.lines&&j.lines[0])", "e.tag==='mw-out'", "e.tag==='mw-pages'", "offline/pack",
@@ -404,7 +431,7 @@ for need in ("PC='mw-pages-v1'", "h.delete('Content-Encoding');h.delete('Content
              "!/[?&](m|qd)=/.test(u)", "sv.v!==v||!sv.ok||(sv.due&&now>=sv.due)||now-sv.t>30*60000"):
     assert need in SW, need
 for need in ("ver?w='+encodeURIComponent(last)", "Date.now()-touch>=3000", "navigator.storage.persist()",
-             "periodicSync.register('mw-pages'", "'● آخر تحديث '+GEN", "عملية محفوظة على الجوال — تُسجَّل وحدها حين يعود جهاز المصنع",
+             "periodicSync.register('mw-pages'", "register(PRE+'/sw.js',{scope:PRE+'/'})", "mine(localStorage)", "'● آخر تحديث '+GEN", "عملية محفوظة على الجوال — تُسجَّل وحدها حين يعود جهاز المصنع",
              "[إزالة]", "بِيع على الجوال وينتظر الإرسال", "location.href=B+'logout'", "neg?-f*m:m-f*m", "g.update()",
              "Date.now()-prT>20000", "Math.min(5000,wait+1000)"):
     assert need in CLIENT, need
@@ -414,4 +441,13 @@ for need in ("[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/
     assert need in BOOK, need
 print("✔ الجوال: «عامل الخدمة» (الجهاز أولاً والمحفوظ بعد ثانيتين، والفتح الفوري للحالية، والحُزَم، وما لا يُحفظ، والمسح "
       "بـX-MW-Gone، والطابور بالمرفوض وانتظار الرمز)، والصفحة (الدفع المعلّق، والتحديث بعد ٣ ثوانٍ سكون، والإصدار)، والكشف")
+ind = member("update_link_indicator")
+assert "🔗 رابط المدير يعمل" in ind and "⛔ رابط المدير منقطع" in ind
+assert "الحارس يفحص الطريق لحظة بلحظة ويصلحه وحده." in member("live_guard_lines") and "انقر لفتح «رابط المدير»." in \
+    member("live_guard_tip")
+win = member("open_live_view_dialog")
+assert "السماح بالتسجيل من الرابط" not in win and "📖 الخطوات" not in win and "رابطٌ ثابت لا يتغير" not in win
+assert "self.live_guard_lines(events=3)" in win
+print("✔ (2.07.1) الحارس في الشريط السفلي («🔗 رابط المدير يعمل» وآخر فحصٍ وأحداثه، والنقر يفتح النافذة)، والنافذة بلا شروح "
+      "ولا «السماح» — كله تلقائي")
 print("\n✅ 2.07: رابط المدير الكامل — الخادم والأمان والأقفال والترحيل الذرّي والحارس سليمة")

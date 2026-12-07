@@ -45,7 +45,7 @@ for name in ("LIVE_PORT", "LIVE_PROVIDERS", "CLOUDFLARED_CANDIDATES", "TAILSCALE
              "LIVE_WINGET", "LIVE_LINK_RE", "LIVE_HOST_RE", "_TS_ACTION_RE", "_find_tool", "find_cloudflared",
              "find_tailscale", "live_run_capture", "live_link", "live_key_hash", "LiveViewServer", "LiveRelay", "LiveTailscale",
              "LiveCloudflare", "LIVE_GUARD_LOG", "live_mark_probe", "LiveGuard", "_LiveTxnConn", "live_pin_check",
-             "live_pin_make", "live_hmac", "live_same", "new_live_token", "live_escape", "_live_noop", "_LiveSink", "_LiveShadow",
+             "live_pin_make", "live_hmac", "LIVE_PATH_PREFIX", "live_is_ours", "live_same", "new_live_token", "live_escape", "_live_noop", "_LiveSink", "_LiveShadow",
              "_LiveEntry", "_LiveDialogs", "_LiveWriter", "live_tree_tables", "live_shadow_labels"):
     exec(module_src(name), ns)
 S = ns["LiveViewServer"]
@@ -122,7 +122,7 @@ def form_post(body, origin=None, ctype="application/x-www-form-urlencoded", host
 
 
 h, b = raw(f"GET /?k={tok}&v=sales HTTP/1.1\r\nHost: x\r\n\r\n".encode())
-assert h.startswith("HTTP/1.1 302") and f"Location: /m/{tok}/?v=sales" in h, "(2.07) الرابط القديم يُحوَّل إلى /m/"
+assert h.startswith("HTTP/1.1 302") and f"Location: /jadeite/m/{tok}/?v=sales" in h, "(2.07.1) القديم يُحوَّل إلى مسار البرنامج"
 h, b = raw(f"GET /m/{tok}/?v=sales HTTP/1.1\r\nHost: x\r\n\r\n".encode())
 assert h.startswith("HTTP/1.1 200") and b == "<p>v=sales</p>".encode(), (h, b)
 for header in ("Cache-Control: no-store", "X-Robots-Tag: noindex, nofollow", "Referrer-Policy: no-referrer",
@@ -291,8 +291,9 @@ assert wait_for(lambda: r.action_url == "https://login.tailscale.com/f/funnel?no
 assert "Funnel" in r.error and "HTTPS" not in r.error, "الصفحة الثانية: Funnel"
 set_mode("ok")
 assert wait_for(lambda: r.state == "ready", 10), (r.state, r.error)
-assert r.url == "https://factory-pc.tail1a2b3.ts.net" and r.command()[1:] == ["funnel", "--bg", "47815"]
-assert open(os.path.join(work, "ts_calls")).read().count("funnel --bg 47815") == 1, \
+assert r.url == "https://factory-pc.tail1a2b3.ts.net/jadeite" and \
+    r.command()[1:] == ["funnel", "--bg", "--set-path", "/jadeite", "47815"], "(2.07.1) على مسار البرنامج وحده"
+assert open(os.path.join(work, "ts_calls")).read().count("funnel --bg --set-path /jadeite 47815") == 1, \
     "بعد Enable يكمل الأمر نفسه وحده — بلا إعادة"
 r.stop()
 set_mode("enable")
@@ -315,9 +316,9 @@ def gone(pid):
 assert wait_for(lambda: gone(funnel_pid), 10), "الإيقاف يُنهي الأمر المنتظر"
 assert r.state == "stopped"
 set_mode("ok")
-assert TS(ts, 47815, private=True).command()[1:] == ["serve", "--bg", "47815"], "لأجهزتي فقط: Serve"
+assert TS(ts, 47815, private=True).command()[1:] == ["serve", "--bg", "--set-path", "/jadeite", "47815"], "لأجهزتي فقط: Serve"
 calls = open(os.path.join(work, "ts_calls")).read()
-assert "funnel --bg 47815" in calls and "status --json" in calls
+assert "funnel --bg --set-path /jadeite 47815" in calls and "status --json" in calls
 
 cf = fake_tool("cloudflared", """
     n_file = os.path.join(W, "cf_runs")

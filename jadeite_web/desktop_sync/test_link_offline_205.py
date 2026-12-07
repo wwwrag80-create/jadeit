@@ -60,7 +60,7 @@ assert SW.index("if(hit)return locked(hit)") < SW.index("late(p,25000)") < SW.in
 assert SW.index("await qDel(it.seq)") > SW.index("j=await r.json()"), "يُحذف من الطابور بعد قبول الجهاز وحده"
 print("✔ «عامل الخدمة»: الجهاز أولاً ثم المحفوظ، وصفحةٌ لم تُحفظ ← «📒 الكشوف» (والجهاز البطيء تُنتظر صفحته)، "
       "والعملية والجهاز مطفأ تُحفظ بعنوانها وترتيبها وتُرسل وحدها (ولا تُحذف من الجوال إلا بعد قبولها)")
-for need in ("navigator.serviceWorker.register('/sw.js',{scope:'/'})", "ver?w='", "n.value=uid()", "crypto.randomUUID()",
+for need in ("navigator.serviceWorker.register(PRE+'/sw.js',{scope:PRE+'/'})", "ver?w='", "n.value=uid()", "crypto.randomUUID()",
              "sw({t:'flush'})", "f.getAttribute('data-sent')", "sw({t:'sync',k:K,v:j.v})"):
     assert need in CLIENT, need
 for need in ("B+'?v=data&p='", "J('_meta')", "رصيد سابق", "ذهب/باقي", "🧾 خرج مبيعات", "رقم الصف في الدفعة"):
@@ -69,7 +69,8 @@ print("✔ الصفحة: «عامل الخدمة»، والبصمة (الدفع 
 
 # ═══ ٢) الخادم: «/sw.js» بلا مفتاح، والصفحات بالمفتاح ═══
 env = {"re": re, "time": types.SimpleNamespace(sleep=lambda s: None, monotonic=lambda: 0.0), "threading": __import__("threading"),
-       "sys": sys, "os": os, "hashlib": hashlib, "LIVE_SW_JS": SW, "json": json, "datetime": datetime, "APP_VERSION": "x"}
+       "sys": sys, "os": os, "hashlib": hashlib, "LIVE_SW_JS": SW, "json": json, "datetime": datetime, "APP_VERSION": "x",
+       "LIVE_PATH_PREFIX": "/jadeite"}
 for fn in ("live_escape", "live_same", "live_key_hash", "live_hmac", "LiveViewServer"):
     exec(compile(ast.Module(body=[module_node(fn)], type_ignores=[]), fn, "exec"), env)
 srv = env["LiveViewServer"]("secret-key-123", collections.deque())

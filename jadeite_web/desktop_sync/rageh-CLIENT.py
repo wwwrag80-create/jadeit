@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.07.0"
+APP_VERSION = "2.07.1"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -1776,6 +1776,17 @@ def cloud_admin_live_devices(client_id):
     return rows, None
 
 
+def live_is_ours(headers, body):
+    """(2.07.1) الرد من هذا البرنامج بعينه: علامته X-JD — وردٌّ يحمل X-MW بلا علامتنا من برنامجٍ آخر على الجهاز نفسه؛
+    والأقدم بلا علامات: اسم البرنامج في الصفحة"""
+    keys = {str(k).lower() for k in (headers.keys() if headers is not None else ())}
+    if "x-jd" in keys:
+        return True
+    if "x-mw" in keys:
+        return False
+    return "جاديت" in (body or "")
+
+
 def live_probe(url, timeout=12):
     """هل يصل العنوان إلى برنامج جاديت؟ (رمز الحالة أو None، الجواب من جاديت؟، سبب التعذّر)"""
     import urllib.request
@@ -1783,13 +1794,13 @@ def live_probe(url, timeout=12):
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "JadeiteLiveCheck"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, "جاديت" in r.read(65536).decode("utf-8", "replace"), ""
+            return r.status, live_is_ours(r.headers, r.read(65536).decode("utf-8", "replace")), ""
     except urllib.error.HTTPError as e:
         try:
             body = e.read(65536).decode("utf-8", "replace")
         except Exception:
             body = ""
-        return e.code, "جاديت" in body, ""
+        return e.code, live_is_ours(e.headers, body), ""
     except Exception as e:
         return None, False, str(getattr(e, "reason", e))[:200]
 
@@ -4915,6 +4926,9 @@ LIVE_TS_PRIVATE_PREF = "live_view_ts_private"        # Tailscale Serve (أجهز
 LIVE_CF_HOST_PREF = "live_view_cf_host"
 LIVE_CF_TOKEN_PREF = "live_view_cf_token"            # رمز نفق Cloudflare: في تفضيلات هذا الجهاز وحده
 LIVE_PORT = 47815
+# (2.07.1) مسار هذا البرنامج على عنوان Tailscale المشترك: برنامجٌ آخر على الجهاز نفسه (له رابطه وحارسه) يأخذ الجذر و/m —
+# فلكلٍّ مساره ولا يتنازعان التوجيه. الخادم يقبل الصفحات بالمسار وبدونه، وكل ما يكتبه من روابط بالمسار
+LIVE_PATH_PREFIX = "/jadeite"
 LIVE_PROVIDERS = ("tailscale", "cloudflare")
 CLOUDFLARED_CANDIDATES = (r"%ProgramFiles(x86)%\cloudflared\cloudflared.exe",
                           r"%ProgramFiles%\cloudflared\cloudflared.exe",
@@ -4924,7 +4938,7 @@ TAILSCALE_CANDIDATES = (r"%ProgramFiles%\Tailscale\tailscale.exe", r"%ProgramFil
 _WINGET_FLAGS = ["-e", "--silent", "--accept-package-agreements", "--accept-source-agreements"]
 LIVE_WINGET = {"cloudflare": ["winget", "install", "--id", "Cloudflare.cloudflared"] + _WINGET_FLAGS,
                "tailscale": ["winget", "install", "--id", "Tailscale.Tailscale"] + _WINGET_FLAGS}
-LIVE_LINK_RE = re.compile(r"^https://[A-Za-z0-9.-]+/(?:\?k=[A-Za-z0-9_-]{24,100}|m/[A-Za-z0-9_-]{24,100}/)$")  # (2.07) والشكل /m/
+LIVE_LINK_RE = re.compile(r"^https://[A-Za-z0-9.-]+(?:/jadeite)?/(?:\?k=[A-Za-z0-9_-]{24,100}|m/[A-Za-z0-9_-]{24,100}/)$")
 LIVE_HOST_RE = re.compile(r"^(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
 _TS_ACTION_RE = re.compile(r"https://login\.tailscale\.com/[^\s\"'<>]+")
 
@@ -5350,11 +5364,12 @@ def open_url_window(url):
 #   • عمليةٌ تُرسل والجهاز مطفأ تُحفظ على الجوال بترتيبها ورقمها الفريد، وتُرسل وحدها حين يعود (ولا تُسجَّل مرتين أبداً).
 LIVE_OFFLINE_LAYOUT = "L207"         # (2.07) شكل الصفحات المحفوظة على الجوال — يُرفع حين يتغيّر شكلها وحده
 LIVE_SW_JS = r"""'use strict';
-var APP='@APP@',LAYOUT='@LAYOUT@',PC='mw-pages-v1',DB='jadeite',ST='outbox',KV='kv',
+var APP='@APP@',LAYOUT='@LAYOUT@',PC='jd-pages-v1',DB='jadeite',ST='outbox',KV='kv',
+PRE=self.location.pathname.replace(/\/sw\.js$/,''),MINE=/^(jd-|jadeite-)/,
 DROP=['m','n','qd','miss','_','k','_direct'],downAt=0,cur={};
 self.addEventListener('install',function(){self.skipWaiting()});
 self.addEventListener('activate',function(e){e.waitUntil((async function(){
-var ks=await caches.keys();await Promise.all(ks.filter(function(k){return k!==PC}).map(function(k){return caches.delete(k)}));
+var ks=await caches.keys();await Promise.all(ks.filter(function(k){return k!==PC&&MINE.test(k)}).map(function(k){return caches.delete(k)}));
 await self.clients.claim();(await self.clients.matchAll()).forEach(function(c){c.postMessage({t:'app',a:APP})})})())});
 function idb(){return new Promise(function(res,rej){var r=indexedDB.open(DB,2);
 r.onupgradeneeded=function(){var d=r.result;if(!d.objectStoreNames.contains(ST))d.createObjectStore(ST,{keyPath:'seq',autoIncrement:true});
@@ -5369,10 +5384,10 @@ function qPut(it){return tx(ST,'readwrite',function(s){return s.put(it)})}
 function qDel(seq){return tx(ST,'readwrite',function(s){return s.delete(seq)})}
 function kvGet(k){return tx(KV,'readonly',function(s){return s.get(k)})}
 function kvSet(k,v){return tx(KV,'readwrite',function(s){return s.put(v,k)})}
-function tokOf(u){var x=new URL(u,self.location.origin),m=x.pathname.match(/^\/m\/([^\/]+)\//);
+function tokOf(u){var x=new URL(u,self.location.origin),m=x.pathname.match(/\/m\/([^\/]+)\//);
 return m?decodeURIComponent(m[1]):(x.searchParams.get('k')||'')}
-function base(t){return '/m/'+encodeURIComponent(t)+'/'}
-function norm(u){var x=new URL(u,self.location.origin),t=tokOf(u),y=new URL(x.pathname.indexOf('/m/')===0?x.pathname:base(t),x.origin);
+function base(t){return PRE+'/m/'+encodeURIComponent(t)+'/'}
+function norm(u){var x=new URL(u,self.location.origin),t=tokOf(u),y=new URL(base(t),x.origin);
 x.searchParams.forEach(function(v,k){if(DROP.indexOf(k)<0)y.searchParams.append(k,v)});y.searchParams.sort();return y.toString()}
 function late(p,ms){return new Promise(function(res,rej){var t=setTimeout(function(){rej('timeout')},ms);
 p.then(function(r){clearTimeout(t);res(r)},function(e){clearTimeout(t);rej(e)})})}
@@ -5409,13 +5424,13 @@ return page('جارٍ الاتصال','<h2>⏳ جارٍ الاتصال بجها�
 +"function d(){var x=new URL(U);x.searchParams.set('_direct','1');location.href=x.toString()}"
 +"document.getElementById('r').onclick=go;document.getElementById('d').onclick=function(e){e.preventDefault();d()};"
 +"function ping(){fetch(B+'ver',{cache:'no-store'}).then(function(r){if(r.headers.get('X-MW')&&r.ok){"
-+"var n=+(sessionStorage.getItem('mw_wt')||0)+1;sessionStorage.setItem('mw_wt',n);"
++"var n=+(sessionStorage.getItem('jd_wt')||0)+1;sessionStorage.setItem('jd_wt',n);"
 +"if(n>2&&navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(a){a.forEach(function(g){g.unregister()});"
-+"sessionStorage.removeItem('mw_wt');d()})}else go()}else if(r.headers.get('X-MW-Gone')){document.getElementById('w').textContent='"+WHY.gone+"'}"
++"sessionStorage.removeItem('jd_wt');d()})}else go()}else if(r.headers.get('X-MW-Gone')){document.getElementById('w').textContent='"+WHY.gone+"'}"
 +"}).catch(function(){})}setInterval(ping,3000);addEventListener('online',ping);")}
 function lockedPage(u){var b=base(tokOf(u));return page('لوحة مقفلة','<h2>🔒 هذه اللوحة مقفلة، يرجى إدخال الرمز</h2>'
 +'<p>يُدخل الرمز حين يتصل جهاز المصنع</p><p><a href="'+b+'">🏠 الرئيسية</a></p>')}
-async function wipe(){var ks=await caches.keys();await Promise.all(ks.map(function(k){return caches.delete(k)}));
+async function wipe(){var ks=await caches.keys();await Promise.all(ks.filter(function(k){return MINE.test(k)}).map(function(k){return caches.delete(k)}));
 try{await tx(ST,'readwrite',function(s){return s.clear()});await tx(KV,'readwrite',function(s){return s.clear()})}catch(e){}
 tell({t:'wiped'})}
 function locked(hit){var u=+(hit.headers.get('X-MW-Until')||0);return hit.headers.get('X-MW-Lock')&&u&&u*1000<Date.now()}
@@ -5455,7 +5470,7 @@ await qAdd({url:req.url,body:body,ts:Date.now(),uid:p.get('n')||'',label:(LABEL[
 +(p.get('date')?' · '+p.get('date'):'')+(p.get('note')?' · '+p.get('note'):''),sets:(p.get('_sets')||'').split(',').filter(Boolean),
 sale:p.get('f')==='sale'});
 try{await self.registration.sync.register('mw-out')}catch(_){}
-var back=new URL(x.pathname.indexOf('/m/')===0?x.pathname:base(tokOf(req.url)),self.location.origin);
+var back=new URL(base(tokOf(req.url)),self.location.origin);
 ['v','p','f','op','kind','q','id','c','w','s','o'].forEach(function(k){var v=p.get(k)||x.searchParams.get(k);
 if(v)back.searchParams.set(k,v)});back.searchParams.set('qd','1');tell({t:'queue'});return Response.redirect(back.toString(),303)}}
 var flushing=null;
@@ -5516,9 +5531,9 @@ return {sv:a[0]||null,n:a[1].length}});
 else job=Promise.resolve(null);
 e.waitUntil(job.then(function(x){if(port)port.postMessage(x)},function(){if(port)port.postMessage(null)}))});
 self.addEventListener('fetch',function(e){var req=e.request,u=new URL(req.url);
-if(u.origin!==self.location.origin||u.pathname==='/sw.js')return;
+if(u.origin!==self.location.origin||/\/sw\.js$/.test(u.pathname)||u.pathname.indexOf(PRE+'/m/')!==0&&!u.searchParams.get('k'))return;
 if(req.method==='POST'){if(/\/offline\/pack$|\/login$|\/unlock$/.test(u.pathname))return;e.respondWith(post(req));return}
-if(req.method!=='GET')return;var sub=u.pathname.replace(/^\/m\/[^\/]+/,'');
+if(req.method!=='GET')return;var sub=u.pathname.replace(/^.*?\/m\/[^\/]+/,'');
 if(sub==='/ver'||sub==='/offline/list'||u.searchParams.get('v')==='sig')return;
 if(/^\/(font\/|icon-|manifest)/.test(sub)){e.respondWith(staticFetch(req));return}
 e.respondWith(pageFetch(req,e))});""".replace("@APP@", APP_VERSION).replace("@LAYOUT@", LIVE_OFFLINE_LAYOUT)
@@ -5526,22 +5541,23 @@ e.respondWith(pageFetch(req,e))});""".replace("@APP@", APP_VERSION).replace("@LA
 # في كل صفحة: يسجّل «عامل الخدمة»، ويسأل الجهاز كل دقيقة «هل تغيّر شيء؟» (البصمة) — تغيّرت ← تتحدث الصفحة وحدها (لا وأنت
 # تكتب)، ويُنزَّل في الخلفية ما تغيّر وحده؛ ويُرسل ما حُفظ على الجوال والجهاز مطفأ — بلا أزرار ولا شروح
 LIVE_CLIENT_JS = r"""(function(){'use strict';
-var q=new URLSearchParams(location.search),M=location.pathname.match(/^\/m\/([^\/]+)\//),K=M?decodeURIComponent(M[1]):q.get('k');
-if(!K)return;var B='/m/'+encodeURIComponent(K)+'/',H=document.documentElement,SIG=H.getAttribute('data-sig')||'',
+var q=new URLSearchParams(location.search),M=location.pathname.match(/^(.*?)\/m\/([^\/]+)\//),K=M?decodeURIComponent(M[2]):q.get('k');
+if(!K)return;var PRE=M?M[1]:'',B=PRE+'/m/'+encodeURIComponent(K)+'/',H=document.documentElement,SIG=H.getAttribute('data-sig')||'',
 APP=H.getAttribute('data-app')||'',GEN=H.getAttribute('data-gen')||'',SW='serviceWorker' in navigator,
 LV=document.querySelector('header .live'),LV0=LV?LV.innerHTML:'',online=true,prog='',touch=Date.now(),last=SIG,
-SKEY='mw_scroll:'+location.pathname+location.search;
+SKEY='jd_scroll:'+location.pathname+location.search;
+function mine(st){try{Object.keys(st).forEach(function(k){if(k.indexOf('jd_')===0)st.removeItem(k)})}catch(e){}}
 function sw(m){return new Promise(function(res){var c=SW&&navigator.serviceWorker.controller;if(!c)return res(null);
 var ch=new MessageChannel();ch.port1.onmessage=function(e){res(e.data)};c.postMessage(m,[ch.port2]);
 setTimeout(function(){res(null)},60000)})}
-if(SW){navigator.serviceWorker.register('/sw.js',{scope:'/'}).then(function(reg){
+if(SW){navigator.serviceWorker.register(PRE+'/sw.js',{scope:PRE+'/'}).then(function(reg){
 try{if(reg.periodicSync)reg.periodicSync.register('mw-pages',{minInterval:15*60*1000}).catch(function(){})}catch(e){}
 },function(){});
 navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{};
 if(d.t==='flushed'||d.t==='queue')bar();
 if(d.t==='flushed'&&d.r&&d.r.some(function(x){return x.ok})&&idle())refresh();
 if(d.t==='prog'){var p=d.of?Math.floor(100*d.n/d.of):100;prog=d.end||p>=100?'':p+'%';prT=Date.now();if(d.end)tries=0;live()}
-if(d.t==='wiped'){try{localStorage.clear()}catch(_){}}
+if(d.t==='wiped')mine(localStorage);
 if(d.t==='app'&&d.a&&d.a!==APP&&idle())refresh()})}
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
 try{var y=sessionStorage.getItem(SKEY);if(y!==null){sessionStorage.removeItem(SKEY);addEventListener('load',function(){scrollTo(0,+y)})}}catch(e){}
@@ -5598,7 +5614,7 @@ n.textContent='🕓 محفوظة على الجوال — تُسجَّل في د�
 var nav=document.querySelector('nav');if(nav&&nav.parentNode)nav.parentNode.insertBefore(n,nav.nextSibling)}
 var ft=document.querySelector('footer');if(ft){var o=document.createElement('a');o.href='#';o.textContent=' · 🚪 خروج';
 o.onclick=function(e){e.preventDefault();if(!confirm('خروج: يُمسح كل ما حُفظ على هذا الجوال. متابعة؟'))return;
-sw({t:'wipe'}).then(function(){try{localStorage.clear();sessionStorage.clear()}catch(_){}location.href=B+'logout'})};ft.appendChild(o)}
+sw({t:'wipe'}).then(function(){mine(localStorage);mine(sessionStorage);location.href=B+'logout'})};ft.appendChild(o)}
 var nv=document.querySelector('nav'),tr=document.querySelector('.navtrack'),th=tr&&tr.firstChild;
 if(nv&&tr&&th){var neg=(function(){var o=nv.scrollLeft;nv.scrollLeft=-1;var r=nv.scrollLeft<0;nv.scrollLeft=o;return r})();
 function mx(){return nv.scrollWidth-nv.clientWidth}
@@ -5692,6 +5708,7 @@ class LiveViewServer:
                                            "connect-src 'self'; font-src 'self'; worker-src 'self'; manifest-src 'self'; "
                                            "img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
                ("X-MW", "1"),               # (2.07) علامة الجهاز: الرد من البرنامج نفسه لا صفحة خطأٍ من الوسيط
+               ("X-JD", "1"),               # (2.07.1) وعلامة هذا البرنامج بعينه (برنامجٌ آخر على الجهاز يرسل X-MW أيضاً)
                ("Connection", "close"))
     REASONS = {200: "OK", 302: "Found", 303: "See Other", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
                404: "Not Found", 405: "Method Not Allowed", 413: "Payload Too Large", 415: "Unsupported Media Type",
@@ -5950,6 +5967,8 @@ class LiveViewServer:
             headers[name.strip().lower()] = value.strip()
         from urllib.parse import parse_qs, urlparse
         path, _, query = target.partition("?")
+        if path == LIVE_PATH_PREFIX or path.startswith(LIVE_PATH_PREFIX + "/"):
+            path = path[len(LIVE_PATH_PREFIX):] or "/"          # (2.07.1) مسار البرنامج (Tailscale قد يمرّره أو يحذفه)
         params = {k: v[-1] for k, v in parse_qs(query, keep_blank_values=True).items()}
         form = {}
         if method == "POST":
@@ -5992,7 +6011,7 @@ class LiveViewServer:
             # (2.07) رابطٌ أُوقف أو تغيّر مفتاحه: «X-MW-Gone» فيمسح الجوال نسخته
             gone = (("X-MW-Gone", "1"),) if given and (in_m or path in ("/", "")) else ()
             return 404, self.message_page("غير موجود"), head_only, gone
-        base = f"/m/{quote(given, safe='')}/"
+        base = f"{LIVE_PATH_PREFIX}/m/{quote(given, safe='')}/"
         if not in_m and method != "POST":
             # (2.07) الرابط القديم ?k= يعمل وينقل إلى الشكل الجديد
             rest = {k: v for k, v in params.items() if k != "k"}
@@ -6179,7 +6198,8 @@ class LiveViewServer:
 
     def web_manifest(self, base):
         """(2.07) أيقونة الرابط: يُثبَّت على الشاشة الرئيسية كتطبيق (أندرويد وسطح المكتب، والآيفون بأيقونته)"""
-        return json.dumps({"name": "رابط المدير — جاديت", "short_name": "جاديت", "start_url": base, "scope": "/",
+        return json.dumps({"name": "رابط المدير — جاديت", "short_name": "جاديت", "start_url": base,
+                           "scope": LIVE_PATH_PREFIX + "/",
                            "display": "standalone", "dir": "rtl", "lang": "ar", "background_color": "#EEF1F6",
                            "theme_color": "#13213F",
                            "icons": [{"src": f"{base}icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png",
@@ -6336,7 +6356,12 @@ class LiveTailscale(LiveRelay):
             self._stop.wait(0.3)
 
     def command(self):
-        return [self.exe, "serve" if self.private else "funnel", "--bg", str(self.port)]
+        """(2.07.1) على مسار البرنامج وحده (--set-path) فلا يمسّ جذر العنوان الذي قد يملكه برنامجٌ آخر — وTailscale قديم بلا
+        هذا الخيار: على الجذر كما كان"""
+        cmd = [self.exe, "serve" if self.private else "funnel", "--bg"]
+        if not getattr(self, "root_only", False):
+            cmd += ["--set-path", LIVE_PATH_PREFIX]
+        return cmd + [str(self.port)]
 
     def status(self):
         _code, out = live_run_capture([self.exe, "status", "--json"], timeout=20)
@@ -6375,12 +6400,15 @@ class LiveTailscale(LiveRelay):
                     self.state, self.url, self.error, wait = "error", None, "لا اسم لهذا الجهاز في Tailscale بعد", 10
                 elif not configured:
                     code, out = self._configure()
+                    if code not in (0, None) and "set-path" in (out or "") and not getattr(self, "root_only", False):
+                        self.root_only = True                  # Tailscale قديم: على الجذر
+                        continue
                     urls = _TS_ACTION_RE.findall(out)
                     if self._stop.is_set():
                         break
                     if code == 0:
                         configured, tries = True, 0
-                        self.url, self.state, self.error, self.action_url = f"https://{dns}", "ready", "", ""
+                        self.url, self.state, self.error, self.action_url = f"https://{dns}{LIVE_PATH_PREFIX}", "ready", "", ""
                     elif urls:
                         self.state, self.url, self.action_url = "enable", None, urls[-1]
                         self.error = self.enable_text(urls[-1])
@@ -6391,7 +6419,7 @@ class LiveTailscale(LiveRelay):
                         self.error = (lines[-1] if lines else "تعذّر تشغيل الرابط")[-200:]
                         wait, tries = self.BACKOFF[min(tries, len(self.BACKOFF) - 1)], tries + 1
                 else:
-                    self.url, self.state = f"https://{dns}", "ready"
+                    self.url, self.state = f"https://{dns}{LIVE_PATH_PREFIX}", "ready"
             self._stop.wait(wait)
 
 
@@ -6399,18 +6427,51 @@ LIVE_GUARD_LOG = "link_guard.log"
 
 
 def live_mark_probe(url, timeout=4.0):
-    """(خيط خلفي) طلبٌ صغير مباشر (بلا وسيط الشبكة): (رمز الرد، هل يحمل علامة البرنامج X-MW بأي حالة حروف)
-    — Tailscale (Go) يمرّر الرأس باسم «X-Mw»"""
+    """(خيط خلفي) طلبٌ صغير مباشر (بلا وسيط الشبكة): (رمز الرد، هل يحمل علامة هذا البرنامج X-JD بأي حالة حروف)
+    — Tailscale (Go) يمرّر الرأس باسم «X-Jd»، وبرنامجٌ آخر على الجهاز يرسل X-MW وحدها"""
     import urllib.request
     import urllib.error
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(urllib.request.Request(url, headers={"User-Agent": "JadeiteGuard"}), timeout=timeout) as r:
-            return int(r.status), any(str(k).lower() == "x-mw" for k in r.headers.keys())
+            return int(r.status), any(str(k).lower() == "x-jd" for k in r.headers.keys())
     except urllib.error.HTTPError as e:
-        return int(e.code), any(str(k).lower() == "x-mw" for k in (e.headers or {}).keys())
+        return int(e.code), any(str(k).lower() == "x-jd" for k in (e.headers or {}).keys())
     except Exception:
         return 0, False
+
+
+class _HoverTip:
+    """(2.07.1) تلميحٌ يظهر فوق العنصر عند المرور عليه — نصّه يُحسب لحظتها (حال الحارس وآخر أحداثه)"""
+
+    def __init__(self, widget, text_fn):
+        self.w, self.fn, self.tip = widget, text_fn, None
+        widget.bind("<Enter>", self.show, add="+")
+        widget.bind("<Leave>", self.hide, add="+")
+
+    def show(self, _e=None):
+        self.hide()
+        try:
+            tip = tk.Toplevel(self.w)
+            tip.wm_overrideredirect(True)
+            tip.attributes("-topmost", True)
+            tk.Label(tip, text=self.fn(), justify="right", bg="#0E1116", fg="#7EE2B8", font=(UI_FONT, 12),
+                     padx=14, pady=10).pack()
+            tip.update_idletasks()
+            x = self.w.winfo_rootx() + self.w.winfo_width() - tip.winfo_reqwidth()
+            y = self.w.winfo_rooty() - tip.winfo_reqheight() - 6
+            tip.geometry(f"+{max(0, x)}+{max(0, y)}")
+            self.tip = tip
+        except Exception:
+            self.tip = None
+
+    def hide(self, _e=None):
+        if self.tip is not None:
+            try:
+                self.tip.destroy()
+            except Exception:
+                pass
+            self.tip = None
 
 
 class LiveGuard:
@@ -6426,7 +6487,7 @@ class LiveGuard:
         self.get_port, self.get_relay = get_port, get_relay
         import collections
         self.probe, self.run = probe or live_mark_probe, run or live_run_capture
-        self.ok, self.why, self.since = None, "", time.time()
+        self.ok, self.why, self.since, self.checked_at = None, "", time.time(), 0.0
         self.events = collections.deque(maxlen=40)
         self.need_restart = False
         self.fails = {"local": 0, "public": 0}
@@ -6461,16 +6522,27 @@ class LiveGuard:
     def set_state(self, ok, why=""):
         if ok != self.ok or why != self.why:
             if ok and self.ok is False:
-                self.note(f"✔ عاد الرابط بعد {int(time.time() - self.since)} ثانية")
+                self.note(f"عاد الرابط بعد {int(time.time() - self.since)} ثانية")
             elif not ok:
-                self.note(f"✘ منقطع: {why}")
+                self.note(f"انقطع: {why}")
             self.ok, self.why, self.since = ok, why, time.time()
 
     def serve_ok(self, relay, port):
+        """توجيه مسار البرنامج (أو الجذر على Tailscale قديم) إلى منفذه — وما لا يُقرأ لا يُحكم عليه (بلا تذبذب)"""
         code, out = self.run([relay.exe, "serve", "status", "--json"], timeout=15)
         if code not in (0,) or not out or "{" not in out:
-            return True                                   # لا نعرف: لا نتصرف (بلا تذبذب)
-        return f":{port}" in out
+            return True
+        try:
+            data = json.loads(out[out.index("{"):])
+        except ValueError:
+            return True
+        mount = "/" if getattr(relay, "root_only", False) else LIVE_PATH_PREFIX
+        for web in (data.get("Web") or {}).values():
+            for path, handler in ((web or {}).get("Handlers") or {}).items():
+                proxy = str((handler or {}).get("Proxy") or "").rstrip("/")
+                if (path.rstrip("/") or "/") == (mount.rstrip("/") or "/") and proxy.endswith(f":{port}"):
+                    return True
+        return False
 
     def reroute(self, relay, why, now):
         if now - self.at["reroute"] < self.REROUTE_GAP:
@@ -6479,10 +6551,11 @@ class LiveGuard:
         ev = getattr(relay, "reroute_ev", None)
         if ev is not None:
             ev.set()
-            self.note(f"↻ إعادة التوجيه: {why}")
+            self.note(f"أصلح: توجيه Tailscale إلى منفذ البرنامج ({why})")
 
     def check(self, now=None):
         now = time.time() if now is None else now
+        self.checked_at = now
         port = self.get_port()
         if not port:
             self.need_restart = True
@@ -6492,19 +6565,22 @@ class LiveGuard:
             self.fails["local"] += 1
             if self.fails["local"] >= self.LOCAL_FAILS:
                 self.fails["local"], self.need_restart = 0, True
-                self.note("خادمٌ عالق (ثلاثة ردودٍ فاشلة) ← يُغلق ويُفتح على المنفذ نفسه")
+                self.note("أصلح: خادم الرابط العالق (يُغلق ويُفتح على المنفذ نفسه)")
             return self.set_state(False, "البرنامج لا يردّ على الرابط على هذا الجهاز")
         self.fails["local"] = 0
         relay = self.get_relay()
-        if relay is None or not hasattr(relay, "reroute_ev"):
-            return self.set_state(True)
+        if relay is None:
+            return self.set_state(False, "وسيط الرابط (Tailscale) لا يعمل على جهاز المصنع")
+        if not hasattr(relay, "reroute_ev"):                       # Cloudflare: حاله من الوسيط نفسه
+            return self.set_state(relay.state == "ready", "" if relay.state == "ready" else
+                                  (getattr(relay, "error", "") or "يجهّز الرابط…"))
         if now - self.at["ts"] >= self.TS_EVERY:
             self.at["ts"] = now
             backend = (relay.status() or {}).get("BackendState")
             if backend == "Stopped" and now - self.at["up"] >= self.UP_GAP:
                 self.at["up"] = now
                 self.run([relay.exe, "up"], timeout=30)
-                self.note("Tailscale كان موقوفاً بزرّ «قطع» ← أُعيد وصله")
+                self.note("أصلح: وصل Tailscale (كان موقوفاً)")
             if backend in relay.LOGIN_STATES:
                 return self.set_state(False, "Tailscale يحتاج تسجيل الدخول على جهاز المصنع"
                                       + (f" — {relay.action_url}" if getattr(relay, "action_url", "") else ""))
@@ -6513,6 +6589,7 @@ class LiveGuard:
             if relay.state == "ready" and not self.serve_ok(relay, port):
                 self.reroute(relay, "التوجيه لا يشير إلى منفذ البرنامج", now)
         if relay.url and relay.state == "ready" and now - self.at["public"] >= self.PUBLIC_EVERY:
+            # الاسم الثابت بمسار البرنامج: يردّ هذا البرنامج بعلامته X-JD (لا برنامجٌ آخر على العنوان نفسه)
             self.at["public"] = now
             code, mark = self.probe(relay.url.rstrip("/") + "/sw.js", 8.0)
             if mark:
@@ -6523,6 +6600,8 @@ class LiveGuard:
                     self.fails["public"] = 0
                     self.reroute(relay, f"الاسم الثابت يردّ بلا علامة البرنامج ({code or 'لا رد'})", now)
                     return self.set_state(False, f"الوسيط يردّ بدل البرنامج ({code or 'لا رد'}) — يُصلح وحده")
+        if relay.state != "ready":
+            return self.set_state(False, getattr(relay, "error", "") or "يجهّز الرابط على Tailscale…")
         return self.set_state(True)
 
 
@@ -14149,6 +14228,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                       hover_color="#22304A", text_color="#E9C75C",
                       command=lambda: self.gold_watcher and self.gold_watcher.refresh_now()
                       ).pack(side="left", padx=10)
+        # (2.07.1) حارس رابط المدير في الشريط السفلي: «🔗 رابط المدير يعمل» أو «منقطع» — والمرور عليه يعرض آخر فحصٍ وأحداثه،
+        # والنقر يفتح نافذة الرابط
+        self.lbl_link_guard = ctk.CTkLabel(self.gold_bar, text="", cursor="hand2",
+                                           font=ctk.CTkFont(family=UI_FONT, size=14, weight="bold"), text_color="#7EE2B8")
+        self.lbl_link_guard.bind("<Button-1>", lambda _e: self.open_live_view_dialog())
+        _HoverTip(self.lbl_link_guard, self.live_guard_tip)
         # مدة الاشتراك: في الشريط السفلي الظاهر على كل الشاشات (خانة الحالة أعلى الشاشة تُزاح
         # على الشاشات المتوسطة). يظهر فقط لحساب حدّد له المدير مدة — update_access_ui
         self.lbl_access = ctk.CTkLabel(self.gold_bar, text="", font=ctk.CTkFont(family=UI_FONT, size=14, weight="bold"),
@@ -27668,7 +27753,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         admin_mode = self.live_admin_mode()
         return {"running": server is not None, "port": server.port if server else None, "url": url,
                 "link": live_link(url, token) if url and token else None,
-                "local": live_link(f"http://127.0.0.1:{server.port}", token) if server and token else None,
+                "local": live_link(f"http://127.0.0.1:{server.port}{LIVE_PATH_PREFIX}", token) if server and token else None,
                 "admin_mode": admin_mode, "has_key": bool(self.live_stored_hash()) if admin_mode else bool(token),
                 "sync_state": live.get("sync_state"), "sent_url": live.get("sent_url"),
                 "provider": live.get("provider") or self.live_provider(),
@@ -27698,7 +27783,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         server.pin = str(load_ui_prefs().get(LIVE_PIN_PREF) or "")
         server.panel_pin = str(load_ui_prefs().get(LIVE_PANEL_PIN_PREF) or "")
         server.locked = frozenset(self.live_locked_panels())
-        server.allow_post = load_ui_prefs().get(LIVE_ALLOW_POST_PREF, True) is not False
+        server.allow_post = True                          # (2.07.1) التسجيل من الرابط تلقائيٌّ دائماً
         try:
             server.start(LIVE_PORT)
         except OSError as e:
@@ -27802,6 +27887,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if user:
             save_ui_pref(LIVE_ENABLED_PREF, False)
         self.update_live_button()
+        self.update_link_indicator()
         return True
 
     def renew_live_token(self):
@@ -27854,6 +27940,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 live["server"].sig = self.live_data_sig()
             except Exception:
                 pass
+            self.update_link_indicator()
         state = self.live_state()
         if state["relay"] != live.get("last_relay"):
             live["last_relay"] = state["relay"]
@@ -28365,6 +28452,44 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         tk_background(self, work, finish)
         return True
 
+    def update_link_indicator(self):
+        """(2.07.1) مؤشّر الحارس في الشريط السفلي — يظهر ما دام الرابط يعمل على هذا الجهاز"""
+        lbl = self.__dict__.get("lbl_link_guard")
+        if lbl is None:
+            return
+        live = self.__dict__.get("_live") or {}
+        guard = live.get("guard")
+        try:
+            if live.get("server") is None or guard is None:
+                if lbl.winfo_ismapped():
+                    lbl.pack_forget()
+                return
+            text, color = (("🔗 رابط المدير يعمل", "#7EE2B8") if guard.ok else
+                           ("⛔ رابط المدير منقطع", "#F08A8F") if guard.ok is False else ("⏳ رابط المدير يتصل…", "#F0CF6A"))
+            if lbl.cget("text") != text:
+                lbl.configure(text=text, text_color=color)
+            if not lbl.winfo_ismapped():
+                lbl.pack(side="left", padx=10)
+        except Exception:
+            pass
+
+    def live_guard_lines(self, events=5):
+        guard = (self.__dict__.get("_live") or {}).get("guard")
+        if guard is None:
+            return ["رابط المدير متوقف"]
+        lines = ["رابط المدير يعمل ✔" if guard.ok else
+                 f"رابط المدير منقطع ✘ — {guard.why}" if guard.ok is False else "رابط المدير يتصل…"]
+        if guard.checked_at:
+            lines.append(f"آخر فحص {datetime.datetime.fromtimestamp(guard.checked_at):%H:%M} — "
+                         "الحارس يفحص الطريق لحظة بلحظة ويصلحه وحده.")
+        ev = list(guard.events)[-events:]
+        if ev:
+            lines += ["", "آخر الأحداث:"] + [f"{datetime.datetime.fromtimestamp(ts):%H:%M} {t}" for ts, t in reversed(ev)]
+        return lines
+
+    def live_guard_tip(self):
+        return "\n".join(self.live_guard_lines() + ["", "انقر لفتح «رابط المدير»."])
+
     def update_live_button(self):
         btn = getattr(self, "btn_live_view", None)
         if btn is None:
@@ -28401,11 +28526,6 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         muted = (UI["muted"], "#9AA4B2")
         ctk.CTkLabel(body, text="🌐 الرابط المباشر — رابط المدير الثابت إلى هذا الجهاز", font=(UI_FONT, 19, "bold"),
                      text_color=UI_TITLE).pack(pady=(14, 4), padx=16)
-        ctk.CTkLabel(body, text="رابطٌ ثابت لا يتغير يفتح هذا الجهاز مباشرةً من أي مكان، بلا سحابة: يعرض الشاشات "
-                                "بالفترة المختارة، ويضيف العمليات ويعدّلها فتُحفظ هنا وتظهر فوراً، وفيه لوحة تحكم "
-                                "(قفل التعديل، إيقاف البرنامج، نسخة احتياطية). يعمل ما دام البرنامج مفتوحاً والإنترنت "
-                                "متصلاً. الرابط فيه مفتاحٌ سري: لا تعطه إلا للمدير.",
-                     font=(UI_FONT, 13), wraplength=700, justify="right", text_color=muted).pack(padx=16)
         admin_mode = self.live_admin_mode()
         status = ctk.CTkLabel(body, text="", font=(UI_FONT, 15, "bold"), wraplength=700, justify="right")
         status.pack(pady=(10, 4), padx=16)
@@ -28426,8 +28546,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         pin_note.pack(padx=16)
 
         relay_box = ctk.CTkFrame(body, corner_radius=12, border_width=1, border_color=UI["gold_line"],
-                                 fg_color=(UI["surface"], "#171C23"))
-        relay_box.pack(fill="x", padx=16, pady=(10, 14))
+                                 fg_color=(UI["surface"], "#171C23"))     # (2.07.1) لا يُعرض: الوسيط تلقائي
         ctk.CTkLabel(relay_box, text="🔗 وسيط الرابط الثابت (يُضبط مرة واحدة على هذا الجهاز)", font=(UI_FONT, 15, "bold"),
                      text_color=UI_TITLE).pack(pady=(10, 4), padx=12)
         provider_var = tk.StringVar(value=self.live_provider())
@@ -28448,7 +28567,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         cf_host.insert(0, str(prefs.get(LIVE_CF_HOST_PREF) or ""))
         cf_token = ctk.CTkEntry(cf_row, placeholder_text="رمز النفق (Tunnel token)", justify="left", width=260, show="•")
         cf_token.insert(0, str(prefs.get(LIVE_CF_TOKEN_PREF) or ""))
-        tool_btns = ctk.CTkFrame(relay_box, fg_color="transparent")
+        tool_btns = ctk.CTkFrame(body, fg_color="transparent")      # التثبيت وتسجيل الدخول — حين يلزمان وحدهما
         tool_btns.pack(pady=(4, 12))
         shown = {"link": object()}
 
@@ -28534,20 +28653,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         ctk.CTkButton(btns, text="🩺 فحص الرابط", font=(UI_FONT, 14, "bold"), width=130, height=40,
                       command=lambda: self.open_live_check(win), fg_color=UI["success"],
                       hover_color=UI["success_hover"]).pack(side="right", padx=4)
-        ctk.CTkButton(btns, text="📖 الخطوات", font=(UI_FONT, 14, "bold"), width=110, height=40,
-                      command=lambda: show_live_guide(win), **BUTTON_STYLES["secondary"]).pack(side="right", padx=4)
         btn_renew = ctk.CTkButton(btns, text="🔄 مفتاح جديد", font=(UI_FONT, 14, "bold"), width=130, height=40,
                                   command=renew, **BUTTON_STYLES["secondary"])
-        allow_post = tk.BooleanVar(value=load_ui_prefs().get(LIVE_ALLOW_POST_PREF, True) is not False)
-
-        def set_allow_post():
-            # (2.07) مفتاح «السماح بالتسجيل من الرابط»: مقفلٌ ← العمليات من الجوال تنتظر عليه حتى يُفتح (لا تُرفض)
-            save_ui_pref(LIVE_ALLOW_POST_PREF, bool(allow_post.get()))
-            srv = (self.__dict__.get("_live") or {}).get("server")
-            if srv is not None:
-                srv.allow_post = bool(allow_post.get())
-        ctk.CTkCheckBox(btns, text="السماح بالتسجيل من الرابط", variable=allow_post, command=set_allow_post,
-                        font=(UI_FONT, 13)).pack(side="left", padx=6)
         if not admin_mode:
             ctk.CTkButton(btns, text="📋 نسخ الرابط", font=(UI_FONT, 14, "bold"), width=130, height=40,
                           command=copy_link, **BUTTON_STYLES["secondary"]).pack(side="right", padx=4)
@@ -28573,7 +28680,6 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             layout["provider"] = key
             for w in (ts_row, cf_row, btn_install, btn_login):
                 w.pack_forget()
-            (ts_row if provider == "tailscale" else cf_row).pack(pady=4, before=tool_btns)
             if not exe and sys.platform.startswith("win"):
                 btn_install.configure(text="⬇️ تثبيت Tailscale" if provider == "tailscale" else "⬇️ تثبيت cloudflared")
                 btn_install.pack(side="right", padx=4)
@@ -28589,15 +28695,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             provider = provider_var.get()
             relay = state["relay"]
             if admin_mode:
-                lines = ["🔒 الرابط يظهر في برنامج المدير وحده (لوحة المدير ← 🌐 العرض المباشر) — هذا الجهاز لا يعرف "
-                         "مفتاحه ولا يُكوَّن منه"]
+                lines = []
                 if state["sync_state"] == "missing":
                     lines.append("⚠️ يحتاج المدير تشغيل 24_live_admin_link.sql في Supabase مرة واحدة")
                 elif state["running"]:
-                    lines.append("✔ وصل مفتاح المدير" if state["has_key"] else
-                                 "⏳ بانتظار أن يفتح المدير «🌐 العرض المباشر» لهذا الحساب من لوحته (يصل خلال دقائق)")
-                    if state["sent_url"]:
-                        lines.append("✔ أُرسل عنوان هذا الجهاز للمدير")
+                    if not state["has_key"]:
+                        lines.append("⏳ بانتظار مفتاح المدير")
                 admin_note.configure(text="\n".join(lines))
             if not state["running"]:
                 status.configure(text="⚪ الرابط متوقف", text_color=muted)
@@ -28611,17 +28714,16 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 status.configure(text=f"🟡 يعمل على هذا الجهاز — {why}", text_color=("#B7791F", "#F0CF6A"))
             always = self.live_always_on()
             if always and state["running"]:
-                btn_toggle.configure(text="🟢 يعمل تلقائياً", state="disabled", **BUTTON_STYLES["primary"])
+                btn_toggle.pack_forget()                     # (2.07.1) تلقائيٌّ دائماً: لا زرّ
             else:
                 btn_toggle.configure(text="⏹️ إيقاف" if state["running"] else "▶️ تشغيل",
                                      **BUTTON_STYLES["danger" if state["running"] else "primary"],
                                      state="disabled" if state["running"] and state["pinned"] else "normal")
             btn_renew.configure(state="disabled" if state["pinned"] else "normal")
-            check = (self.__dict__.get("_live") or {}).get("check_text") or ""
-            pin_note.configure(text=("🟢 الرابط يعمل تلقائياً دائماً على هذا الجهاز: يعود مع البرنامج وبعد كل تحديث، ويفحص "
-                                     "نفسه كل ١٠ دقائق ويُصلح ما يُصلح وحده" + (f"\n{check}" if check else ""))
-                               if always else "📌 ثبّت المدير الرابط (أو أقفل الحساب) من لوحته: لا يُوقف ولا يتغير مفتاحه من هنا"
-                               if state["pinned"] else "")
+            guard = (self.__dict__.get("_live") or {}).get("guard")
+            pin_note.configure(text="\n".join(self.live_guard_lines(events=3)) if guard is not None else "",
+                               text_color=(UI["success"], "#7EE2B8") if guard is None or guard.ok is not False
+                               else (UI["danger"], "#F08A8F"))
             link = state["link"] or ""
             if link != shown["link"]:
                 shown["link"] = link
@@ -28631,16 +28733,6 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 link_box.configure(state="readonly")
                 self.draw_qr(qr, link)
             exe = find_cloudflared() if provider == "cloudflare" else find_tailscale()
-            if provider == "tailscale":
-                guide.configure(text="١) ثبّت Tailscale (زر التثبيت) ٢) سجّل الدخول بحسابٍ مجاني (Google أو Microsoft) "
-                                     "٣) أول مرة يطلب تفعيل Funnel لشبكتك من رابطٍ يفتح وحده — بعدها الرابط ثابت: "
-                                     "https://اسم-الجهاز.شبكتك.ts.net")
-            else:
-                guide.configure(text="١) في لوحة Cloudflare (حساب مجاني ونطاقك عليه): Zero Trust ← Networks ← Tunnels "
-                                     "← Create a tunnel (Cloudflared) وانسخ رمزه ٢) أضف Public Hostname: نطاقك ← "
-                                     f"HTTP ← localhost:{LIVE_PORT} ٣) الصق النطاق والرمز هنا واحفظ")
-            tool.configure(text=(f"الأداة: {exe}" if exe else "الأداة غير مثبّتة على هذا الجهاز")
-                           + (f" · المنفذ الثابت {LIVE_PORT}"))
             place(provider, exe, relay in ("login", "enable") or (provider == "tailscale" and relay == "error"))
             win.after(1000, refresh)
         refresh(force=True)
@@ -28747,7 +28839,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     def live_offline_list(self, params):
         """(2.07) قائمة الحفظ: {v بصمة البيانات، a الإصدار، pages: [{u الرابط، f بصمته، r أقل مدة}]} — الأهم أولاً"""
         from urllib.parse import quote
-        base = f"/m/{quote(str(params.get('k') or ''), safe='')}/"
+        base = f"{LIVE_PATH_PREFIX}/m/{quote(str(params.get('k') or ''), safe='')}/"
         man, cur, own = self.live_manifest(), self.current_display_month, self.live_own_fps()
         R = self.LIVE_OFFLINE_R
         pages, seen = [], set()
@@ -29696,8 +29788,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     # (2.05) «📒 الكشوف»: يحسبها الجوال نفسه من البيانات المحفوظة عليه — كشف أي اسمٍ في أي فترة (رصيد أول المدة ثم كل سطرٍ
     # برصيده)، والبحث في الأسماء وأرقام التشغيل (المصنّع، وخرج مبيعات؟) — يعمل والجهاز مطفأ
     LIVE_BOOK_JS = r"""(function(){'use strict';
-var P=new URLSearchParams(location.search),M=location.pathname.match(/^\/m\/([^\/]+)\//),K=M?decodeURIComponent(M[1]):P.get('k'),
-B='/m/'+encodeURIComponent(K)+'/',Q=document.getElementById('bk-q'),L=document.getElementById('bk-list'),
+var P=new URLSearchParams(location.search),M=location.pathname.match(/^(.*?)\/m\/([^\/]+)\//),K=M?decodeURIComponent(M[2]):P.get('k'),
+B=(M?M[1]:'')+'/m/'+encodeURIComponent(K)+'/',Q=document.getElementById('bk-q'),L=document.getElementById('bk-list'),
 O=document.getElementById('bk-out'),meta=null,mem={},cur=null,MAXR=1000;
 function u(p){return B+'?v=data&p='+encodeURIComponent(p)}
 async function J(p){if(mem[p])return mem[p];var r=await fetch(u(p));if(!r.ok)throw 0;return mem[p]=await r.json()}
@@ -30875,7 +30967,7 @@ margin-left:4px}
         from urllib.parse import urlencode, quote
         key = q.pop("k", None)
         # (2.07) المفتاح في المسار: /m/<المفتاح>/?…
-        return (f"/m/{quote(str(key), safe='')}/" if key else "/") + ("?" + urlencode(q) if q else "")
+        return (f"{LIVE_PATH_PREFIX}/m/{quote(str(key), safe='')}/" if key else "/") + ("?" + urlencode(q) if q else "")
 
     def live_html(self, params, view, period, periods, chips, blocks, summary=(), note="", home=False, message=None,
                   no_period=False):
@@ -30886,7 +30978,7 @@ margin-left:4px}
         base = {"k": params.get("k"), "p": params.get("p")}
         from urllib.parse import quote
         key = quote(str(params.get("k") or ""), safe="")
-        fonts = "".join(f'@font-face{{font-family:"Jadeite Plex";src:url("/m/{key}{path}") format("truetype");'
+        fonts = "".join(f'@font-face{{font-family:"Jadeite Plex";src:url("{LIVE_PATH_PREFIX}/m/{key}{path}") format("truetype");'
                         f"font-weight:{path.rsplit('/', 1)[1]};font-display:swap}}" for path in LiveViewServer.FONTS)
         now = datetime.datetime.now()
         out = [f'<!doctype html><html lang="ar" dir="rtl" data-sig="{esc(self.live_data_sig())}" '
@@ -30894,8 +30986,9 @@ margin-left:4px}
                '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
                '<meta name="theme-color" content="#13213F"><meta name="mobile-web-app-capable" content="yes">'
                '<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="جاديت">'
-               f'<link rel="manifest" href="/m/{key}/manifest.webmanifest"><link rel="icon" href="/m/{key}/icon-192.png">'
-               f'<link rel="apple-touch-icon" href="/m/{key}/icon-192.png">',
+               f'<link rel="manifest" href="{LIVE_PATH_PREFIX}/m/{key}/manifest.webmanifest">'
+               f'<link rel="icon" href="{LIVE_PATH_PREFIX}/m/{key}/icon-192.png">'
+               f'<link rel="apple-touch-icon" href="{LIVE_PATH_PREFIX}/m/{key}/icon-192.png">',
                f"<title>{esc(title)} — {esc(factory)}</title><style>{fonts}{self.LIVE_CSS}</style></head><body>",
                f'<header><div class="brand">◆ {esc(factory)}</div><div class="live"><b>●</b> مباشر · '
                f'{esc(datetime.datetime.now().strftime("%Y-%m-%d %H:%M"))}</div></header><nav>',

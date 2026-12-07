@@ -1,7 +1,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const [OUT, PORT, K] = process.argv.slice(2);
-const base = `http://127.0.0.1:${PORT}`, B = `/m/${encodeURIComponent(K)}/`;
+const base = `http://127.0.0.1:${PORT}`, B = `/jadeite/m/${encodeURIComponent(K)}/`;   // (2.07.1) مسار البرنامج
 const u = (qs) => base + B + (qs ? '?' + qs : '');
 const enc = (o) => new URLSearchParams(o).toString();
 async function ctl(cmd) {
