@@ -38,13 +38,14 @@ import customtkinter as ctk
 
 logged = []
 ns = {"__name__": "app", "os": os, "sys": sys, "re": re, "time": time, "threading": threading, "base64": base64,
-      "hashlib": hashlib,
+      "hashlib": hashlib, "APP_VERSION": "test", "io": io, "datetime": __import__("datetime"),
       "json": json, "shutil": shutil, "subprocess": subprocess, "tk": tk, "ttk": ttk, "ctk": ctk,
       "messagebox": messagebox, "log_cloud_error": lambda *a: logged.append(a), "find_edge_exe": lambda: None}
 for name in ("LIVE_PORT", "LIVE_PROVIDERS", "CLOUDFLARED_CANDIDATES", "TAILSCALE_CANDIDATES", "_WINGET_FLAGS",
              "LIVE_WINGET", "LIVE_LINK_RE", "LIVE_HOST_RE", "_TS_ACTION_RE", "_find_tool", "find_cloudflared",
              "find_tailscale", "live_run_capture", "live_link", "live_key_hash", "LiveViewServer", "LiveRelay", "LiveTailscale",
-             "LiveCloudflare", "live_same", "new_live_token", "live_escape", "_live_noop", "_LiveSink", "_LiveShadow",
+             "LiveCloudflare", "LIVE_GUARD_LOG", "live_mark_probe", "LiveGuard", "_LiveTxnConn", "live_pin_check",
+             "live_pin_make", "live_hmac", "live_same", "new_live_token", "live_escape", "_live_noop", "_LiveSink", "_LiveShadow",
              "_LiveEntry", "_LiveDialogs", "_LiveWriter", "live_tree_tables", "live_shadow_labels"):
     exec(module_src(name), ns)
 S = ns["LiveViewServer"]
@@ -56,7 +57,7 @@ assert ns["live_same"](tok, tok) and not ns["live_same"](tok, tok[:-1] + ("A" if
 assert not ns["live_same"](tok, tok + "x") and not ns["live_same"]("", tok)
 for base in ("https://factory-pc.tail1a2b3.ts.net", "https://live.example.com/"):
     link = ns["live_link"](base, tok)
-    assert link == f"{base.rstrip('/')}/?k={tok}" and ns["LIVE_LINK_RE"].match(link), link
+    assert link == f"{base.rstrip('/')}/m/{tok}/" and ns["LIVE_LINK_RE"].match(link), link     # (2.07) /m/
 assert not ns["LIVE_LINK_RE"].match("http://x.com/?k=" + tok) and not ns["LIVE_LINK_RE"].match(link + "&x=<script>")
 H = ns["LIVE_HOST_RE"]
 assert H.match("live.example.com") and H.match("a-b.c.co") and not H.match("https://x.com") and not H.match("x")
@@ -83,7 +84,7 @@ def ui_thread():                          # بديل _live_tick: يجيب الط
             params, box = pending.popleft()
             seen.append((box["method"], dict(params)))
             if box["method"] == "POST":
-                box["location"] = "/?k=" + params["k"] + "&v=add&m=ok1"
+                box["location"] = f"/m/{params['k']}/?v=add&m=ok1"
             elif params.get("v") == "backup":
                 box.update(status=200, body=b"SQLite format 3\x00...", ctype="application/octet-stream",
                            headers=(("Content-Disposition", 'attachment; filename="b.db"'),))
@@ -114,16 +115,19 @@ def raw(req):
 
 def form_post(body, origin=None, ctype="application/x-www-form-urlencoded", host="127.0.0.1", extra=""):
     data = body.encode("utf-8")
-    hdr = (f"POST /?k={tok} HTTP/1.1\r\nHost: {host}\r\nContent-Type: {ctype}\r\nContent-Length: {len(data)}\r\n"
+    data = data + f"&_cs={srv.csrf(tok)}".encode() if ctype.endswith("urlencoded") else data      # (2.07) رمز النماذج
+    hdr = (f"POST /m/{tok}/ HTTP/1.1\r\nHost: {host}\r\nContent-Type: {ctype}\r\nContent-Length: {len(data)}\r\n"
            + (f"Origin: {origin}\r\n" if origin else "") + extra + "\r\n")
     return raw(hdr.encode("utf-8") + data)
 
 
 h, b = raw(f"GET /?k={tok}&v=sales HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+assert h.startswith("HTTP/1.1 302") and f"Location: /m/{tok}/?v=sales" in h, "(2.07) الرابط القديم يُحوَّل إلى /m/"
+h, b = raw(f"GET /m/{tok}/?v=sales HTTP/1.1\r\nHost: x\r\n\r\n".encode())
 assert h.startswith("HTTP/1.1 200") and b == "<p>v=sales</p>".encode(), (h, b)
 for header in ("Cache-Control: no-store", "X-Robots-Tag: noindex, nofollow", "Referrer-Policy: no-referrer",
                "X-Frame-Options: DENY", "frame-ancestors 'none'", "default-src 'none'", "X-Content-Type-Options: nosniff",
-               "form-action 'self'", "Content-Type: text/html; charset=utf-8", f"Content-Length: {len(b)}"):
+               "form-action 'self'", "Content-Type: text/html; charset=utf-8", f"Content-Length: {len(b)}", "X-MW: 1"):
     assert header in h, header
 t0 = time.time()
 h, b = raw(f"GET /?k={tok[:-1]}Z HTTP/1.1\r\n\r\n".encode())
@@ -137,24 +141,24 @@ for req, code in ((b"GET / HTTP/1.1\r\n\r\n", 404), (f"GET /admin?k={tok} HTTP/1
 ns["__file__"] = os.path.abspath(TARGET)
 exec(module_src("resource_path"), ns)
 font_file = os.path.join(os.path.dirname(os.path.abspath(TARGET)), "fonts", "IBMPlexSansArabic-SemiBold.ttf")
-h, b = raw(f"GET /font/600?k={tok} HTTP/1.1\r\n\r\n".encode())
+h, b = raw(f"GET /m/{tok}/font/600 HTTP/1.1\r\n\r\n".encode())
 assert h.startswith("HTTP/1.1 200") and "Content-Type: font/ttf" in h and b == open(font_file, "rb").read(), h[:200]
 assert "Cache-Control: private, max-age=2592000, immutable" in h and "no-store" not in h, "الخط يُحفظ — رأسٌ واحد"
 assert h.count("Content-Type:") == 1 and "font-src 'self'" in h
-h, b = raw(f"HEAD /font/400?k={tok} HTTP/1.1\r\n\r\n".encode())
+h, b = raw(f"HEAD /m/{tok}/font/400 HTTP/1.1\r\n\r\n".encode())
 assert h.startswith("HTTP/1.1 200") and b == b""
 for req in (b"GET /font/600 HTTP/1.1\r\n\r\n", f"GET /font/600?k={tok[:-1]}Z HTTP/1.1\r\n\r\n".encode(),
             f"GET /font/900?k={tok} HTTP/1.1\r\n\r\n".encode(), f"GET /fonts/OFL.txt?k={tok} HTTP/1.1\r\n\r\n".encode()):
     h, b = raw(req)
     assert h.startswith("HTTP/1.1 404"), req
 print("✔ 1.96.4: خط الرابط من الجهاز بالمفتاح (وبدونه أو بغيره 404)، ويُحفظ في المتصفح")
-h, b = raw(f"HEAD /?k={tok} HTTP/1.1\r\n\r\n".encode())
+h, b = raw(f"HEAD /m/{tok}/ HTTP/1.1\r\n\r\n".encode())
 assert h.startswith("HTTP/1.1 200") and b == b"", "HEAD بلا جسم"
 
 # POST: النموذج يُدمج مع عنوانه ويُحوَّل بعده (303) — والمفتاح الخاطئ والموقع الغريب وغير النموذج والكبير مرفوضة
 n_seen = len(seen)
 h, b = form_post("a=add&f=mfg&name=%D8%A3%D8%AD%D9%85%D8%AF&f1=20&n=x1", origin="http://127.0.0.1")
-assert h.startswith("HTTP/1.1 303") and f"Location: /?k={tok}&v=add&m=ok1" in h, h
+assert h.startswith("HTTP/1.1 303") and f"Location: /m/{tok}/?v=add&m=ok1" in h, h
 method, params = seen[-1]
 assert method == "POST" and params["a"] == "add" and params["name"] == "أحمد" and params["f1"] == "20" and params["k"] == tok
 h, b = form_post("a=control&do=lock&n=x2", origin="https://evil.example")
@@ -165,21 +169,21 @@ h, b = form_post("a=control&do=lock&n=x4", origin="https://factory-pc.tail1a2b3.
 assert h.startswith("HTTP/1.1 303"), "من الرابط نفسه عبر الوسيط: مقبول"
 h, b = form_post('{"a": "add"}', ctype="application/json")
 assert h.startswith("HTTP/1.1 415")
-h, b = raw(f"POST /?k={tok} HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 999999\r\n\r\n"
+h, b = raw(f"POST /m/{tok}/ HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 999999\r\n\r\n"
            .encode())
 assert h.startswith("HTTP/1.1 413"), "نموذجٌ كبير: مرفوض قبل قراءته"
 h, b = raw(f"POST /?k=WRONG{tok[5:]} HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 4\r\n\r\na=b1"
            .encode())
 assert h.startswith("HTTP/1.1 404"), "بمفتاحٍ خاطئ: 404"
 assert len(seen) == n_seen + 2, "المرفوض لا يصل إلى البرنامج أبداً"
-h, b = raw(f"GET /?k={tok}&v=backup HTTP/1.1\r\n\r\n".encode())
+h, b = raw(f"GET /m/{tok}/?v=backup HTTP/1.1\r\n\r\n".encode())
 assert h.startswith("HTTP/1.1 200") and b.startswith(b"SQLite format 3") and "Content-Type: application/octet-stream" in h \
     and 'Content-Disposition: attachment; filename="b.db"' in h and "text/html" not in h, h
 assert srv.served >= 4
 stop_ui.set()
 time.sleep(0.05)
 srv.WAIT_SECONDS = 0.5
-h, b = raw(f"GET /?k={tok} HTTP/1.1\r\n\r\n".encode())
+h, b = raw(f"GET /m/{tok}/ HTTP/1.1\r\n\r\n".encode())
 assert h.startswith("HTTP/1.1 503") and "مشغول".encode() in b, "الواجهة لا تجيب ← «مشغول» بعد المهلة، لا تعليق"
 srv.stop()
 time.sleep(1.2)

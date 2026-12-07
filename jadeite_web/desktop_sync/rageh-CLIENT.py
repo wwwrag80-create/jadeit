@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.06.0"
+APP_VERSION = "2.07.0"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -4924,7 +4924,7 @@ TAILSCALE_CANDIDATES = (r"%ProgramFiles%\Tailscale\tailscale.exe", r"%ProgramFil
 _WINGET_FLAGS = ["-e", "--silent", "--accept-package-agreements", "--accept-source-agreements"]
 LIVE_WINGET = {"cloudflare": ["winget", "install", "--id", "Cloudflare.cloudflared"] + _WINGET_FLAGS,
                "tailscale": ["winget", "install", "--id", "Tailscale.Tailscale"] + _WINGET_FLAGS}
-LIVE_LINK_RE = re.compile(r"^https://[A-Za-z0-9.-]+/\?k=[A-Za-z0-9_-]{24,100}$")
+LIVE_LINK_RE = re.compile(r"^https://[A-Za-z0-9.-]+/(?:\?k=[A-Za-z0-9_-]{24,100}|m/[A-Za-z0-9_-]{24,100}/)$")  # (2.07) والشكل /m/
 LIVE_HOST_RE = re.compile(r"^(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
 _TS_ACTION_RE = re.compile(r"https://login\.tailscale\.com/[^\s\"'<>]+")
 
@@ -5254,8 +5254,75 @@ def live_run_capture(cmd, timeout=30, env=None):
 
 
 def live_link(base_url, token):
-    """الرابط الكامل للمدير: رابط الوسيط الثابت + المفتاح السري"""
-    return f"{str(base_url).rstrip('/')}/?k={token}" if base_url and token else None
+    """الرابط الكامل للمدير: رابط الوسيط الثابت + المفتاح السري — (2.07) بشكل /m/<المفتاح>/ (والقديم ?k= يُحوَّل إليه)"""
+    from urllib.parse import quote
+    return f"{str(base_url).rstrip('/')}/m/{quote(str(token), safe='')}/" if base_url and token else None
+
+
+# ── (2.07) أمان الرابط: سرّ الجهاز (عشوائي، يُولَّد مرة ويبقى على الجهاز وحده — لا في الكود ولا في القاعدة المرفوعة)،
+#    ورمز الدخول الاختياري (بصمته وحدها PBKDF2)، وملف التعريف الموقَّع، ورمز النماذج الثابت (CSRF) ──
+LIVE_SECRET_FILE = "link_secret.key"
+LIVE_PIN_PREF = "live_login_pin"
+LIVE_PANEL_PIN_PREF = "live_panel_pin"
+LIVE_LOCKED_PANELS_PREF = "live_locked_panels"
+LIVE_ALLOW_POST_PREF = "live_allow_post"        # «السماح بالتسجيل من الرابط» — من البرنامج على الجهاز
+
+
+def live_hmac(key, text):
+    """HMAC-SHA256 بـ hashlib وحده (hmac قد لا يحمله exe الحالي) — البناء القياسي RFC 2104"""
+    key = bytes(key)
+    if len(key) > 64:
+        key = hashlib.sha256(key).digest()
+    key = key.ljust(64, b"\0")
+    inner = hashlib.sha256(bytes(x ^ 0x36 for x in key) + str(text).encode("utf-8")).digest()
+    return hashlib.sha256(bytes(x ^ 0x5C for x in key) + inner).hexdigest()
+
+
+def live_device_secret(folder=None):
+    """سرّ الجهاز (32 بايتاً): يُقرأ من ملفه، أو يُولَّد عشوائياً أول مرة ويُحفظ — ثابتٌ فتبقى النماذج المحفوظة على الجوال
+    صالحةً بعد إعادة تشغيل الجهاز"""
+    path = os.path.join(folder or APP_DATA_DIR, LIVE_SECRET_FILE)
+    try:
+        with open(path, encoding="ascii") as f:
+            raw = f.read().strip()
+        if re.fullmatch(r"[0-9a-f]{64}", raw):
+            return bytes.fromhex(raw)
+    except OSError:
+        pass
+    value = os.urandom(32)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="ascii") as f:
+            f.write(value.hex())
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except OSError as e:
+        log_cloud_error("تعذّر حفظ سرّ الرابط على الجهاز", e)
+    return value
+
+
+def live_pin_make(pin, salt=None):
+    """بصمة الرمز وحدها: pbkdf2$الملح$البصمة — الرمز نفسه لا يُحفظ أبداً"""
+    salt = salt or os.urandom(16).hex()
+    digest = hashlib.pbkdf2_hmac("sha256", str(pin).encode("utf-8"), bytes.fromhex(salt), 120_000).hex()
+    return f"pbkdf2${salt}${digest}"
+
+
+def live_pin_check(record, pin):
+    try:
+        kind, salt, digest = str(record or "").split("$")
+    except ValueError:
+        return False
+    if kind != "pbkdf2" or not pin:
+        return False
+    return live_same(live_pin_make(pin, salt).split("$")[2], digest)
+
+
+def live_pin_valid(pin):
+    """الرمز: 4 إلى 12 رقماً"""
+    return bool(re.fullmatch(r"[0-9]{4,12}", str(pin or "")))
 
 
 def open_url_window(url):
@@ -5281,123 +5348,333 @@ def open_url_window(url):
 #   • كل صفحة تُطلب من الجهاز أولاً، وإن لم يرد خلال ثوانٍ (أو كان مطفأً) تُعرض آخر نسخةٍ محفوظة على الجوال؛
 #   • صفحةٌ لم تُحفظ بعد ← «📒 الكشوف» (يحسبها الجوال من البيانات المحفوظة)؛
 #   • عمليةٌ تُرسل والجهاز مطفأ تُحفظ على الجوال بترتيبها ورقمها الفريد، وتُرسل وحدها حين يعود (ولا تُسجَّل مرتين أبداً).
+LIVE_OFFLINE_LAYOUT = "L207"         # (2.07) شكل الصفحات المحفوظة على الجوال — يُرفع حين يتغيّر شكلها وحده
 LIVE_SW_JS = r"""'use strict';
-var C='jadeite-v1',DB='jadeite',ST='outbox',DROP=['m','n','qd','miss','_'];
+var APP='@APP@',LAYOUT='@LAYOUT@',PC='mw-pages-v1',DB='jadeite',ST='outbox',KV='kv',
+DROP=['m','n','qd','miss','_','k','_direct'],downAt=0,cur={};
 self.addEventListener('install',function(){self.skipWaiting()});
-self.addEventListener('activate',function(e){e.waitUntil(self.clients.claim())});
-function idb(){return new Promise(function(res,rej){var r=indexedDB.open(DB,1);
-r.onupgradeneeded=function(){r.result.createObjectStore(ST,{keyPath:'seq',autoIncrement:true})};
+self.addEventListener('activate',function(e){e.waitUntil((async function(){
+var ks=await caches.keys();await Promise.all(ks.filter(function(k){return k!==PC}).map(function(k){return caches.delete(k)}));
+await self.clients.claim();(await self.clients.matchAll()).forEach(function(c){c.postMessage({t:'app',a:APP})})})())});
+function idb(){return new Promise(function(res,rej){var r=indexedDB.open(DB,2);
+r.onupgradeneeded=function(){var d=r.result;if(!d.objectStoreNames.contains(ST))d.createObjectStore(ST,{keyPath:'seq',autoIncrement:true});
+if(!d.objectStoreNames.contains(KV))d.createObjectStore(KV)};
 r.onsuccess=function(){res(r.result)};r.onerror=function(){rej(r.error)}})}
-function tx(mode,fn){return idb().then(function(db){return new Promise(function(res,rej){
-var t=db.transaction(ST,mode),q=fn(t.objectStore(ST));t.oncomplete=function(){res(q?q.result:null)};
+function tx(store,mode,fn){return idb().then(function(db){return new Promise(function(res,rej){
+var t=db.transaction(store,mode),q=fn(t.objectStore(store));t.oncomplete=function(){res(q?q.result:null)};
 t.onerror=function(){rej(t.error)}})})}
-function qAdd(url,body){return tx('readwrite',function(s){return s.add({url:url,body:body,ts:Date.now()})})}
-function qAll(){return tx('readonly',function(s){return s.getAll()})}
-function qDel(seq){return tx('readwrite',function(s){return s.delete(seq)})}
-function qCount(){return tx('readonly',function(s){return s.count()})}
-function clean(u){var x=new URL(u);DROP.forEach(function(k){x.searchParams.delete(k)});x.searchParams.sort();return x}
-function norm(u){return clean(u).toString()}
+function qAdd(it){return tx(ST,'readwrite',function(s){return s.add(it)})}
+function qAll(){return tx(ST,'readonly',function(s){return s.getAll()})}
+function qPut(it){return tx(ST,'readwrite',function(s){return s.put(it)})}
+function qDel(seq){return tx(ST,'readwrite',function(s){return s.delete(seq)})}
+function kvGet(k){return tx(KV,'readonly',function(s){return s.get(k)})}
+function kvSet(k,v){return tx(KV,'readwrite',function(s){return s.put(v,k)})}
+function tokOf(u){var x=new URL(u,self.location.origin),m=x.pathname.match(/^\/m\/([^\/]+)\//);
+return m?decodeURIComponent(m[1]):(x.searchParams.get('k')||'')}
+function base(t){return '/m/'+encodeURIComponent(t)+'/'}
+function norm(u){var x=new URL(u,self.location.origin),t=tokOf(u),y=new URL(x.pathname.indexOf('/m/')===0?x.pathname:base(t),x.origin);
+x.searchParams.forEach(function(v,k){if(DROP.indexOf(k)<0)y.searchParams.append(k,v)});y.searchParams.sort();return y.toString()}
 function late(p,ms){return new Promise(function(res,rej){var t=setTimeout(function(){rej('timeout')},ms);
 p.then(function(r){clearTimeout(t);res(r)},function(e){clearTimeout(t);rej(e)})})}
-async function loose(cache,u){var x=clean(u),want={};x.searchParams.forEach(function(v,k){want[k]=v});
-var keys=await cache.keys(),best=null,bp='';
+function mw(r){return !!(r&&r.headers&&r.headers.get('X-MW'))}
+function isDown(){return downAt&&Date.now()-downAt<120000}
+async function tell(m){(await self.clients.matchAll({includeUncontrolled:true})).forEach(function(c){c.postMessage(m)})}
+async function save(key,r,extra){try{var h=new Headers(r.headers);h.delete('Content-Encoding');h.delete('Content-Length');
+h.set('X-MW-Saved',String(Date.now()));if(extra)for(var k in extra)h.set(k,extra[k]);
+var body=await r.clone().arrayBuffer(),c=await caches.open(PC);
+try{await c.put(key,new Response(body,{status:200,headers:h}))}catch(e){
+var ks=await c.keys(),docs=ks.filter(function(q){return /[?&]id=/.test(q.url)});
+for(var i=0;i<docs.length;i++)await c.delete(docs[i]);await c.put(key,new Response(body,{status:200,headers:h}))}}catch(e){}}
+async function loose(c,u){var x=new URL(norm(u)),want={};x.searchParams.forEach(function(v,k){want[k]=v});
+var keys=await c.keys(),best=null,bp='';
 for(var i=0;i<keys.length;i++){var y=new URL(keys[i].url),ys={},ok=y.pathname===x.pathname;
 y.searchParams.forEach(function(v,k){ys[k]=v});
 if(ok)for(var k in want){if(k!=='p'&&ys[k]!==want[k]){ok=false;break}}
 if(ok)for(var k2 in ys){if(k2!=='p'&&!(k2 in want)){ok=false;break}}
 if(!ok||(want.p&&ys.p!==want.p))continue;if(!best||(ys.p||'')>bp){best=keys[i];bp=ys.p||''}}
-return best?cache.match(best):null}
-var downAt=0;
-function isDown(){return downAt&&Date.now()-downAt<120000}
-async function netFirst(req,ms){var cache=await caches.open(C),key=norm(req.url),nav=req.mode==='navigate';
-var p=fetch(req).then(function(r){downAt=r.status>=500?Date.now():0;
-if(r.status===200&&r.type==='basic'){cache.put(key,r.clone())}return r},function(e){downAt=Date.now();throw e});
+return best?c.match(best):null}
+function page(title,body,script){return new Response('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
++'<meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title></head>'
++'<body style="font-family:Tahoma,Arial,sans-serif;text-align:center;padding:40px 16px;background:#EEF1F6;color:#13213F">'
++body+(script?'<script>'+script+'</script>':'')+'</body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8',
+'X-MW-From':'sw'}})}
+var WHY={wait:'جهاز المصنع يردّ، والبرنامج يجهّز الرابط الآن — يُعاد وحده',gone:'هذا الرابط أُوقف أو تغيّر — افتح الرابط الجديد',
+proxy:'الوسيط (Tailscale) يردّ بدل جهاز المصنع — البرنامج يُصلح الطريق وحده خلال دقيقتين',
+net:'الجوال لا يصل إلى جهاز المصنع (مطفأ أو نائم، أو لا إنترنت)'};
+function waitPage(u,why,code){var t=tokOf(u),b=base(t);
+return page('جارٍ الاتصال','<h2>⏳ جارٍ الاتصال بجهاز المصنع</h2><p id="w" style="font-weight:700">'+(WHY[why]||WHY.net)
++(code?' (رمز الرد '+code+')':'')+'</p><p><button id="r" style="font-size:17px;padding:9px 20px">↻ إعادة المحاولة الآن</button> '
++'<a id="d" href="#" style="font-size:16px">فتح مباشرةً من الجهاز</a></p>',
+"var B='"+b+"',U=location.href;function go(){location.reload()}"
++"function d(){var x=new URL(U);x.searchParams.set('_direct','1');location.href=x.toString()}"
++"document.getElementById('r').onclick=go;document.getElementById('d').onclick=function(e){e.preventDefault();d()};"
++"function ping(){fetch(B+'ver',{cache:'no-store'}).then(function(r){if(r.headers.get('X-MW')&&r.ok){"
++"var n=+(sessionStorage.getItem('mw_wt')||0)+1;sessionStorage.setItem('mw_wt',n);"
++"if(n>2&&navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(a){a.forEach(function(g){g.unregister()});"
++"sessionStorage.removeItem('mw_wt');d()})}else go()}else if(r.headers.get('X-MW-Gone')){document.getElementById('w').textContent='"+WHY.gone+"'}"
++"}).catch(function(){})}setInterval(ping,3000);addEventListener('online',ping);")}
+function lockedPage(u){var b=base(tokOf(u));return page('لوحة مقفلة','<h2>🔒 هذه اللوحة مقفلة، يرجى إدخال الرمز</h2>'
++'<p>يُدخل الرمز حين يتصل جهاز المصنع</p><p><a href="'+b+'">🏠 الرئيسية</a></p>')}
+async function wipe(){var ks=await caches.keys();await Promise.all(ks.map(function(k){return caches.delete(k)}));
+try{await tx(ST,'readwrite',function(s){return s.clear()});await tx(KV,'readwrite',function(s){return s.clear()})}catch(e){}
+tell({t:'wiped'})}
+function locked(hit){var u=+(hit.headers.get('X-MW-Until')||0);return hit.headers.get('X-MW-Lock')&&u&&u*1000<Date.now()}
+function fromCache(hit){var h=new Headers(hit.headers);h.set('X-MW-From','cache');return new Response(hit.body,{status:200,headers:h})}
+async function pageFetch(req,ev){var u=req.url,key=norm(u),c=await caches.open(PC),nav=req.mode==='navigate',
+v=new URL(u).searchParams.get('v')||'',direct=new URL(u).searchParams.get('_direct');
+var hit=direct?null:(await c.match(key))||(nav?await loose(c,u):null);
+var t=tokOf(u),st=cur[t]||{};
+if(hit&&!locked(hit)&&!direct&&!/[?&](m|qd)=/.test(u)&&((st.v&&hit.headers.get('X-MW-V')===st.v)||(st.f&&st.f[key]&&hit.headers.get('X-MW-F')===st.f[key])))
+return fromCache(hit);
+var why='net',code=0;
+var p=fetch(req).then(function(r){if(!mw(r)){downAt=Date.now();why='proxy';code=r.status;throw 'proxy'}
+if(r.headers.get('X-MW-Gone')){why='gone';ev.waitUntil(wipe());return r}
+if(r.headers.get('X-MW-Wait')){why='wait';throw 'wait'}
+downAt=r.status>=500?Date.now():0;if(r.status>=500){why='wait';throw 'busy'}
+if(r.status===200&&r.type==='basic'&&r.headers.get('X-MW-Offline')!=='no'&&!direct)ev.waitUntil(save(key,r,{'X-MW-F':(st.f&&st.f[key])||''}));
+return r},function(e){if(why==='net')downAt=Date.now();throw e});
 p.catch(function(){});
-if(nav&&isDown())ms=Math.min(ms,1500);
-try{var r=await late(p,ms);if(r.status>=500)throw 'down';return r}
-catch(e){var hit=(await cache.match(key))||(await loose(cache,req.url));if(hit)return hit;
-if(e==='timeout'&&!isDown()){try{r=await late(p,25000);if(r.status<500)return r}catch(_){}downAt=Date.now()}
-var u=new URL(req.url),k=u.searchParams.get('k');
-if(req.mode==='navigate'&&k&&u.searchParams.get('v')!=='book'){
-return Response.redirect('/?k='+encodeURIComponent(k)+'&v=book&miss=1',302)}
-return new Response('',{status:504})}}
+var ms=nav?(hit?2000:9000):((v==='data')?60000:9000);if(nav&&isDown())ms=Math.min(ms,1500);
+try{return await late(p,ms)}catch(e){
+if(hit)return locked(hit)?lockedPage(u):fromCache(hit);
+if(e==='timeout'&&!isDown()){try{return await late(p,25000)}catch(_){}}
+if(why==='gone')return waitPage(u,'gone');
+if(!nav)return new Response('',{status:504,headers:{'X-MW-From':'sw'}});
+if(v==='recent'&&/[?&]id=/.test(u)||v==='sedit')return page('تعديل','<h2>✎ تعديل هذا المستند يحتاج جهاز المصنع</h2><p><a href="'+base(t)+'">🏠 الرئيسية</a></p>');
+var bk=await c.match(norm(base(t)+'?v=book'));
+if(bk&&v!=='book')return Response.redirect(base(t)+'?v=book&miss=1',302);
+return waitPage(u,why,code)}}
+async function staticFetch(req){var c=await caches.open(PC),key=norm(req.url),hit=await c.match(key);if(hit)return hit;
+var r=await fetch(req);if(r.ok&&mw(r))await save(key,r);return r}
+var LABEL={add:'عملية جديدة',je_save:'قيد يومي',inb_save:'وارد',rec_save:'استرجاع',mach_save:'مكينة',move_save:'تعديل حركة',
+move_del:'حذف حركة',any_del:'حذف عملية',sale_save:'تعديل فاتورة',control:'لوحة التحكم'};
 async function post(req){var body=await req.clone().text();
-try{var r=await late(fetch(req),20000);if(r.status>=500&&r.status!==503)throw 'down';return r}
-catch(e){await qAdd(req.url,body);try{await self.registration.sync.register('jd-outbox')}catch(_){}
-var p=new URLSearchParams(body),a=new URL(req.url),back=new URL('/',self.location.origin);
-['k','v','p','f','op','kind','q','id','c','w','s','o'].forEach(function(k){var v=p.get(k)||a.searchParams.get(k);
-if(v)back.searchParams.set(k,v)});
-back.searchParams.set('qd','1');return Response.redirect(back.toString(),303)}}
+try{var r=await late(fetch(req),20000);if(mw(r)&&r.status<500){cur[tokOf(req.url)]={};return r}throw 'down'}
+catch(e){var p=new URLSearchParams(body),a=p.get('a')||'',x=new URL(req.url);
+await qAdd({url:req.url,body:body,ts:Date.now(),uid:p.get('n')||'',label:(LABEL[a]||a)+(p.get('f')?' · '+p.get('f'):'')
++(p.get('date')?' · '+p.get('date'):'')+(p.get('note')?' · '+p.get('note'):''),sets:(p.get('_sets')||'').split(',').filter(Boolean),
+sale:p.get('f')==='sale'});
+try{await self.registration.sync.register('mw-out')}catch(_){}
+var back=new URL(x.pathname.indexOf('/m/')===0?x.pathname:base(tokOf(req.url)),self.location.origin);
+['v','p','f','op','kind','q','id','c','w','s','o'].forEach(function(k){var v=p.get(k)||x.searchParams.get(k);
+if(v)back.searchParams.set(k,v)});back.searchParams.set('qd','1');tell({t:'queue'});return Response.redirect(back.toString(),303)}}
 var flushing=null;
-function flush(){if(flushing)return flushing;flushing=(async function(){var out=[],items=await qAll();
-for(var i=0;i<items.length;i++){var it=items[i];
-try{var r=await late(fetch(it.url||'/',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
-body:it.body+'&_q=1',credentials:'same-origin'}),45000);if(r.status!==200)break;
-out.push(await r.json());await qDel(it.seq)}catch(e){break}}
-if(out.length){(await self.clients.matchAll()).forEach(function(c){c.postMessage({t:'flushed',r:out})})}
-return out})().finally(function(){flushing=null});return flushing}
-self.addEventListener('sync',function(e){if(e.tag==='jd-outbox')e.waitUntil(flush())});
-self.addEventListener('message',function(e){var d=e.data||{},port=e.ports&&e.ports[0];
-var job=d.t==='flush'?flush().then(function(r){return {r:r}}):d.t==='count'?qCount().then(function(n){return {n:n}}):
-Promise.resolve(null);
+function flush(){if(flushing)return flushing;flushing=(async function(){var out=[],items=await qAll(),state='ok';
+for(var i=0;i<items.length;i++){var it=items[i];if(it.rej)continue;var r;
+try{r=await late(fetch(it.url||'/',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+body:it.body+'&_q=1',credentials:'same-origin'}),45000)}catch(e){state='down';break}
+if(!mw(r)||r.status>=500){state='down';break}
+if(r.status===401){state='auth';break}
+if(r.status===403||r.status===404){it.rej=r.headers.get('X-MW-Reject')==='csrf'?'انتهت صلاحية النموذج — أعد تسجيلها'
+:(r.headers.get('X-MW-Gone')?'الرابط تغيّر':'رُفضت');await qPut(it);out.push({ok:false,lines:[it.rej],label:it.label});continue}
+var j=null;try{j=await r.json()}catch(e){}
+if(j&&j.ok){await qDel(it.seq);out.push({ok:true,dup:!!j.dup,lines:j.lines||[],label:it.label})}
+else{it.rej=(j&&j.lines&&j.lines[0])||'رُفضت';await qPut(it);out.push({ok:false,lines:[it.rej],label:it.label})}}
+var left=(await qAll()).length;tell({t:'flushed',r:out,state:state,left:left});return {r:out,state:state,left:left}})()
+.finally(function(){flushing=null});return flushing}
+var syncing=null,again=false;
+async function bgSync(t){if(!t)return;if(syncing){again=true;return syncing}
+syncing=(async function(){try{do{again=false;await syncOnce(t)}while(again)}finally{syncing=null}})();return syncing}
+async function syncOnce(t){var b=base(t),r;
+try{r=await late(fetch(b+'offline/list',{cache:'no-store',credentials:'same-origin'}),60000)}catch(e){return}
+if(!mw(r)||!r.ok)return;var L=await r.json(),map=(await kvGet('map:'+t))||{},now=Date.now(),c=await caches.open(PC);
+cur[t]={v:L.v,f:{}};var todo=[],done=0,due=0;
+L.pages.forEach(function(p){var key=norm(p.u),m=map[key];cur[t].f[key]=p.f;
+if(m&&m.f===p.f){done++;return}
+if(m&&now-m.t<p.r*1000){done++;due=due?Math.min(due,m.t+p.r*1000):m.t+p.r*1000;return}todo.push(p)});
+var total=L.pages.length,fails=0,more=false,start=done;tell({t:'prog',n:done,of:total});
+for(var i=0;i<todo.length&&fails<3;i+=25*2){var batch=[todo.slice(i,i+25),todo.slice(i+25,i+50)].filter(function(x){return x.length});
+var res=await Promise.all(batch.map(function(ps){var body=new URLSearchParams();body.set('_cs',L.cs);
+ps.forEach(function(p){body.append('u',p.u)});
+return late(fetch(b+'offline/pack',{method:'POST',body:body,credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'}}),45000)
+.then(function(x){return x.ok&&mw(x)?x.json():null},function(){return null})}));
+for(var j=0;j<res.length;j++){var pk=res[j];if(!pk){fails++;continue}fails=0;
+for(var k=0;k<pk.pages.length;k++){var g=pk.pages[k],key=norm(g.u),f=cur[t].f[key]||'';
+if(g.s===200&&(g.h['X-MW-Offline']||'')!=='no'){var h=Object.assign({},g.h,{'X-MW-F':f,'X-MW-Saved':String(Date.now())});
+try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(e){var ks=await c.keys();
+for(var z=0;z<ks.length;z++)if(/[?&]id=/.test(ks[z].url))await c.delete(ks[z]);try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(_){}}}
+map[key]={f:f,t:Date.now()};done++}if(pk.more)more=true}
+await kvSet('map:'+t,map);tell({t:'prog',n:done,of:total})}
+var ok=done>=total;await kvSet('sv:'+t,{v:L.v,ok:ok,t:Date.now(),due:due});
+if(!ok&&fails<3&&done>start)again=true;tell({t:'prog',n:done,of:total,end:ok?1:0})}
+async function needSync(t,v){var sv=await kvGet('sv:'+t);if(!sv)return true;var now=Date.now();
+return sv.v!==v||!sv.ok||(sv.due&&now>=sv.due)||now-sv.t>30*60000}
+self.addEventListener('sync',function(e){if(e.tag==='mw-out')e.waitUntil(flush().then(function(x){if(x.state==='down')throw 'retry'}))});
+self.addEventListener('periodicsync',function(e){if(e.tag==='mw-pages')e.waitUntil((async function(){await flush();
+var ks=await caches.open(PC).then(function(c){return c.keys()}),ts={};ks.forEach(function(q){var t=tokOf(q.url);if(t)ts[t]=1});
+for(var t in ts)await bgSync(t)})())});
+self.addEventListener('message',function(e){var d=e.data||{},port=e.ports&&e.ports[0],job;
+if(d.t==='flush')job=flush();
+else if(d.t==='list')job=qAll().then(function(a){return {items:a.map(function(x){return {seq:x.seq,label:x.label,rej:x.rej||'',
+sets:x.rej?[]:(x.sets||[])}})}});
+else if(d.t==='drop')job=qDel(d.seq).then(function(){return {ok:1}});
+else if(d.t==='sync')job=(d.v?needSync(d.k,d.v):Promise.resolve(true)).then(function(go){return go?bgSync(d.k):null}).then(function(){return {ok:1}});
+else if(d.t==='ver'){cur[d.k]=cur[d.k]||{};cur[d.k].v=d.v;job=Promise.resolve({ok:1})}
+else if(d.t==='wipe')job=wipe().then(function(){return {ok:1}});
+else if(d.t==='sv')job=Promise.all([kvGet('sv:'+d.k),caches.open(PC).then(function(c){return c.keys()})]).then(function(a){
+return {sv:a[0]||null,n:a[1].length}});
+else job=Promise.resolve(null);
 e.waitUntil(job.then(function(x){if(port)port.postMessage(x)},function(){if(port)port.postMessage(null)}))});
 self.addEventListener('fetch',function(e){var req=e.request,u=new URL(req.url);
 if(u.origin!==self.location.origin||u.pathname==='/sw.js')return;
-if(req.method==='POST'){e.respondWith(post(req));return}
-if(req.method!=='GET')return;var v=u.searchParams.get('v');if(v==='sig')return;
-e.respondWith(netFirst(req,(v==='manifest'||v==='data')?60000:(req.mode==='navigate'?5000:9000)))});
-"""
+if(req.method==='POST'){if(/\/offline\/pack$|\/login$|\/unlock$/.test(u.pathname))return;e.respondWith(post(req));return}
+if(req.method!=='GET')return;var sub=u.pathname.replace(/^\/m\/[^\/]+/,'');
+if(sub==='/ver'||sub==='/offline/list'||u.searchParams.get('v')==='sig')return;
+if(/^\/(font\/|icon-|manifest)/.test(sub)){e.respondWith(staticFetch(req));return}
+e.respondWith(pageFetch(req,e))});""".replace("@APP@", APP_VERSION).replace("@LAYOUT@", LIVE_OFFLINE_LAYOUT)
 
 # في كل صفحة: يسجّل «عامل الخدمة»، ويسأل الجهاز كل دقيقة «هل تغيّر شيء؟» (البصمة) — تغيّرت ← تتحدث الصفحة وحدها (لا وأنت
 # تكتب)، ويُنزَّل في الخلفية ما تغيّر وحده؛ ويُرسل ما حُفظ على الجوال والجهاز مطفأ — بلا أزرار ولا شروح
 LIVE_CLIENT_JS = r"""(function(){'use strict';
-var q=new URLSearchParams(location.search),K=q.get('k');if(!K)return;
-var H=document.documentElement,SIG=H.getAttribute('data-sig')||'',SW='serviceWorker' in navigator;
-var FPK='jd_fp:'+K.slice(0,10),PFK='jd_pf:'+K.slice(0,10);
-if(SW)navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});
-var dirty=false;document.addEventListener('input',function(){dirty=true},true);
-function typing(){var a=document.activeElement;return dirty||!!(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))}
-function uid(){try{return crypto.randomUUID()}catch(e){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}}
-Array.prototype.forEach.call(document.forms,function(f){if((f.getAttribute('method')||'').toLowerCase()!=='post')return;
-f.addEventListener('submit',function(e){if(f.getAttribute('data-sent')){e.preventDefault();return}
-f.setAttribute('data-sent','1');var n=f.querySelector('input[name=n]');if(n)n.value=uid()})});
-var pill=document.createElement('div');pill.id='jd-net';pill.style.cssText='position:fixed;bottom:10px;left:10px;'
-+'z-index:99;padding:6px 12px;border-radius:999px;font-size:13px;background:#13213F;color:#fff;opacity:.93;'
-+'display:none;max-width:86vw;box-shadow:0 2px 8px rgba(0,0,0,.2)';document.body.appendChild(pill);
-function show(t,ms){pill.textContent=t||'';pill.style.display=t?'block':'none';
-if(t&&ms)setTimeout(function(){if(pill.textContent===t)show('')},ms)}
-function url(s){return '/?k='+encodeURIComponent(K)+(s?'&'+s:'')}
-function get(u,ms){var c=new AbortController(),t=setTimeout(function(){c.abort()},ms);
-return fetch(u,{cache:'no-store',signal:c.signal}).finally(function(){clearTimeout(t)})}
+var q=new URLSearchParams(location.search),M=location.pathname.match(/^\/m\/([^\/]+)\//),K=M?decodeURIComponent(M[1]):q.get('k');
+if(!K)return;var B='/m/'+encodeURIComponent(K)+'/',H=document.documentElement,SIG=H.getAttribute('data-sig')||'',
+APP=H.getAttribute('data-app')||'',GEN=H.getAttribute('data-gen')||'',SW='serviceWorker' in navigator,
+LV=document.querySelector('header .live'),LV0=LV?LV.innerHTML:'',online=true,prog='',touch=Date.now(),last=SIG,
+SKEY='mw_scroll:'+location.pathname+location.search;
 function sw(m){return new Promise(function(res){var c=SW&&navigator.serviceWorker.controller;if(!c)return res(null);
 var ch=new MessageChannel();ch.port1.onmessage=function(e){res(e.data)};c.postMessage(m,[ch.port2]);
 setTimeout(function(){res(null)},60000)})}
-function flushed(r){if(!r||!r.length)return;var bad=r.filter(function(x){return !x.ok});
-show('✔ أُرسلت '+r.length+' عملية محفوظة إلى الجهاز'+(bad.length?' — لم تُقبل '+bad.length+': '+((bad[0].lines||[''])[0]||''):''),12000)}
-if(SW)navigator.serviceWorker.addEventListener('message',function(e){if(e.data&&e.data.t==='flushed')flushed(e.data.r)});
-var busy=false;
-async function prefetch(){if(busy)return;busy=true;try{var r=await get(url('v=manifest'),60000);if(!r.ok)return;
-var m=await r.json(),old={};try{old=JSON.parse(localStorage.getItem(FPK)||'{}')}catch(e){}
-var all=m.pages.concat(m.data),n=0;
-for(var i=0;i<all.length;i++){var s=all[i][0],fp=all[i][1];if(old[s]===fp)continue;
-var x=await get(url(s),90000).catch(function(){return null});if(!x||!x.ok)return;await x.arrayBuffer();
-old[s]=fp;if(++n%5===0)localStorage.setItem(FPK,JSON.stringify(old));await new Promise(function(z){setTimeout(z,500)})}
-localStorage.setItem(FPK,JSON.stringify(old));localStorage.setItem(PFK,m.sig)}catch(e){}finally{busy=false}}
-var LV=document.querySelector('header .live'),LV0=LV?LV.textContent:'';
-async function tick(){var j=null;try{var r=await get(url('v=sig'),8000);if(r.ok)j=await r.json()}catch(e){}
-if(!j||!j.sig){var c=await sw({t:'count'}),lv=LV;
-if(lv)lv.textContent='📴 غير متصل · آخر نسخة '+(H.getAttribute('data-gen')||'');
-show('📴 الجهاز غير متصل — آخر نسخة '+(H.getAttribute('data-gen')||'')
-+(c&&c.n?' · 🕓 '+c.n+' عملية بانتظار الإرسال':''));return}
-if(pill.textContent.indexOf('📴')===0)show('');if(LV)LV.textContent=LV0;
-var f=await sw({t:'flush'});if(f&&f.r&&f.r.length){flushed(f.r);if(!typing()){setTimeout(function(){location.reload()},2500);return}}
-if(j.sig!==SIG&&!typing()){location.reload();return}
-if(j.sig!==localStorage.getItem(PFK))prefetch()}
-if(q.get('qd'))sw({t:'count'}).then(function(c){show('🕓 حُفظت على الجوال — تُرسل وحدها حين يعود الجهاز'
-+(c&&c.n>1?' ('+c.n+' عمليات)':''),9000)});
-setTimeout(tick,2500);setInterval(tick,60000);
-document.addEventListener('visibilitychange',function(){if(!document.hidden)tick()});
+if(SW){navigator.serviceWorker.register('/sw.js',{scope:'/'}).then(function(reg){
+try{if(reg.periodicSync)reg.periodicSync.register('mw-pages',{minInterval:15*60*1000}).catch(function(){})}catch(e){}
+},function(){});
+navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{};
+if(d.t==='flushed'||d.t==='queue')bar();
+if(d.t==='flushed'&&d.r&&d.r.some(function(x){return x.ok})&&idle())refresh();
+if(d.t==='prog'){var p=d.of?Math.floor(100*d.n/d.of):100;prog=d.end||p>=100?'':p+'%';prT=Date.now();if(d.end)tries=0;live()}
+if(d.t==='wiped'){try{localStorage.clear()}catch(_){}}
+if(d.t==='app'&&d.a&&d.a!==APP&&idle())refresh()})}
+try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
+try{var y=sessionStorage.getItem(SKEY);if(y!==null){sessionStorage.removeItem(SKEY);addEventListener('load',function(){scrollTo(0,+y)})}}catch(e){}
+var dirty=false;document.addEventListener('input',function(){dirty=true},true);
+['pointerdown','keydown','scroll','touchstart'].forEach(function(n){addEventListener(n,function(){touch=Date.now()},{passive:true})});
+function typing(){var a=document.activeElement;return dirty||!!(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))}
+function idle(){return !typing()&&Date.now()-touch>=3000&&!document.querySelector('dialog[open]')}
+function refresh(){try{sessionStorage.setItem(SKEY,String(scrollY))}catch(e){}location.reload()}
+function uid(){try{return crypto.randomUUID()}catch(e){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}}
+Array.prototype.forEach.call(document.forms,function(f){if((f.getAttribute('method')||'').toLowerCase()!=='post')return;
+f.addEventListener('submit',function(e){if(f.getAttribute('data-sent')){e.preventDefault();return}
+var sets=Array.prototype.map.call(f.querySelectorAll('input[data-k=set_number]'),function(x){return x.value.trim()}).filter(Boolean);
+if(sets.length&&SW&&navigator.serviceWorker.controller&&!f._ok){e.preventDefault();sw({t:'list'}).then(function(l){
+var busy={};((l&&l.items)||[]).forEach(function(it){(it.sets||[]).forEach(function(s){busy[s]=1})});
+var hit=sets.filter(function(s){return busy[s]});
+if(hit.length){alert('🔢 '+hit.join('، ')+' بِيع على الجوال وينتظر الإرسال إلى جهاز المصنع');return}
+f._ok=1;f.requestSubmit?f.requestSubmit():f.submit()});return}
+f.setAttribute('data-sent','1');var n=f.querySelector('input[name=n]');if(n)n.value=uid();
+if(sets.length){var h=document.createElement('input');h.type='hidden';h.name='_sets';h.value=sets.join(',');f.appendChild(h)}})});
+var qb=document.createElement('div');qb.id='jd-q';qb.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:99;'
++'background:#13213F;color:#fff;font-size:13px;padding:7px 12px;display:none;box-shadow:0 -2px 8px rgba(0,0,0,.2)';
+document.body.appendChild(qb);
+function bar(){sw({t:'list'}).then(function(l){var a=(l&&l.items)||[],wait=a.filter(function(x){return !x.rej}),bad=a.filter(function(x){return x.rej});
+if(!a.length){qb.style.display='none';return}qb.innerHTML='';
+if(wait.length){var d=document.createElement('div');d.textContent='⏳ '+wait.length+' عملية محفوظة على الجوال — تُسجَّل وحدها حين يعود جهاز المصنع';qb.appendChild(d)}
+bad.forEach(function(x){var d=document.createElement('div'),b=document.createElement('a');d.style.color='#FFD7D7';
+d.textContent='⚠ لم تُسجَّل «'+x.label+'»: '+x.rej+' ';b.href='#';b.textContent='[إزالة]';b.style.color='#fff';
+b.onclick=function(e){e.preventDefault();sw({t:'drop',seq:x.seq}).then(bar)};d.appendChild(b);qb.appendChild(d)});
+qb.style.display='block'})}
+function live(){if(!LV)return;if(online){LV.innerHTML=LV0+(prog?' · '+prog:'')}else LV.textContent='● آخر تحديث '+GEN}
+var prT=0,tries=0;
+setInterval(function(){if(prog&&online&&Date.now()-prT>20000){if(++tries>3){prog='';live();return}prT=Date.now();sw({t:'sync',k:K})}},5000);
+var lastSync=0,wait=1000,polling=false;
+async function poll(){if(polling)return;polling=true;
+while(true){var j=null,c=new AbortController(),t=setTimeout(function(){c.abort()},35000);
+try{var r=await fetch(B+'ver?w='+encodeURIComponent(last),{cache:'no-store',signal:c.signal});
+if(r.headers.get('X-MW')&&r.ok)j=await r.json();else if(r.headers.get('X-MW-Gone')){sw({t:'wipe'})}}catch(e){}
+clearTimeout(t);
+if(!j){if(online){online=false;live()}await new Promise(function(z){setTimeout(z,wait)});wait=Math.min(5000,wait+1000);continue}
+wait=1000;if(!online){online=true;live()}last=j.v;sw({t:'ver',k:K,v:j.v});
+sw({t:'flush'}).then(bar);
+if(j.a&&APP&&j.a!==APP){navigator.serviceWorker&&navigator.serviceWorker.getRegistration().then(function(g){if(g)g.update()});
+if(idle()){refresh();return}}
+if(j.v!==SIG&&idle()){refresh();return}
+if(j.v!==SIG)setTimeout(function x(){if(idle())refresh();else setTimeout(x,1000)},1000);
+if(j.v!==lastSync||Date.now()-lastSync2>120000){lastSync=j.v;lastSync2=Date.now();sw({t:'sync',k:K,v:j.v})}}}
+var lastSync2=0;
+addEventListener('online',function(){wait=0});
+document.addEventListener('visibilitychange',function(){if(!document.hidden){wait=0;bar()}});
+addEventListener('pageshow',function(){bar()});
+setTimeout(poll,300);bar();
+if(q.get('qd')){var n=document.createElement('div');n.className='msg ok';
+n.textContent='🕓 محفوظة على الجوال — تُسجَّل في دفاتر المصنع وحدها حين يعود جهاز المصنع';
+var nav=document.querySelector('nav');if(nav&&nav.parentNode)nav.parentNode.insertBefore(n,nav.nextSibling)}
+var ft=document.querySelector('footer');if(ft){var o=document.createElement('a');o.href='#';o.textContent=' · 🚪 خروج';
+o.onclick=function(e){e.preventDefault();if(!confirm('خروج: يُمسح كل ما حُفظ على هذا الجوال. متابعة؟'))return;
+sw({t:'wipe'}).then(function(){try{localStorage.clear();sessionStorage.clear()}catch(_){}location.href=B+'logout'})};ft.appendChild(o)}
+var nv=document.querySelector('nav'),tr=document.querySelector('.navtrack'),th=tr&&tr.firstChild;
+if(nv&&tr&&th){var neg=(function(){var o=nv.scrollLeft;nv.scrollLeft=-1;var r=nv.scrollLeft<0;nv.scrollLeft=o;return r})();
+function mx(){return nv.scrollWidth-nv.clientWidth}
+function pos(){var m=mx();if(m<=0)return 0;var s=nv.scrollLeft;return Math.min(1,Math.abs(neg?s:(s-m))/m)}
+function upd(){var m=mx();tr.style.display=m>2?'block':'none';if(m<=2)return;var w=tr.clientWidth,tw=Math.max(24,w*nv.clientWidth/nv.scrollWidth);
+th.style.width=tw+'px';th.style.right=(pos()*(w-tw))+'px'}
+function setFrac(f){var m=mx();f=Math.max(0,Math.min(1,f));nv.scrollLeft=neg?-f*m:m-f*m}
+function at(x){var r=tr.getBoundingClientRect(),tw=th.offsetWidth;setFrac((r.right-x-tw/2)/Math.max(1,r.width-tw))}
+var drag=false;tr.addEventListener('pointerdown',function(e){drag=true;tr.setPointerCapture(e.pointerId);at(e.clientX)});
+tr.addEventListener('pointermove',function(e){if(drag)at(e.clientX)});
+tr.addEventListener('pointerup',function(){drag=false});
+nv.addEventListener('scroll',upd,{passive:true});addEventListener('resize',upd);
+var on=nv.querySelector('a.on');if(on){var a=on.getBoundingClientRect(),b=nv.getBoundingClientRect();
+if(a.left<b.left||a.right>b.right)on.scrollIntoView({inline:'center',block:'nearest'})}upd()}
 })();"""
+
+
+class _LiveTxnConn:
+    """(2.07) اتصالٌ واحد لكل كتابات عملية الرابط: دوالّ البرنامج نفسها تكتب كعادتها (with sqlite3.connect … commit)،
+    لكن commit/close/الخروج لا تُنهي شيئاً — المعاملة كلها تُحفظ مرةً واحدة مع الرقم الفريد أو تُلغى كلها (live_txn)"""
+
+    def __init__(self, real, state):
+        object.__setattr__(self, "_r", real)
+        object.__setattr__(self, "_st", state)
+        object.__setattr__(self, "row_factory", None)
+
+    def __getattr__(self, name):
+        return getattr(self._r, name)
+
+    def __setattr__(self, name, value):
+        if name == "row_factory":
+            object.__setattr__(self, name, value)          # لهذا الاتصال وحده (مؤشّراته) لا للمعاملة كلها
+        elif name not in ("isolation_level", "text_factory"):
+            setattr(self._r, name, value)
+
+    def cursor(self, *a, **k):
+        cur = self._r.cursor(*a, **k)
+        if self.row_factory is not None:
+            cur.row_factory = self.row_factory
+        return cur
+
+    def execute(self, sql, params=()):
+        return self.cursor().execute(sql, params)
+
+    def executemany(self, sql, seq):
+        return self.cursor().executemany(sql, seq)
+
+    def executescript(self, script):
+        """بلا commit ضمني (executescript الأصلية تُنهي المعاملة): جملةً جملة"""
+        buf = ""
+        for line in str(script).splitlines(True):
+            buf += line
+            if sqlite3.complete_statement(buf):
+                if buf.strip():
+                    self._r.execute(buf)
+                buf = ""
+        if buf.strip():
+            self._r.execute(buf)
+        return self.cursor()
+
+    def commit(self):
+        pass
+
+    def close(self):
+        pass
+
+    def rollback(self):
+        self._st["failed"] = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, et, ev, tb):
+        if et is not None:
+            self._st["failed"] = True                       # ما كان يُلغي هذا الحفظ وحده يُلغي العملية كلها
+        return False
 
 
 class LiveViewServer:
@@ -5412,12 +5689,27 @@ class LiveViewServer:
                ("X-Robots-Tag", "noindex, nofollow"), ("Referrer-Policy", "no-referrer"),
                ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"),
                ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-                                           "connect-src 'self'; font-src 'self'; worker-src 'self'; "
-                                           "img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
+                                           "connect-src 'self'; font-src 'self'; worker-src 'self'; manifest-src 'self'; "
+                                           "img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
+               ("X-MW", "1"),               # (2.07) علامة الجهاز: الرد من البرنامج نفسه لا صفحة خطأٍ من الوسيط
                ("Connection", "close"))
-    REASONS = {200: "OK", 303: "See Other", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
-               405: "Method Not Allowed", 413: "Payload Too Large", 415: "Unsupported Media Type",
-               503: "Service Unavailable"}
+    REASONS = {200: "OK", 302: "Found", 303: "See Other", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
+               404: "Not Found", 405: "Method Not Allowed", 413: "Payload Too Large", 415: "Unsupported Media Type",
+               429: "Too Many Requests", 503: "Service Unavailable"}
+    MAX_WAITERS = 24                  # (2.07) أقصى المنتظرين معاً على «/ver?w=» (الدفع المعلّق)
+    POLL_SECONDS = 25
+    PIN_MAX_FAILS, PIN_LOCK_SECONDS = 10, 900
+    AUTH_COOKIE, AUTH_DAYS = "mw_a", 365
+    OPEN_ROUTES = ("/ver", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/login", "/unlock", "/logout",
+                   "/offline/list", "/offline/pack")
+    PACK_MAX, PACK_SECONDS = 25, 12
+    UNLOCK_COOKIE, UNLOCK_SECONDS = "mw_u", 12 * 3600
+    # النموذج ← لوحته (عمليةٌ محفوظة على الجوال للوحةٍ انتهى فتحها تنتظر الرمز ولا تُرفض)
+    ACTION_PANEL = {"add": "add", "inb_save": "add", "je_save": "add", "rec_save": "add", "mach_save": "add",
+                    "move_save": "recent", "move_del": "recent", "any_del": "recent", "sale_save": "recent",
+                    "control": "control", "locks": "control"}
+    VIEW_PANEL = {"data": "book", "fill": "add", "sedit": "recent", "backup": "control"}
+    CSRF_FIELD = "_cs"
 
     # (1.96.4) خط الرابط: خط البرنامج نفسه (IBM Plex Sans Arabic، رخصة OFL) من ملفاته المرفقة — بالمفتاح كالصفحات
     FONTS = {"/font/400": "IBMPlexSansArabic-Regular.ttf", "/font/600": "IBMPlexSansArabic-SemiBold.ttf",
@@ -5446,9 +5738,105 @@ class LiveViewServer:
         self.pending = pending
         self.sock, self.port = None, None
         self._stop = threading.Event()
-        self._slots = threading.BoundedSemaphore(8)
+        self._slots = threading.BoundedSemaphore(48)          # (2.07) ومعها المنتظرون على الدفع المعلّق
         self.served = 0
-        self.sig = None              # (2.05) آخر بصمة يكتبها البرنامج كل ثانية — «هل تغيّر شيء؟» يُجاب منها فوراً
+        self._sig = None             # (2.05) آخر بصمة يكتبها البرنامج كل ثانية — «هل تغيّر شيء؟» يُجاب منها فوراً
+        self._sig_cv = threading.Condition()
+        self._waiters = 0
+        self.secret = os.urandom(32)   # (2.07) البرنامج يضع سرّ الجهاز الثابت (live_device_secret)
+        self.pin = ""                  # بصمة رمز الدخول (فارغ: بلا رمز)
+        self.panel_pin = ""            # بصمة رمز اللوحات، واللوحات المقفلة به
+        self.locked = frozenset()
+        self.allow_post = True         # (2.07) «السماح بالتسجيل من الرابط» من البرنامج
+        self.app_version = APP_VERSION
+        self._pin_fails = {"n": 0, "until": 0.0}
+
+    def _get_sig(self):
+        return self._sig
+
+    def _set_sig(self, value):
+        """(2.07) بصمةٌ جديدة توقظ المنتظرين على «/ver?w=» فيصل الجديد إلى الجوال خلال أقل من ثانية"""
+        with self._sig_cv:
+            changed = value != self._sig
+            self._sig = value
+            if changed:
+                self._sig_cv.notify_all()
+
+    sig = property(_get_sig, _set_sig)
+
+    def mac(self, text):
+        return live_hmac(self.secret, text)
+
+    def csrf(self, token):
+        """رمز النماذج الثابت = HMAC(سرّ الجهاز، csrf|المفتاح) — يبقى صالحاً للعمليات المحفوظة على الجوال"""
+        return self.mac(f"csrf|{token}")[:32]
+
+    def auth_value(self, token):
+        return self.mac(f"auth|{token}|{self.pin}")[:40]
+
+    @staticmethod
+    def cookies(headers):
+        out = {}
+        for part in str(headers.get("cookie", "")).split(";"):
+            k, _, v = part.strip().partition("=")
+            if k:
+                out[k] = v
+        return out
+
+    def panel_of(self, params, method):
+        if method == "POST":
+            return self.ACTION_PANEL.get(str(params.get("a") or ""), "add")
+        v = str(params.get("v") or "")
+        return self.VIEW_PANEL.get(v, v or "home")
+
+    def unlock_value(self, token, ts):
+        return self.mac(f"unlock|{token}|{self.panel_pin}|{ts}")[:32]
+
+    def unlocked_until(self, token, headers):
+        """(2.07) ملف فتح اللوحات: <ثانية الإدخال>.<توقيع> — صالحٌ ١٢ ساعة يتحقق منها الجهاز (لا المتصفح وحده)"""
+        raw = self.cookies(headers).get(self.UNLOCK_COOKIE, "")
+        ts, _, mac = raw.partition(".")
+        if not ts.isdigit() or not live_same(mac, self.unlock_value(token, ts)):
+            return 0
+        until = int(ts) + self.UNLOCK_SECONDS
+        return until if until > time.time() else 0
+
+    def unlock_reply(self, token, base, pin, back):
+        st, now = self._pin_fails, time.time()
+        if not back.startswith(base):
+            back = base
+        if now < st["until"]:
+            return 429, self.unlock_page(token, base, back, "🔒 مقفل ربع ساعة بعد محاولات خاطئة"), False, (
+                ("X-MW-Offline", "no"),)
+        if self.panel_pin and live_pin_check(self.panel_pin, pin):
+            st["n"] = 0
+            ts = str(int(now))
+            cookie = (f"{self.UNLOCK_COOKIE}={ts}.{self.unlock_value(token, ts)}; Path=/; Max-Age={self.UNLOCK_SECONDS}; "
+                      "HttpOnly; Secure; SameSite=Lax")
+            return 303, self.message_page("تم"), False, (("Location", back), ("Set-Cookie", cookie))
+        st["n"] += 1
+        if st["n"] >= self.PIN_MAX_FAILS:
+            st["n"], st["until"] = 0, now + self.PIN_LOCK_SECONDS
+        time.sleep(self.FAIL_DELAY)
+        return 200, self.unlock_page(token, base, back, "✘ الرمز غير صحيح"), False, (("X-MW-Offline", "no"),)
+
+    def unlock_page(self, token, base, back, note=""):
+        esc = live_escape
+        return ('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width,initial-scale=1"><title>لوحة مقفلة</title></head>'
+                '<body style="font-family:Tahoma,Arial,sans-serif;text-align:center;padding:40px 16px;background:#EEF1F6;'
+                'color:#13213F"><h2>🔒 هذه اللوحة مقفلة، يرجى إدخال الرمز</h2>'
+                + (f'<p style="color:#B42318;font-weight:700">{esc(note)}</p>' if note else "")
+                + f'<form method="post" action="{esc(base)}unlock"><input type="hidden" name="{self.CSRF_FIELD}" '
+                  f'value="{esc(self.csrf(token))}"><input type="hidden" name="back" value="{esc(back)}">'
+                  '<input name="pin" type="password" inputmode="numeric" autocomplete="off" autofocus required '
+                  'style="font-size:22px;padding:10px;width:180px;text-align:center;letter-spacing:6px"><br><br>'
+                  '<button style="font-size:18px;padding:10px 28px;border-radius:10px;border:0;background:#13213F;'
+                  f'color:#fff">فتح</button></form><p><a href="{esc(base)}">🏠 الرئيسية</a></p></body></html>'
+                ).encode("utf-8")
+
+    def authed(self, token, headers):
+        return not self.pin or live_same(self.cookies(headers).get(self.AUTH_COOKIE, ""), self.auth_value(token))
 
     def start(self, port=0):
         import socket
@@ -5544,7 +5932,8 @@ class LiveViewServer:
             self._slots.release()
 
     def respond(self, raw):
-        """(الحالة، الجسم بايتات، HEAD؟، رؤوسٌ إضافية) لطلب HTTP خام — بلا شبكة (يُختبر وحده)"""
+        """(الحالة، الجسم بايتات، HEAD؟، رؤوسٌ إضافية) لطلب HTTP خام — بلا شبكة (يُختبر وحده)
+        (2.07) المسار /m/<المفتاح>/… (والقديم /?k= يُحوَّل إليه)، ورمز الدخول والنماذج، و/ver ودفعه المعلّق"""
         head_b, sep, body_b = raw.partition(b"\r\n\r\n")
         if not sep or len(head_b) + 4 > self.MAX_REQUEST:
             return 400, self.message_page("طلب غير صالح أو كبير"), False, ()
@@ -5575,32 +5964,98 @@ class LiveViewServer:
             form = {k: v[-1] for k, v in parse_qs(body_b[:need].decode("utf-8", "replace"),
                                                  keep_blank_values=True).items()}
         given = str(params.get("k") or form.get("k") or "")
+        from urllib.parse import quote, unquote, urlencode
+        sub, in_m = path, path.startswith("/m/")
+        if in_m:
+            parts = path.split("/", 3)
+            given = unquote(parts[2]) if len(parts) > 2 else ""
+            sub = "/" + (parts[3] if len(parts) > 3 else "")
+            params.pop("k", None)
+            form.pop("k", None)
         if path == "/sw.js" and method != "POST":
             # (2.05) «عامل الخدمة»: برنامجٌ صغير بلا أي بيانات — يُسجَّل من الصفحة نفسها (والصفحات بالمفتاح كما هي)
             return 200, LIVE_SW_JS.encode("utf-8"), method == "HEAD", (
                 ("Content-Type", "application/javascript; charset=utf-8"), ("Cache-Control", "no-cache"),
                 ("Service-Worker-Allowed", "/"))
-        if path in self.FONTS and method != "POST" and given and self.key_ok(given):
-            font = self.font_bytes(path)
+        head_only = method == "HEAD"
+        if sub in self.FONTS and method != "POST" and given and self.key_ok(given):
+            font = self.font_bytes(sub)
             if font:
-                return 200, font, method == "HEAD", (("Content-Type", "font/ttf"),
-                                                      ("Cache-Control", "private, max-age=2592000, immutable"))
-        if path not in ("/", "") or not given or not self.key_ok(given):
+                return 200, font, head_only, (("Content-Type", "font/ttf"),
+                                              ("Cache-Control", "private, max-age=2592000, immutable"))
+        if not self.token and not self.verifier:
+            # (2.07) الجهاز يردّ والبرنامج لم يجهّز الرابط بعد (لا مفتاح ولا بصمة): انتظار — لا «أُوقف» يمسح نسخة الجوال
+            return 503, self.message_page("الرابط يُجهَّز على جهاز المصنع…"), head_only, (
+                ("X-MW-Wait", "1"), ("Retry-After", "3"))
+        if (sub not in ("/", "") and sub not in self.OPEN_ROUTES) or not given or not self.key_ok(given):
             time.sleep(self.FAIL_DELAY)                     # تخمين المفتاح بطيء — والرد لا يكشف شيئاً
-            return 404, self.message_page("غير موجود"), method == "HEAD", ()
-        sig = self.sig
-        if method != "POST" and params.get("v") == "sig" and sig:
-            # (2.05) «هل تغيّر شيء؟» من خيط الخادم نفسه بلا انتظار البرنامج: جهازٌ مشغولٌ بعرض صفحةٍ لا يبدو مطفأً
-            body = json.dumps({"sig": sig, "t": datetime.datetime.now().strftime("%H:%M")}).encode("utf-8")
-            return 200, body, method == "HEAD", (("Content-Type", "application/json; charset=utf-8"),)
+            # (2.07) رابطٌ أُوقف أو تغيّر مفتاحه: «X-MW-Gone» فيمسح الجوال نسخته
+            gone = (("X-MW-Gone", "1"),) if given and (in_m or path in ("/", "")) else ()
+            return 404, self.message_page("غير موجود"), head_only, gone
+        base = f"/m/{quote(given, safe='')}/"
+        if not in_m and method != "POST":
+            # (2.07) الرابط القديم ?k= يعمل وينقل إلى الشكل الجديد
+            rest = {k: v for k, v in params.items() if k != "k"}
+            return 302, self.message_page("…"), head_only, (("Location", base + ("?" + urlencode(rest) if rest else "")),)
+        if sub == "/ver" or (method != "POST" and params.get("v") == "sig"):
+            return self.ver_reply(params, head_only)
+        if sub == "/manifest.webmanifest":
+            return 200, self.web_manifest(base), head_only, (("Content-Type", "application/manifest+json"),)
+        if sub == "/logout" and method != "POST":
+            # (2.07) «خروج»: الجوال مسح نسخته، والجهاز يُبطل ملفّي الدخول وفتح اللوحات على هذا الجوال
+            return 303, self.message_page("تم"), head_only, (
+                ("Location", base), ("X-MW-Offline", "no"),
+                ("Set-Cookie", f"{self.AUTH_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"),
+                ("Set-Cookie", f"{self.UNLOCK_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"))
+        if sub in ("/icon-192.png", "/icon-512.png"):
+            return 200, self.icon_bytes(int(sub[6:9])), head_only, (("Content-Type", "image/png"),
+                                                                   ("Cache-Control", "private, max-age=604800"))
         if method == "POST":
             # نموذجٌ من صفحةٍ أخرى (موقعٌ غريب) يُرفض: المتصفح يرسل مصدر النموذج، ويجب أن يكون هذا الرابط نفسه
             origin = headers.get("origin", "")
             if (origin and origin != "null" and urlparse(origin).netloc.lower() != headers.get("host", "").lower()) \
                     or headers.get("sec-fetch-site", "") == "cross-site":
                 return 403, self.message_page("نموذج من مصدر غير مسموح"), False, ()
+            if not live_same(str(form.get(self.CSRF_FIELD) or ""), self.csrf(given)):
+                # (2.07) كل نموذج يحمل رمز الجهاز الثابت — وإلا يُرفض
+                return 403, self.message_page("انتهت صلاحية النموذج — افتح الصفحة من جديد"), False, (
+                    ("X-MW-Reject", "csrf"),)
+            if sub == "/login":
+                return self.login_reply(given, base, str(form.get("pin") or ""))
+            if sub == "/unlock":
+                return self.unlock_reply(given, base, str(form.get("pin") or ""), str(form.get("back") or ""))
+        if sub == "/offline/pack" and method == "POST":
+            if not self.authed(given, headers):
+                return 401, b"{}", False, (("X-MW-Auth", "1"),)
+            return self.pack_reply(given, base, body_b, headers)
+        if not self.authed(given, headers):
+            # (2.07) رمز الدخول: صفحته (لا تُحفظ على الجوال) — والعمليات المحفوظة على الجوال تنتظره ولا تُرفض
+            if method == "POST":
+                return 401, self.message_page("أدخل رمز الدخول"), False, (("X-MW-Auth", "1"), ("X-MW-Offline", "no"))
+            return 200, self.login_page(given, base), head_only, (("X-MW-Auth", "1"), ("X-MW-Offline", "no"))
+        if sub == "/offline/list" and method != "POST":
+            params = {"v": "_list"}
+        elif sub != "/":
+            return 404, self.message_page("غير موجود"), head_only, ()
+        if method == "POST":
             params.update(form)
-            params["k"] = given
+        params["k"] = given
+        lock = ()
+        panel = self.panel_of(params, method)
+        if method == "POST" and not self.allow_post and panel != "control":
+            return 401, self.message_page("التسجيل من الرابط موقوف من البرنامج على جهاز المصنع — تنتظر حتى يُسمح"), False, (
+                ("X-MW-Auth", "off"), ("X-MW-Offline", "no"))
+        if self.panel_pin and panel in self.locked:
+            until = self.unlocked_until(given, headers)
+            if not until:
+                if method == "POST":
+                    return 401, self.message_page("هذه اللوحة مقفلة، يرجى إدخال الرمز"), False, (
+                        ("X-MW-Auth", "panel"), ("X-MW-Offline", "no"))
+                back = base + ("?" + urlencode({k: v for k, v in params.items() if k != "k"}) if len(params) > 1 else "")
+                return 200, self.unlock_page(given, base, back), head_only, (
+                    ("X-MW-Auth", "panel"), ("X-MW-Lock", panel), ("X-MW-Offline", "no"))
+            # (2.07) الصفحة المحفوظة على الجوال تحمل لوحتها ونهاية فتحها: والجهاز مطفأ تُفتح حتى ذلك الوقت ثم تُقفل
+            lock = (("X-MW-Lock", panel), ("X-MW-Until", str(int(until))))
         box = {"event": threading.Event(), "method": method}
         self.pending.append((params, box))                 # deque: الإضافة والسحب آمنان بين الخيوط
         if not box["event"].wait(self.WAIT_SECONDS):
@@ -5611,19 +6066,157 @@ class LiveViewServer:
             return 303, self.message_page("تم"), False, (("Location", loc),)
         if box.get("body") is not None:
             extra = (("Content-Type", box.get("ctype") or "application/octet-stream"),) + tuple(box.get("headers") or ())
-            return int(box.get("status", 200)), bytes(box["body"]), method == "HEAD", extra
+            if params.get("v") == "_list":
+                return 200, self.list_filter(box["body"], given, headers), head_only, extra
+            return int(box.get("status", 200)), bytes(box["body"]), method == "HEAD", extra + lock
         html = box.get("html") or self.message_page("تعذّر عرض الصفحة")
         if isinstance(html, str):
             html = html.encode("utf-8")
-        return int(box.get("status", 200)), html, method == "HEAD", ()
+        return int(box.get("status", 200)), html, method == "HEAD", tuple(box.get("headers") or ()) + lock
 
-    ZIP_TYPES = ("text/html", "application/json", "application/javascript")
+    def list_filter(self, body, token, headers):
+        """(2.07) قائمة الحفظ لهذا الجوال: بلا اللوحات المقفلة ما لم يُدخل رمزها (لا يُحفظ منها شيء على جوالٍ لم يفتحها)،
+        ومعها رمز النماذج للحُزَم"""
+        data = json.loads(bytes(body).decode("utf-8"))
+        if self.panel_pin and self.locked and not self.unlocked_until(token, headers):
+            from urllib.parse import urlparse, parse_qs
+            keep = []
+            for page in data.get("pages") or ():
+                q = {k: v[-1] for k, v in parse_qs(urlparse(page["u"]).query).items()}
+                if self.panel_of(q, "GET") not in self.locked:
+                    keep.append(page)
+            data["pages"] = keep
+        data["cs"] = self.csrf(token)
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    def pack_reply(self, token, base, body, headers):
+        """(2.07) حُزمة صفحات للجوال: حتى 25 صفحة في طلب، كلٌّ بالمعالج نفسه والدخول نفسه (يُعاد الطلب كأنه من الجوال)،
+        وفي حدود 12 ثانية — والباقي في الحزمة التالية"""
+        from urllib.parse import parse_qs
+        form = parse_qs(bytes(body).decode("utf-8", "replace"), keep_blank_values=True)
+        if not live_same(str((form.get(self.CSRF_FIELD) or [""])[-1]), self.csrf(token)):
+            return 403, b"{}", False, (("X-MW-Reject", "csrf"),)
+        cookie = headers.get("cookie", "")
+        host = headers.get("host", "127.0.0.1")
+        out, end, urls = [], time.monotonic() + self.PACK_SECONDS, (form.get("u") or [])[:self.PACK_MAX]
+        for u in urls:
+            if time.monotonic() > end:
+                break
+            if not (u == base or u.startswith(base + "?")) or any(c in u for c in "\r\n "):
+                continue
+            raw = (f"GET {u} HTTP/1.1\r\nHost: {host}\r\n" + (f"Cookie: {cookie}\r\n" if cookie else "")
+                   + "\r\n").encode("latin-1", "replace")
+            try:
+                st, page_body, _h, hdrs = self.respond(raw)
+            except Exception:
+                continue
+            keep = {k: v for k, v in hdrs if k in ("Content-Type", "X-MW-V", "X-MW-Offline", "X-MW-Lock", "X-MW-Until")}
+            keep.setdefault("Content-Type", self.HTML)
+            keep["X-MW"] = "1"
+            out.append({"u": u, "s": st, "h": keep, "b": bytes(page_body).decode("utf-8", "replace")})
+        return 200, json.dumps({"pages": out, "more": len(out) < len(urls)}, ensure_ascii=False,
+                               separators=(",", ":")).encode("utf-8"), False, (
+            ("Content-Type", "application/json; charset=utf-8"), ("X-MW-Offline", "no"))
+
+    def ver_reply(self, params, head_only):
+        """(2.07) «/ver»: بصمة البيانات (v) وإصدار البرنامج (a) — من خيط الخادم بلا انتظار البرنامج. ومع w=<آخر بصمة>
+        يبقى السؤال معلّقاً حتى تتغيّر (أو ٢٥ ثانية): يصل الجديد إلى الجوال خلال أقل من ثانية بلا سحابة"""
+        want = str(params.get("w") or "")
+        if want and self._sig is not None:
+            with self._sig_cv:
+                if self._waiters < self.MAX_WAITERS:
+                    self._waiters += 1
+                    try:
+                        end = time.monotonic() + self.POLL_SECONDS
+                        while self._sig == want and not self._stop.is_set():
+                            left = end - time.monotonic()
+                            if left <= 0:
+                                break
+                            self._sig_cv.wait(min(left, 1.0))
+                    finally:
+                        self._waiters -= 1
+        sig = self._sig
+        if sig is None:
+            return 503, json.dumps({"wait": 1}).encode("utf-8"), head_only, (
+                ("Content-Type", "application/json; charset=utf-8"), ("X-MW-Wait", "1"))
+        body = json.dumps({"v": sig, "sig": sig, "a": self.app_version,
+                           "t": datetime.datetime.now().strftime("%H:%M")}).encode("utf-8")
+        return 200, body, head_only, (("Content-Type", "application/json; charset=utf-8"),)
+
+    def login_reply(self, token, base, pin):
+        """رمز الدخول: صحيح ← ملف تعريفٍ موقَّع لسنة؛ وبعد 10 محاولات خاطئة يُقفل الدخول ربع ساعة"""
+        st, now = self._pin_fails, time.time()
+        if now < st["until"]:
+            left = int((st["until"] - now) // 60) + 1
+            return 429, self.login_page(token, base, f"🔒 الدخول مقفل — أعد المحاولة بعد {left} دقيقة"), False, (
+                ("X-MW-Offline", "no"),)
+        if self.pin and live_pin_check(self.pin, pin):
+            st["n"] = 0
+            cookie = (f"{self.AUTH_COOKIE}={self.auth_value(token)}; Path=/; Max-Age={self.AUTH_DAYS * 86400}; "
+                      "HttpOnly; Secure; SameSite=Lax")
+            return 303, self.message_page("تم"), False, (("Location", base), ("Set-Cookie", cookie))
+        st["n"] += 1
+        if st["n"] >= self.PIN_MAX_FAILS:
+            st["n"], st["until"] = 0, now + self.PIN_LOCK_SECONDS
+            return 429, self.login_page(token, base, "🔒 محاولات خاطئة كثيرة — الدخول مقفل ربع ساعة"), False, (
+                ("X-MW-Offline", "no"),)
+        time.sleep(self.FAIL_DELAY)
+        return 200, self.login_page(token, base, "✘ الرمز غير صحيح"), False, (("X-MW-Offline", "no"),)
+
+    def login_page(self, token, base, note=""):
+        esc = live_escape
+        return ('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width,initial-scale=1"><title>رابط المدير</title></head>'
+                '<body style="font-family:Tahoma,Arial,sans-serif;text-align:center;padding:40px 16px;background:#EEF1F6;'
+                'color:#13213F"><h2>🔐 رمز الدخول</h2>'
+                + (f'<p style="color:#B42318;font-weight:700">{esc(note)}</p>' if note else "")
+                + f'<form method="post" action="{esc(base)}login"><input type="hidden" name="{self.CSRF_FIELD}" '
+                  f'value="{esc(self.csrf(token))}"><input name="pin" type="password" inputmode="numeric" '
+                  'autocomplete="current-password" autofocus required style="font-size:22px;padding:10px;width:180px;'
+                  'text-align:center;letter-spacing:6px"><br><br><button style="font-size:18px;padding:10px 28px;'
+                  'border-radius:10px;border:0;background:#13213F;color:#fff">دخول</button></form></body></html>'
+                ).encode("utf-8")
+
+    def web_manifest(self, base):
+        """(2.07) أيقونة الرابط: يُثبَّت على الشاشة الرئيسية كتطبيق (أندرويد وسطح المكتب، والآيفون بأيقونته)"""
+        return json.dumps({"name": "رابط المدير — جاديت", "short_name": "جاديت", "start_url": base, "scope": "/",
+                           "display": "standalone", "dir": "rtl", "lang": "ar", "background_color": "#EEF1F6",
+                           "theme_color": "#13213F",
+                           "icons": [{"src": f"{base}icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png",
+                                      "purpose": "any"} for n in (192, 512)]},
+                          ensure_ascii=False).encode("utf-8")
+
+    _icon_cache = {}
+
+    @classmethod
+    def icon_bytes(cls, size):
+        if size not in cls._icon_cache:
+            data = b""
+            try:
+                from PIL import Image, ImageDraw
+                img = Image.new("RGB", (size, size), (19, 33, 63))
+                try:
+                    logo = Image.open(io.BytesIO(base64.b64decode(APP_LOGO_B64))).convert("RGBA")
+                    logo.thumbnail((int(size * 0.78), int(size * 0.78)))
+                    img.paste(logo, ((size - logo.width) // 2, (size - logo.height) // 2), logo)
+                except Exception:
+                    d, m = ImageDraw.Draw(img), size // 2
+                    d.polygon([(m, size * 0.18), (size * 0.82, m), (m, size * 0.82), (size * 0.18, m)], fill=(212, 175, 55))
+                buf = io.BytesIO()
+                img.save(buf, "PNG")
+                data = buf.getvalue()
+            except Exception:
+                data = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+            cls._icon_cache[size] = data
+        return cls._icon_cache[size]
+
+    ZIP_TYPES = ("text/html", "application/json", "application/javascript", "application/manifest+json")
 
     def compress(self, raw, status, body, headers):
         """(2.06) الصفحات والبيانات مضغوطة (gzip) إن قبلها المتصفح: تصل إلى الجوال أصغر بعدة مرات فتستهلك باقة أقل"""
         try:
             lines = raw.partition(b"\r\n\r\n")[0].lower().split(b"\r\n")
-            if status != 200 or len(body) < 1024 or not any(
+            if status != 200 or len(body) < 1400 or not any(
                     x.startswith(b"accept-encoding:") and b"gzip" in x for x in lines[1:]):
                 return body, headers
             ctype = next((v for k, v in headers if k.lower() == "content-type"), self.HTML).split(";")[0].strip()
@@ -5684,7 +6277,7 @@ class LiveTailscale(LiveRelay):
     """Tailscale: ‏Funnel يفتح الجهاز على الإنترنت برابطٍ ثابت https://<الجهاز>.<شبكتك>.ts.net (مجاني بلا نطاق)،
     وServe (private) لأجهزتك المسجّلة في Tailscale وحدها. الإعداد يبقى في Tailscale نفسه (--bg) بعد إعادة التشغيل،
     فالأمر يُعاد عند كل تشغيل بلا ضرر"""
-    CHECK_EVERY = 60
+    CHECK_EVERY = 15                  # (2.07) Tailscale يُراجع كل ١٥ ثانية
     CONFIGURE_TIMEOUT = 45            # بلا نتيجة ولا رابط تفعيل خلال المهلة: يُوقف الأمر ويُعاد
     ENABLE_WAIT = 900                 # (1.96.2) ظهر رابط التفعيل: الأمر يبقى ينتظر Enable في الصفحة فيكتمل وحده
     LOGIN_STATES = ("NeedsLogin", "NoState", "NeedsMachineAuth")
@@ -5692,6 +6285,7 @@ class LiveTailscale(LiveRelay):
     def __init__(self, exe, port, private=False):
         super().__init__(exe, port)
         self.private = bool(private)
+        self.reroute_ev = threading.Event()
         self.host, self.account = None, ""          # عنوان الجهاز في Tailscale وحسابه — يُعرفان قبل جاهزية Funnel
 
     def enable_text(self, url):
@@ -5754,7 +6348,11 @@ class LiveTailscale(LiveRelay):
 
     def _run(self):
         configured, tries = False, 0
+        self.reroute_ev = getattr(self, "reroute_ev", None) or threading.Event()
         while not self._stop.is_set():
+            if self.reroute_ev.is_set():
+                self.reroute_ev.clear()
+                configured = False                      # (2.07) الحارس: يُعاد التوجيه في مكانه (funnel --bg) بلا reset
             st = self.status()
             backend = (st or {}).get("BackendState")
             wait = self.CHECK_EVERY
@@ -5795,6 +6393,137 @@ class LiveTailscale(LiveRelay):
                 else:
                     self.url, self.state = f"https://{dns}", "ready"
             self._stop.wait(wait)
+
+
+LIVE_GUARD_LOG = "link_guard.log"
+
+
+def live_mark_probe(url, timeout=4.0):
+    """(خيط خلفي) طلبٌ صغير مباشر (بلا وسيط الشبكة): (رمز الرد، هل يحمل علامة البرنامج X-MW بأي حالة حروف)
+    — Tailscale (Go) يمرّر الرأس باسم «X-Mw»"""
+    import urllib.request
+    import urllib.error
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(urllib.request.Request(url, headers={"User-Agent": "JadeiteGuard"}), timeout=timeout) as r:
+            return int(r.status), any(str(k).lower() == "x-mw" for k in r.headers.keys())
+    except urllib.error.HTTPError as e:
+        return int(e.code), any(str(k).lower() == "x-mw" for k in (e.headers or {}).keys())
+    except Exception:
+        return 0, False
+
+
+class LiveGuard:
+    """(2.07) حارس الطريق لحظةً بلحظة — خيطٌ خلفي بطبقاتٍ بحسب كلفتها، يُصلح ما انقطع وحده ويسجّله:
+      كل 5 ثوانٍ: البرنامج يردّ على 127.0.0.1 بعلامته (ثلاثة ردودٍ فاشلة ← يُعاد الخادم على المنفذ نفسه)؛
+      كل 15 ثانية: Tailscale متصلٌ وموجّهٌ إلى منفذ البرنامج (موقوف ← يُعاد وصله مرةً كل 10 دقائق؛ توجيهٌ غائب ← يُعاد)؛
+      كل 30 ثانية: الاسم الثابت نفسه يفتح البرنامج (ردّان بلا علامته ← إعادة توجيه في مكانها، مرةً كل 5 دقائق على الأكثر)"""
+    LOCAL_EVERY, TS_EVERY, PUBLIC_EVERY = 5, 15, 30
+    LOCAL_FAILS, PUBLIC_FAILS = 3, 2
+    REROUTE_GAP, UP_GAP = 300, 600
+
+    def __init__(self, get_port, get_relay, log_dir=None, probe=None, run=None):
+        self.get_port, self.get_relay = get_port, get_relay
+        import collections
+        self.probe, self.run = probe or live_mark_probe, run or live_run_capture
+        self.ok, self.why, self.since = None, "", time.time()
+        self.events = collections.deque(maxlen=40)
+        self.need_restart = False
+        self.fails = {"local": 0, "public": 0}
+        self.at = {"ts": 0.0, "public": 0.0, "reroute": 0.0, "up": 0.0}
+        self.log_path = os.path.join(log_dir or APP_DATA_DIR, "logs", LIVE_GUARD_LOG)
+        self._stop = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self._loop, name="JadeiteLinkGuard", daemon=True).start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+
+    def _loop(self):
+        while not self._stop.wait(self.LOCAL_EVERY):
+            try:
+                self.check()
+            except Exception as e:
+                self.note(f"تعذّر فحص الرابط: {e}")
+
+    def note(self, text):
+        now = time.time()
+        self.events.append((now, text))
+        try:
+            os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
+            with open(self.log_path, "a", encoding="utf-8") as f:
+                f.write(f"{datetime.datetime.fromtimestamp(now):%Y-%m-%d %H:%M:%S}  {text}\n")
+        except OSError:
+            pass
+
+    def set_state(self, ok, why=""):
+        if ok != self.ok or why != self.why:
+            if ok and self.ok is False:
+                self.note(f"✔ عاد الرابط بعد {int(time.time() - self.since)} ثانية")
+            elif not ok:
+                self.note(f"✘ منقطع: {why}")
+            self.ok, self.why, self.since = ok, why, time.time()
+
+    def serve_ok(self, relay, port):
+        code, out = self.run([relay.exe, "serve", "status", "--json"], timeout=15)
+        if code not in (0,) or not out or "{" not in out:
+            return True                                   # لا نعرف: لا نتصرف (بلا تذبذب)
+        return f":{port}" in out
+
+    def reroute(self, relay, why, now):
+        if now - self.at["reroute"] < self.REROUTE_GAP:
+            return
+        self.at["reroute"] = now
+        ev = getattr(relay, "reroute_ev", None)
+        if ev is not None:
+            ev.set()
+            self.note(f"↻ إعادة التوجيه: {why}")
+
+    def check(self, now=None):
+        now = time.time() if now is None else now
+        port = self.get_port()
+        if not port:
+            self.need_restart = True
+            return self.set_state(False, "خادم الرابط متوقف — يُعاد تشغيله")
+        _st, mark = self.probe(f"http://127.0.0.1:{port}/sw.js", 3.0)
+        if not mark:
+            self.fails["local"] += 1
+            if self.fails["local"] >= self.LOCAL_FAILS:
+                self.fails["local"], self.need_restart = 0, True
+                self.note("خادمٌ عالق (ثلاثة ردودٍ فاشلة) ← يُغلق ويُفتح على المنفذ نفسه")
+            return self.set_state(False, "البرنامج لا يردّ على الرابط على هذا الجهاز")
+        self.fails["local"] = 0
+        relay = self.get_relay()
+        if relay is None or not hasattr(relay, "reroute_ev"):
+            return self.set_state(True)
+        if now - self.at["ts"] >= self.TS_EVERY:
+            self.at["ts"] = now
+            backend = (relay.status() or {}).get("BackendState")
+            if backend == "Stopped" and now - self.at["up"] >= self.UP_GAP:
+                self.at["up"] = now
+                self.run([relay.exe, "up"], timeout=30)
+                self.note("Tailscale كان موقوفاً بزرّ «قطع» ← أُعيد وصله")
+            if backend in relay.LOGIN_STATES:
+                return self.set_state(False, "Tailscale يحتاج تسجيل الدخول على جهاز المصنع"
+                                      + (f" — {relay.action_url}" if getattr(relay, "action_url", "") else ""))
+            if backend != "Running":
+                return self.set_state(False, "Tailscale غير متصل على جهاز المصنع")
+            if relay.state == "ready" and not self.serve_ok(relay, port):
+                self.reroute(relay, "التوجيه لا يشير إلى منفذ البرنامج", now)
+        if relay.url and relay.state == "ready" and now - self.at["public"] >= self.PUBLIC_EVERY:
+            self.at["public"] = now
+            code, mark = self.probe(relay.url.rstrip("/") + "/sw.js", 8.0)
+            if mark:
+                self.fails["public"] = 0
+            else:
+                self.fails["public"] += 1
+                if self.fails["public"] >= self.PUBLIC_FAILS:
+                    self.fails["public"] = 0
+                    self.reroute(relay, f"الاسم الثابت يردّ بلا علامة البرنامج ({code or 'لا رد'})", now)
+                    return self.set_state(False, f"الوسيط يردّ بدل البرنامج ({code or 'لا رد'}) — يُصلح وحده")
+        return self.set_state(True)
 
 
 class LiveCloudflare(LiveRelay):
@@ -9740,6 +10469,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         """سطر في سجل التغييرات — لا يوقف الحفظ أبداً إن تعذّر (قاعدة قديمة: يُنشأ الجدول ويُعاد مرة)"""
         try:
             inv = inv or {}
+            if self.__dict__.get("_live_txn_active"):
+                detail = f"{detail} · {self.LIVE_USER}" if detail else self.LIVE_USER   # (2.07) المستخدم: رابط المدير
             values = (datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), action, inv.get("رقم الفاتورة"),
                       period if period is not None else (self.inv_period(inv) if inv else ""),
                       getattr(self, "current_display_month", "") or "", inv.get("الاسم", "") or "",
@@ -26893,6 +27624,11 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if st.get("account"):
             parts.append(f"حساب Tailscale: {st['account']}")
         parts.append("💤 الجهاز طبيعي (ينام كعادته) — والجوال يعرض محفوظاته حين ينام")
+        guard = (self.__dict__.get("_live") or {}).get("guard")
+        if guard is not None:
+            parts.append("🔗 رابط المدير يعمل" if guard.ok is not False else f"⛔ منقطع: {guard.why}")
+            for ts, text in list(guard.events)[-5:]:
+                parts.append(f"🛡️ {datetime.datetime.fromtimestamp(ts):%H:%M:%S} {text}")
         slept = st.get("slept")
         if slept and time.time() - slept[1] < 86400:
             parts.append(f"⚠️ نام الجهاز {datetime.datetime.fromtimestamp(slept[0]):%H:%M}–"
@@ -26958,6 +27694,11 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             server = LiveViewServer(None, pending, verifier=self.live_stored_hash() or None)
         else:
             server = LiveViewServer(self.live_token(), pending)
+        server.secret = live_device_secret()              # (2.07) سرّ الجهاز الثابت، وبصمة رمز الدخول إن وُضع
+        server.pin = str(load_ui_prefs().get(LIVE_PIN_PREF) or "")
+        server.panel_pin = str(load_ui_prefs().get(LIVE_PANEL_PIN_PREF) or "")
+        server.locked = frozenset(self.live_locked_panels())
+        server.allow_post = load_ui_prefs().get(LIVE_ALLOW_POST_PREF, True) is not False
         try:
             server.start(LIVE_PORT)
         except OSError as e:
@@ -26970,6 +27711,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                       "tick_at": time.time(),
                       "auto_check_at": time.time() - self.LIVE_AUTO_CHECK_SECS + self.LIVE_AUTO_FIRST_SECS}
         self.live_awake_apply(None)                       # (2.06) الجهاز طبيعي: لا طلب طاقة ولا منع نوم
+        self._live["guard"] = LiveGuard(lambda: getattr((self.__dict__.get("_live") or {}).get("server"), "port", None),
+                                        lambda: (self.__dict__.get("_live") or {}).get("relay")).start()
         self.live_start_relay()
         save_ui_pref(LIVE_ENABLED_PREF, True)
         self.live_sync_async()
@@ -27007,6 +27750,33 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self.update_live_button()
         return relay
 
+    def live_restart_server(self):
+        """(2.07) الحارس وجد الخادم عالقاً: يُغلق ويُفتح على المنفذ نفسه بالمفتاح والرموز نفسها (لا تغيير في الرابط)"""
+        live = self.__dict__.get("_live")
+        old = (live or {}).get("server")
+        if not live or old is None:
+            return False
+        try:
+            old.stop()
+        except Exception:
+            pass
+        new = LiveViewServer(old.token, live["pending"], verifier=old.verifier)
+        new.secret, new.pin, new.panel_pin, new.locked = old.secret, old.pin, old.panel_pin, old.locked
+        new.allow_post = old.allow_post
+        for _ in range(3):
+            try:
+                new.start(old.port or LIVE_PORT)
+                break
+            except OSError:
+                time.sleep(0.4)
+        else:
+            return False
+        live["server"] = new
+        live["sig_at"] = 0
+        if live.get("guard") is not None:
+            live["guard"].note(f"✔ أُعيد خادم الرابط على المنفذ {new.port}")
+        return True
+
     def stop_live_view(self, user=True):
         """يوقف الخادم والوسيط — وبطلب المستخدم لا يعود مع البرنامج. لا يُوقف من الجهاز ما دام المدير ثبّته"""
         if user and self.live_pinned():
@@ -27018,7 +27788,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if user:
             self.live_report_state("أوقف المستخدم الرابط على جهاز المصنع")
         live = self.__dict__.pop("_live", None) or {}
-        for part in ("relay", "server"):
+        for part in ("guard", "relay", "server"):
             obj = live.get(part)
             if obj is not None:
                 try:
@@ -27059,6 +27829,11 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             live["synced_at"] = 0
             live["auto_check_at"] = 0                     # (2.00) وفحصٌ تلقائي فور الاستيقاظ
             self.live_start_relay()
+        guard = live.get("guard")
+        if guard is not None and guard.need_restart:
+            guard.need_restart = False
+            self.live_restart_server()
+            live = self.__dict__.get("_live") or live
         pending = live["pending"]
         posted = False
         for _ in range(4):
@@ -27595,9 +28370,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if btn is None:
             return
         state = self.live_state()
+        guard = (self.__dict__.get("_live") or {}).get("guard")
         try:
-            if state["link"]:
-                btn.configure(text="🟢 مباشر", text_color=(UI["success"], "#7EE2B8"))
+            if guard is not None and guard.ok is False:
+                btn.configure(text="🔴 مباشر · منقطع", text_color=(UI["danger"], "#F08A8F"))
+            elif state["link"]:
+                btn.configure(text="🟢 مباشر · 🔗 يعمل", text_color=(UI["success"], "#7EE2B8"))
             elif state["running"]:
                 btn.configure(text="🟡 مباشر", text_color=(UI["ink"], "#F0CF6A"))
             else:
@@ -27760,6 +28538,16 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                       command=lambda: show_live_guide(win), **BUTTON_STYLES["secondary"]).pack(side="right", padx=4)
         btn_renew = ctk.CTkButton(btns, text="🔄 مفتاح جديد", font=(UI_FONT, 14, "bold"), width=130, height=40,
                                   command=renew, **BUTTON_STYLES["secondary"])
+        allow_post = tk.BooleanVar(value=load_ui_prefs().get(LIVE_ALLOW_POST_PREF, True) is not False)
+
+        def set_allow_post():
+            # (2.07) مفتاح «السماح بالتسجيل من الرابط»: مقفلٌ ← العمليات من الجوال تنتظر عليه حتى يُفتح (لا تُرفض)
+            save_ui_pref(LIVE_ALLOW_POST_PREF, bool(allow_post.get()))
+            srv = (self.__dict__.get("_live") or {}).get("server")
+            if srv is not None:
+                srv.allow_post = bool(allow_post.get())
+        ctk.CTkCheckBox(btns, text="السماح بالتسجيل من الرابط", variable=allow_post, command=set_allow_post,
+                        font=(UI_FONT, 13)).pack(side="left", padx=6)
         if not admin_mode:
             ctk.CTkButton(btns, text="📋 نسخ الرابط", font=(UI_FONT, 14, "bold"), width=130, height=40,
                           command=copy_link, **BUTTON_STYLES["secondary"]).pack(side="right", padx=4)
@@ -27881,10 +28669,17 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             return self.live_json({"sig": self.live_data_sig(), "t": datetime.datetime.now().strftime("%H:%M")})
         if view == "manifest":                             # كل الصفحات وبصماتها — الجوال ينزّل ما تغيّر وحده
             return self.live_json(self.live_manifest())
+        if view == "_list":                                # (2.07) «/offline/list»: كل صفحة ببصمتها وأقل مدة بين تحديثين
+            return self.live_json(self.live_offline_list(params))
         if view == "data":                                 # بيانات الكشوف للجوال (يحسب بها والجهاز مطفأ)
             return self.live_json(self.live_data_bundle(str(params.get("p") or "")))
         status, html = self.live_page(params)
-        return {"status": status, "html": html}
+        headers = [("X-MW-V", self.live_data_sig())]
+        if view in self.LIVE_NO_OFFLINE:
+            headers.append(("X-MW-Offline", "no"))       # (2.07) لا تُحفظ على الجوال: الرموز والأقفال والنسخة
+        return {"status": status, "html": html, "headers": headers}
+
+    LIVE_NO_OFFLINE = ("control", "backup", "locks")
 
     # ══ (2.05) الجوال يحفظ كل شيء: البصمة، وقائمة الصفحات ببصماتها، وبيانات الكشوف ══
     LIVE_PREFETCH_DETAIL = 10 ** 6    # (2.06) كل الفترات بكل صفحاتها الفرعية (الأقسام والعمال وأنواع المبيعات)
@@ -27902,7 +28697,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         cats = self.__dict__.get("categories") or {}
         parts = (len(self.invoices), getattr(self, "invoice_counter", 0), self.__dict__.get("_inv_version", 0),
                  self.__dict__.get("_inv_edits", 0), id(self.invoices), sorted((k, len(v)) for k, v in cats.items()),
-                 sorted(self.locked_periods()), self.current_display_month, APP_VERSION)
+                 sorted(self.locked_periods()), self.current_display_month, APP_VERSION,
+                 datetime.date.today().isoformat(), self.__dict__.get("_live_lock_ver", 0))
         return hashlib.sha1(repr(parts).encode("utf-8")).hexdigest()[:16]
 
     def live_period_fps(self):
@@ -27926,6 +28722,72 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             out[period] = acc.hexdigest()[:12]
         self._live_pfp = (sig, out)
         return out
+
+    # (2.07) أقلّ مدة (ثوانٍ) بين تحديثين لكل صفحة على الجوال — والصفحة لا تُنزَّل إلا إن تغيّرت بصمتها
+    LIVE_OFFLINE_R = {"home": 10, "factory": 20, "data_meta": 30, "data": 60, "cur": 60, "old": 600, "detail": 120,
+                      "form": 600, "recent": 60, "book": 3600, "edit": 600}
+    LIVE_EDIT_PAGES = 150
+
+    def live_own_fps(self):
+        """بصمة حركات كل فترة وحدها (لبيانات الكشوف: تعديلٌ في ديسمبر لا يعيد تنزيل بيانات نوفمبر)"""
+        sig = self.live_data_sig()
+        cached = self.__dict__.get("_live_own")
+        if cached and cached[0] == sig:
+            return cached[1]
+        per = {}
+        for inv in self.invoices.values():
+            per.setdefault(self.inv_period(inv), hashlib.sha1()).update(repr(tuple(
+                inv.get(k) for k in ("رقم الفاتورة", "التاريخ", "الاسم", "النوع", "الوزن", "settled_status", "set_number",
+                                     "row_number", "البيان"))).encode("utf-8"))
+        names = hashlib.sha1(repr(sorted((k, tuple(v)) for k, v in self.categories.items())).encode("utf-8")).hexdigest()[:6]
+        out = {p: h.hexdigest()[:12] + names for p, h in per.items()}
+        self._live_own = (sig, out)
+        return out
+
+    def live_offline_list(self, params):
+        """(2.07) قائمة الحفظ: {v بصمة البيانات، a الإصدار، pages: [{u الرابط، f بصمته، r أقل مدة}]} — الأهم أولاً"""
+        from urllib.parse import quote
+        base = f"/m/{quote(str(params.get('k') or ''), safe='')}/"
+        man, cur, own = self.live_manifest(), self.current_display_month, self.live_own_fps()
+        R = self.LIVE_OFFLINE_R
+        pages, seen = [], set()
+
+        def add(qs, fp, r):
+            if qs in seen:
+                return
+            seen.add(qs)
+            pages.append({"u": base + ("?" + qs if qs else ""), "f": f"{LIVE_OFFLINE_LAYOUT}.{fp}", "r": r})
+        for qs, fp in man["data"]:
+            p = qs.rsplit("p=", 1)[-1]
+            add(qs, own.get(p, fp) if p != "_meta" else fp, R["data_meta"] if p == "_meta" else R["data"])
+        order = []
+        for qs, fp in man["pages"]:
+            v = (re.search(r"(?:^|&)v=([^&]+)", qs) or [None, ""])[1]
+            if qs.startswith("p=") and "v=" not in qs:
+                r, w = R["home"], 0
+            elif v == "factory":
+                r, w = R["factory"], 1
+            elif v == "book":
+                r, w = R["book"], 2
+            elif v in ("add",):
+                r, w = R["form"], 5
+            elif v == "recent":
+                r, w = R["recent"], 4
+            elif f"p={cur}" in qs or "p=" not in qs:
+                r, w = (R["detail"] if "&c=" in qs else R["cur"]), 3
+            else:
+                r, w = (R["old"]), 6
+            order.append((w, len(order), qs, fp, r))
+        for _w, _i, qs, fp, r in sorted(order):
+            add(qs, fp, r)
+        # صفحات تعديل آخر المستندات (تُعدَّل والجهاز مطفأ فتُرسل حين يعود)
+        recent = sorted(self.invoices.values(), key=lambda x: x.get("رقم الفاتورة", 0) or 0)[-self.LIVE_EDIT_PAGES:]
+        for inv in reversed(recent):
+            fp = hashlib.sha1(repr(tuple(inv.get(k) for k in ("التاريخ", "الاسم", "النوع", "الوزن", "settled_status",
+                                                               "set_number", "row_number", "البيان"))).encode(
+                "utf-8")).hexdigest()[:12]
+            add(f"v=recent&id={inv.get('رقم الفاتورة')}", fp, R["edit"])
+        return {"v": self.live_data_sig(), "a": APP_VERSION, "layout": LIVE_OFFLINE_LAYOUT, "pages": pages}
 
     def live_detail_pages(self, period):
         """صفحات الفترة الفرعية: كل قسمٍ في مراحل التصنيع (وكل عاملٍ في المصنعين والمركبين، وكل عملية كاستنج)،
@@ -28011,7 +28873,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                                                f" · {inv.get('set_number')}" if inv.get("set_number") else ""))
                     rows.append({"رقم الفاتورة": inv.get("رقم الفاتورة"), "التاريخ": inv.get("التاريخ", ""), "الاسم": name,
                                  "مدين": w if t in adds else 0.0, "دائن": w if t in subs else 0.0,
-                                 "البيان": f"{t}{tail}", "period": self.inv_period(inv)})
+                                 "البيان": tail.lstrip(" ·"), "النوع": t, "period": self.inv_period(inv)})
                 if rows and name not in out:
                     out[name] = (True, rows, 1)
         self._live_ledger = (sig, out)
@@ -28048,24 +28910,114 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         for name, (_debit, rows, _w) in ledger.items():
             rr = [[r.get("رقم الفاتورة"), str(r.get("التاريخ", ""))[:16], round(float(r.get("مدين") or 0), 3),
                    round(float(r.get("دائن") or 0), 3), str(r.get("البيان") or "")[:90],
-                   "" if r.get("الاسم") == name else str(r.get("الاسم") or "")]
+                   "" if r.get("الاسم") == name else str(r.get("الاسم") or ""),
+                   str(r.get("النوع") or (self.invoices.get(r.get("رقم الفاتورة")) or {}).get("النوع") or "")]
                   for r in rows if r.get("period") == period and not r.get("is_opening")]
             if rr:
                 acc[name] = rr
         return {"p": period, "a": acc}
 
+    # (2.07) الرقم الفريد في جدول web_nonces داخل معاملة الترحيل نفسها (live_txn) — و live_ops (2.05) يُقرأ كما هو
+    WEB_NONCES_SQL = ("CREATE TABLE IF NOT EXISTS web_nonces (nonce TEXT PRIMARY KEY, ts TEXT, user TEXT, ids TEXT, "
+                      "result TEXT)")
+    LIVE_USER = "رابط المدير"
+
     def live_op_result(self, uid):
-        """(2.05) نتيجة عمليةٍ وصلت برقمها الفريد من قبل — أو None (لم تصل)"""
+        """نتيجة عمليةٍ سُجّلت برقمها الفريد من قبل — أو None (لم تُسجَّل)"""
         if getattr(self, "view_only", False) or not uid:
             return None
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                conn.execute(self.LIVE_OPS_SQL)
-                row = conn.execute("SELECT result FROM live_ops WHERE uid = ?", (uid,)).fetchone()
+            with contextlib.closing(sqlite3.connect(self.db_path, timeout=30)) as conn:
+                conn.execute(self.WEB_NONCES_SQL)
+                row = conn.execute("SELECT result FROM web_nonces WHERE nonce = ?", (uid,)).fetchone()
+                if row is None:
+                    conn.execute(self.LIVE_OPS_SQL)
+                    row = conn.execute("SELECT result FROM live_ops WHERE uid = ? AND ok = 1", (uid,)).fetchone()
+                conn.commit()
             return json.loads(row[0]) if row else None
         except (sqlite3.Error, ValueError, TypeError) as e:
             log_cloud_error("تعذّر قراءة عمليات الرابط", e)
             return None
+
+    @contextlib.contextmanager
+    def live_txn(self, uid):
+        """(2.07) العملية كلها في معاملةٍ ذرّية واحدة: كل كتابات دوالّ البرنامج نفسها (على خيط الواجهة وهذه القاعدة) تمرّ
+        باتصالٍ واحد، ويُحفظ الرقم الفريد فيها — تُحفظ كلها معاً (state["commit"] = النتيجة) أو لا شيء، والذاكرة تعود
+        كالقاعدة إن أُلغيت"""
+        state = {"failed": False, "commit": None}
+        real = sqlite3.connect(self.db_path, timeout=30, isolation_level=None)
+        real.execute("BEGIN IMMEDIATE")
+        base = real.total_changes
+        real_connect, tid, target = sqlite3.connect, threading.get_ident(), os.path.abspath(self.db_path)
+
+        def connect(database, *a, **k):
+            if threading.get_ident() == tid and isinstance(database, (str, os.PathLike)) \
+                    and os.path.abspath(str(database)) == target:
+                return _LiveTxnConn(real, state)
+            return real_connect(database, *a, **k)
+        sqlite3.connect = connect
+        done = False
+        try:
+            yield state
+            result = state.get("commit")
+            if result is not None and result.get("ok") and not state["failed"]:
+                ids = list(result.get("ids") or [])
+                keep = {"ok": True, "lines": [str(x) for x in (result.get("lines") or [])][:12], "ids": ids,
+                        "user": self.LIVE_USER}
+                real.execute(self.WEB_NONCES_SQL)
+                real.execute("INSERT INTO web_nonces (nonce, ts, user, ids, result) VALUES (?, ?, ?, ?, ?)",
+                             (uid, datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), self.LIVE_USER,
+                              json.dumps(ids, default=str), json.dumps(keep, ensure_ascii=False, default=str)))
+                real.execute("COMMIT")
+                done = True
+        finally:
+            sqlite3.connect = real_connect
+            wrote = real.total_changes != base
+            if not done:
+                try:
+                    real.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            real.close()
+            if not done and wrote:
+                # أُلغيت بعد أن كتبت: الذاكرة تعود كما في القاعدة (لا أثر لنصف عملية)
+                try:
+                    self.load_data_from_db()
+                    self.recalculate_all()
+                except Exception as e:
+                    log_cloud_error("تعذّر إعادة الذاكرة بعد إلغاء عملية الرابط", e)
+
+    _LIVE_BAD_NUM = re.compile(r"\s*[-+]?(inf(inity)?|nan)\s*", re.I)
+
+    def live_bad_numbers(self, params):
+        """(2.07) تحققٌ صارم قبل أي ترحيل: لا ما لا نهاية ولا NaN في أي خانة، وخانات الأرقام في نماذج الإضافة (وأسطر البيع)
+        أرقامٌ موجبة — يرجع اسم الخانة المرفوضة أو ""
+        """
+        import math
+        for k, v in params.items():
+            if isinstance(v, str) and self._LIVE_BAD_NUM.fullmatch(v):
+                return k
+        if params.get("a") != "add":
+            return ""
+        try:
+            spec = self.live_form(str(params.get("f") or ""), params) or {}
+        except Exception:
+            return ""
+        nums = [(name, label) for name, label, kind, _o, _d in spec.get("fields") or () if kind == "num"]
+        for i, (label, key) in enumerate(spec.get("rows") or ()):
+            if key not in ("set_number", "البيان", "row_number"):
+                nums += [(n, label) for n in params if re.fullmatch(rf"r\d+_{i}", n)]
+        for name, label in nums:
+            raw = str(params.get(name) or "").strip().replace(",", "")
+            if not raw:
+                continue
+            try:
+                x = float(raw)
+            except ValueError:
+                return label
+            if not math.isfinite(x) or x < 0:
+                return label
+        return ""
 
     def live_op_save(self, uid, result):
         """الرقم الفريد يُحفظ مع نتيجة العملية وأرقام حركاتها — فلا تُسجَّل مرتين أبداً (ولو أُعيد إرسالها بعد انقطاع)"""
@@ -28613,18 +29565,37 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             handler = {"add": self.live_do_add, "move_save": self.live_do_move, "control": self.live_do_control,
                        "any_del": self.live_do_any_delete, "inb_save": self.live_do_inbound, "je_save": self.live_do_journal,
                        "rec_save": self.live_do_recovery, "mach_save": self.live_do_machine, "sale_save": self.live_do_sale_edit,
+                       "locks": self.live_do_locks,
                        "move_del": lambda prm: self.live_do_move(prm, delete=True)}.get(action)
             self.__dict__.pop("_live_last_touched", None)
+            bad = self.live_bad_numbers(params)
             try:
-                result = handler(params) if handler else {"ok": False, "lines": ["طلب غير معروف"]}
+                if bad:
+                    result = {"ok": False, "lines": [f"✘ رقمٌ غير صالح في «{bad}» — لا نصّ ولا سالب ولا ما لا نهاية"]}
+                elif not handler:
+                    result = {"ok": False, "lines": ["طلب غير معروف"]}
+                elif action == "locks" or getattr(self, "view_only", False):
+                    result = handler(params)               # تفضيلات الجهاز لا القاعدة
+                else:
+                    self._live_txn_active = True
+                    try:
+                        with self.live_txn(nonce) as txn:
+                            result = handler(params)
+                            if txn["failed"] and result.get("ok"):
+                                result = {"ok": False, "lines": ["✘ تعذّر الحفظ — لم يُسجَّل شيء"]}
+                            txn["commit"] = result
+                    finally:
+                        self._live_txn_active = False
             except Exception as e:
                 log_cloud_error("تعذّر تنفيذ عملية الرابط المباشر", e)
-                result = {"ok": False, "lines": [f"تعذّر التنفيذ: {e}"]}
+                result = {"ok": False, "lines": [f"تعذّر التنفيذ — لم يُسجَّل شيء: {e}"]}
             if not result.get("ok"):
-                result["values"] = {k: v for k, v in params.items() if k not in ("k", "n", "a")}
+                # المرفوضة لا يُحفظ رقمها: تُصحَّح وتُرسل من جديد
+                if nonce in nonces:
+                    nonces.remove(nonce)
+                result["values"] = {k: v for k, v in params.items() if k not in ("k", "n", "a", "_cs")}
             if self.__dict__.pop("_live_last_touched", None) and result.get("ok"):
                 self.live_device_notice(result)
-            self.live_op_save(nonce, result)
         if str(params.get("_q") or "") == "1":
             # إرسالٌ من «محفوظات الجوال» (حُفظت والجهاز مطفأ): النتيجة نفسها بلا تحويل
             return self.live_json({"ok": bool(result.get("ok")), "dup": bool(result.get("dup")), "uid": nonce,
@@ -28725,32 +29696,80 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     # (2.05) «📒 الكشوف»: يحسبها الجوال نفسه من البيانات المحفوظة عليه — كشف أي اسمٍ في أي فترة (رصيد أول المدة ثم كل سطرٍ
     # برصيده)، والبحث في الأسماء وأرقام التشغيل (المصنّع، وخرج مبيعات؟) — يعمل والجهاز مطفأ
     LIVE_BOOK_JS = r"""(function(){'use strict';
-var P=new URLSearchParams(location.search),K=P.get('k'),Q=document.getElementById('bk-q'),
-L=document.getElementById('bk-list'),O=document.getElementById('bk-out'),meta=null,mem={};
-function u(p){return '/?k='+encodeURIComponent(K)+'&v=data&p='+encodeURIComponent(p)}
+var P=new URLSearchParams(location.search),M=location.pathname.match(/^\/m\/([^\/]+)\//),K=M?decodeURIComponent(M[1]):P.get('k'),
+B='/m/'+encodeURIComponent(K)+'/',Q=document.getElementById('bk-q'),L=document.getElementById('bk-list'),
+O=document.getElementById('bk-out'),meta=null,mem={},cur=null,MAXR=1000;
+function u(p){return B+'?v=data&p='+encodeURIComponent(p)}
 async function J(p){if(mem[p])return mem[p];var r=await fetch(u(p));if(!r.ok)throw 0;return mem[p]=await r.json()}
 function E(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
-function N(x){var v=Math.round((x||0)*100)/100;return '<span class="'+(v<0?'neg':'')+'">'+v.toFixed(2)+'</span>'}
-function pick(t){L.innerHTML='';if(!meta||!t)return;var out=[];
-meta.names.forEach(function(n){if(n[0].indexOf(t)>=0)out.push(['n',n[0]])});
-Object.keys(meta.sets).forEach(function(s){if(s.indexOf(t)>=0)out.push(['s',s])});
+function R(x){return Math.round((x||0)*100)/100}
+function N(x){var v=R(x);return '<span class="'+(v<0?'neg':'')+'">'+v.toFixed(2)+'</span>'}
+function nz(s){return String(s==null?'':s).replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/ـ/g,'').toLowerCase()}
+function ymd(d){var m=d.getMonth()+1,x=d.getDate();return d.getFullYear()+'-'+(m<10?'0':'')+m+'-'+(x<10?'0':'')+x}
+function range(k,f,t){var d=new Date();d.setHours(12,0,0,0);var y=d.getFullYear(),m=d.getMonth();
+if(k==='today')return [ymd(d),ymd(d)];
+if(k==='yest'){d.setDate(d.getDate()-1);return [ymd(d),ymd(d)]}
+if(k==='week'){var s=new Date(d);s.setDate(d.getDate()-((d.getDay()+1)%7));return [ymd(s),ymd(d)]}
+if(k==='month')return [ymd(new Date(y,m,1,12)),ymd(d)];
+if(k==='lmonth')return [ymd(new Date(y,m-1,1,12)),ymd(new Date(y,m,0,12))];
+if(k==='year')return [y+'-01-01',ymd(d)];
+if(k==='range')return [f||'0000-00-00',t||'9999-99-99'];return null}
+var KINDS=[['all','كل الحركة'],['today','اليوم'],['yest','أمس'],['week','الأسبوع'],['month','الشهر'],['lmonth','الشهر الماضي'],
+['year','السنة'],['range','من / إلى']];
+function pick(t){L.innerHTML='';if(!meta||!t)return;var q=nz(t),out=[];
+meta.names.forEach(function(n){var x=nz(n[0]);if(x.indexOf(q)>=0)out.push([x.indexOf(q)===0||x.indexOf(' '+q)>=0?0:1,'n',n[0]])});
+Object.keys(meta.sets).forEach(function(s){if(nz(s).indexOf(q)>=0)out.push([nz(s).indexOf(q)===0?0:1,'s',s])});
+out.sort(function(a,b){return a[0]-b[0]});
 out.slice(0,40).forEach(function(x){var a=document.createElement('a');a.href='#';
-a.textContent=(x[0]==='s'?'🔢 ':'👤 ')+x[1];a.onclick=function(e){e.preventDefault();L.innerHTML='';
-x[0]==='s'?set(x[1]):book(x[1])};L.appendChild(a)})}
-async function book(name,period){var d=meta.names.filter(function(n){return n[0]===name})[0],deb=d&&d[1],wk=d&&d[2];
-var ps=meta.periods.slice().sort(),sel=period||meta.cur;if(ps.indexOf(sel)<0)sel=ps[ps.length-1];
-O.innerHTML='<div class="note">⏳</div>';var open=0,rows=[];
-for(var i=0;i<ps.length&&ps[i]<=sel;i++){var b;try{b=await J(ps[i])}catch(e){continue}
-(b.a[name]||[]).forEach(function(r){var v=deb?(r[2]-r[3]):(r[3]-r[2]);if(ps[i]<sel){if(!wk)open+=v}else rows.push([r,v])})}
-var opts=meta.periods.map(function(p){return '<option'+(p===sel?' selected':'')+'>'+E(p)+'</option>'}).join('');
-var h='<div class="bar"><b>👤 '+E(name)+'</b><select id="bk-p">'+opts+'</select></div>'
-+'<div class="wrap"><table><thead><tr><th>التاريخ</th><th>مدين</th><th>دائن</th><th>الرصيد</th><th>البيان</th></tr></thead><tbody>'
-+(wk?'':'<tr class="total"><td>رصيد أول المدة</td><td>-</td><td>-</td><td>'+N(open)+'</td><td>-</td></tr>'),run=open,md=0,dn=0;
-rows.forEach(function(x){var r=x[0];run+=x[1];md+=r[2];dn+=r[3];
-h+='<tr><td>'+E(r[1])+'</td><td>'+(r[2]?N(r[2]):'-')+'</td><td>'+(r[3]?N(r[3]):'-')+'</td><td>'+N(run)
-+'</td><td class="long">'+E(r[4]+(r[5]?' — '+r[5]:''))+'</td></tr>'});
-h+='<tr class="total"><td>'+(wk?'ذهب/باقي':'الرصيد')+'</td><td>'+N(md)+'</td><td>'+N(dn)+'</td><td>'+N(run)+'</td><td>-</td></tr></tbody></table></div>';
-O.innerHTML=h;document.getElementById('bk-p').onchange=function(){book(name,this.value)}}
+a.textContent=(x[1]==='s'?'🔢 ':'👤 ')+x[2];a.onclick=function(e){e.preventDefault();L.innerHTML='';
+x[1]==='s'?set(x[2]):book(x[2])};L.appendChild(a)})}
+async function rowsOf(name){var all=[],ps=meta.periods.slice().sort();
+for(var i=0;i<ps.length;i++){var b;try{b=await J(ps[i])}catch(e){continue}
+(b.a[name]||[]).forEach(function(r){all.push({id:r[0],d:r[1],md:r[2],dn:r[3],note:r[4],other:r[5],op:r[6]||'',p:ps[i]})})}
+all.sort(function(a,b){return a.d<b.d?-1:a.d>b.d?1:(a.id||0)-(b.id||0)});return all}
+async function book(name,st){var d=meta.names.filter(function(n){return n[0]===name})[0],deb=d&&d[1],wk=d&&d[2];
+O.innerHTML='<div class="note">⏳</div>';var all=await rowsOf(name);
+st=st||{s:wk?'p:'+meta.cur:'all',q:'',op:''};cur={name:name,st:st,all:all,deb:deb,wk:wk};draw()}
+function val(r){return cur.deb?(r.md-r.dn):(r.dn-r.md)}
+function draw(){var c=cur,st=c.st,all=c.all,inn=[],prev=0,rg=null,per=null;
+if(st.s.indexOf('p:')===0){per=st.s.slice(2);all.forEach(function(r){if(r.p===per)inn.push(r);else if(!c.wk&&r.p<per)prev+=val(r)})}
+else{rg=range(st.s,st.f,st.t);var ps={};all.forEach(function(r){var x=r.d.slice(0,10);
+if(!rg||(x>=rg[0]&&x<=rg[1])){inn.push(r);ps[r.p]=1}});
+all.forEach(function(r){if(rg&&r.d.slice(0,10)<rg[0]&&(!c.wk||ps[r.p]))prev+=val(r)})}
+var run=prev,ops={},rows=[];inn.forEach(function(r){run+=val(r);rows.push([r,run]);ops[r.op]=(ops[r.op]||0)+1});
+var q=nz(st.q),vis=rows.filter(function(x){var r=x[0];if(st.op&&r.op!==st.op)return false;
+return !q||nz([r.d,r.op,r.note,r.other,r.id,R(r.md),R(r.dn)].join(' ')).indexOf(q)>=0});
+var hidden=vis.length>MAXR?vis.length-MAXR:0,show=hidden?vis.slice(hidden):vis,sm=0,sd=0;
+vis.forEach(function(x){sm+=x[0].md;sd+=x[0].dn});
+var opts=KINDS.map(function(k){return '<option value="'+k[0]+'"'+(st.s===k[0]?' selected':'')+'>'+k[1]+'</option>'}).join('')
++'<optgroup label="فترات النظام">'+meta.periods.map(function(p){return '<option value="p:'+E(p)+'"'+(st.s==='p:'+p?' selected':'')+'>فترة '+E(p)+'</option>'}).join('')+'</optgroup>';
+var ol='<option value="">فرز: كل العمليات ('+inn.length+')</option>'+Object.keys(ops).sort().map(function(o){
+return '<option value="'+E(o)+'"'+(st.op===o?' selected':'')+'>'+E(o||'—')+' ('+ops[o]+')</option>'}).join('');
+var h='<div class="bar stmt"><b>👤 '+E(c.name)+'</b><select id="bk-s">'+opts+'</select>'
++(st.s==='range'?'<input type="date" id="bk-f" value="'+E(st.f||'')+'"><input type="date" id="bk-t" value="'+E(st.t||'')+'">':'')
++'<input type="search" id="bk-in" placeholder="🔎 بحث في الكشف" value="'+E(st.q)+'"><select id="bk-op">'+ol+'</select></div>'
++(hidden?'<div class="note">'+hidden+' حركة أقدم — تُرى باختيار فترة</div>':'')
++'<div class="sbox"><table class="stm"><thead><tr><th>التاريخ</th><th>العملية / الطرف</th><th>مدين</th><th>دائن</th><th>الرصيد</th>'
++'<th>البيان</th><th></th></tr></thead><tbody>'
++(c.wk&&per?'':'<tr class="prev"><td>—</td><td><b>رصيد سابق</b></td><td>-</td><td>-</td><td class="rb">'+N(prev)+'</td><td>-</td><td></td></tr>');
+show.forEach(function(x){var r=x[0],ed=r.id?B+'?v=recent&id='+encodeURIComponent(r.id):'';
+h+='<tr data-d="'+E(r.d)+'" data-b="'+R(x[1])+'"><td>'+E(r.d)+'</td><td class="pty"><b>'+E(r.op||r.other||'-')+'</b>'
++(r.op&&r.other?'<small>'+E(r.other)+'</small>':'')+'</td><td>'+(r.md?N(r.md):'-')+'</td><td>'+(r.dn?N(r.dn):'-')
++'</td><td class="rb">'+N(x[1])+'</td><td class="long">'+E(r.note||'')+'</td><td class="act">'
++(ed?'<a href="'+ed+'" title="تعديل">✎</a><a href="'+ed+'" title="حذف">🗑</a>':'')+'</td></tr>'});
+h+='</tbody></table></div><div class="summary"><div>المعروض '+vis.length+' حركة · مدين '+R(sm).toFixed(2)+' · دائن '
++R(sd).toFixed(2)+' · '+(c.wk?'ذهب/باقي ':'الرصيد ')+R(run).toFixed(2)+'</div></div>';
+O.innerHTML=h;
+document.getElementById('bk-s').onchange=function(){st.s=this.value;draw()};
+var f=document.getElementById('bk-f'),t=document.getElementById('bk-t');
+if(f)f.onchange=function(){st.f=this.value;draw()};if(t)t.onchange=function(){st.t=this.value;draw()};
+var si=document.getElementById('bk-in');si.oninput=function(){st.q=this.value;clearTimeout(si._t);si._t=setTimeout(function(){
+var pos=si.selectionStart;draw();var n=document.getElementById('bk-in');n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}},250)};
+document.getElementById('bk-op').onchange=function(){st.op=this.value;draw()};
+var box=O.querySelector('.sbox'),trs=O.querySelectorAll('tbody tr[data-d]'),last=trs[trs.length-1];
+Array.prototype.forEach.call(trs,function(tr){tr.onclick=function(){var o=O.querySelector('tr.sel');if(o)o.className='';tr.className='sel'}});
+if(last){last.className='sel';box.scrollTop=box.scrollHeight}
+try{var U=new URL(location.href);U.searchParams.set('n',c.name);history.replaceState(null,'',U.toString())}catch(e){}}
 function set(sn){var s=meta.sets[sn],m=s[0],sale=s[1];
 O.innerHTML='<div class="cards"><div class="card"><h3>🔢 '+E(sn)+'</h3>'
 +'<div class="row"><span>المصنّع</span><b>'+E(m||'-')+'</b></div>'
@@ -28793,8 +29812,7 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         esc = live_escape
         q = self.normalize_set_number(str(params.get("q") or ""))
         id_text = str(params.get("id") or "").strip()
-        out = ['<form class="frm search" method="get"><input type="hidden" name="k" value="'
-               f'{esc(params.get("k", ""))}"><input type="hidden" name="v" value="set">'
+        out = ['<form class="frm search" method="get"><input type="hidden" name="v" value="set">'
                f'<label><span>رقم التشغيل</span><input name="q" value="{esc(q)}" inputmode="numeric"></label>'
                f'<label><span>أو رقم الحركة</span><input name="id" value="{esc(id_text)}" inputmode="numeric"></label>'
                '<button>🔎 بحث</button></form>']
@@ -29608,7 +30626,89 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         out.append('<div class="cards"><div class="card"><h3>💾 نسخة احتياطية</h3>'
                    f'<a class="btn" href="{esc(self.live_url({"k": params.get("k")}, v="backup"))}">⬇️ تنزيل النسخة'
                    "</a></div></div>")
+        out.append(self.live_locks_html(params))
         return {"summary": ["⚙️ لوحة التحكم"], "blocks": [("html", "".join(out))]}
+
+    # ══ (2.07) الرموز والأقفال: رمز الدخول (اختياري)، ورمز اللوحات واللوحات المقفلة به (تُفتح ١٢ ساعة على الجوال الذي أدخله) ══
+    LIVE_LOCKABLE = ("stages", "khayas", "sales", "inbound", "factory", "losses", "add", "recent", "set", "book")
+
+    def live_locked_panels(self):
+        prefs = load_ui_prefs()
+        if not prefs.get(LIVE_PANEL_PIN_PREF):
+            return set()
+        return {k for k in (prefs.get(LIVE_LOCKED_PANELS_PREF) or []) if k in self.LIVE_LOCKABLE} | {"control"}
+
+    def live_locks_html(self, params):
+        esc = live_escape
+        prefs = load_ui_prefs()
+        has_login, has_panel = bool(prefs.get(LIVE_PIN_PREF)), bool(prefs.get(LIVE_PANEL_PIN_PREF))
+        locked = self.live_locked_panels()
+        need = [("pp", "رمز اللوحات الحالي", "pin", (), "")] if has_panel else []
+        titles = {k: f"{i} {t}" for k, t, i in self.LIVE_SCREENS + self.LIVE_TOOLS}
+        hid = {"a": "locks", "v": "control"}
+        out = ['<div class="cards"><div class="card"><h3>🔐 الرموز والأقفال</h3>'
+               f'<div class="row"><span>رمز الدخول</span><b>{"🔒 مفعّل" if has_login else "بلا رمز"}</b></div>'
+               f'<div class="row"><span>رمز اللوحات</span><b>{"🔒 مفعّل" if has_panel else "بلا رمز"}</b></div>'
+               f'<div class="row"><span>اللوحات المقفلة</span><b>'
+               f'{esc("، ".join(titles.get(k, k) for k in sorted(locked - {"control"})) or "—")}</b></div></div></div>',
+               '<div class="ctl">']
+        pins = [("pin1", "الرمز الجديد (٤–١٢ رقماً)", "pin", (), ""), ("pin2", "تأكيد الرمز", "pin", (), "")]
+        out.append('<div class="card"><h3>رمز الدخول</h3>' + self.live_form_html(
+            params, dict(hid, do="login_set"), need + pins, {}, submit="حفظ رمز الدخول", compact=True) + (
+            self.live_form_html(params, dict(hid, do="login_off"), need, {}, submit="إلغاء رمز الدخول", compact=True,
+                                danger=True) if has_login else "") + "</div>")
+        out.append('<div class="card"><h3>رمز اللوحات</h3>' + self.live_form_html(
+            params, dict(hid, do="panel_set"), need + pins, {}, submit="حفظ رمز اللوحات", compact=True) + (
+            self.live_form_html(params, dict(hid, do="panel_off"), need, {}, submit="إلغاء رمز اللوحات", compact=True,
+                                danger=True) if has_panel else "") + "</div>")
+        if has_panel:
+            boxes = [(f"lp_{k}", titles.get(k, k), "check", (), "1" if k in locked else "") for k in self.LIVE_LOCKABLE]
+            out.append('<div class="card"><h3>اللوحات المقفلة برمز اللوحات</h3>' + self.live_form_html(
+                params, dict(hid, do="panels"), need + boxes, {}, submit="حفظ الأقفال", compact=True) + "</div>")
+        out.append("</div>")
+        return "".join(out)
+
+    def live_do_locks(self, params):
+        """(خيط الواجهة) حفظ الرموز والأقفال — بصمات الرموز وحدها في تفضيلات الجهاز، ولا يُغيَّر شيءٌ إلا برمز اللوحات الحالي"""
+        prefs = load_ui_prefs()
+        do = str(params.get("do") or "")
+        if prefs.get(LIVE_PANEL_PIN_PREF) and not live_pin_check(prefs.get(LIVE_PANEL_PIN_PREF), params.get("pp")):
+            return {"ok": False, "lines": ["✘ رمز اللوحات الحالي غير صحيح"]}
+        pin1, pin2 = str(params.get("pin1") or ""), str(params.get("pin2") or "")
+        if do in ("login_set", "panel_set"):
+            if not live_pin_valid(pin1):
+                return {"ok": False, "lines": ["✘ الرمز من ٤ إلى ١٢ رقماً"]}
+            if pin1 != pin2:
+                return {"ok": False, "lines": ["✘ الرمزان غير متطابقين"]}
+        if do == "login_set":
+            save_ui_pref(LIVE_PIN_PREF, live_pin_make(pin1))
+            line = "🔒 حُفظ رمز الدخول — كل الأجهزة تُدخله من جديد"
+        elif do == "login_off":
+            save_ui_pref(LIVE_PIN_PREF, None)
+            line = "🔓 أُلغي رمز الدخول"
+        elif do == "panel_set":
+            save_ui_pref(LIVE_PANEL_PIN_PREF, live_pin_make(pin1))
+            line = "🔒 حُفظ رمز اللوحات — اللوحات المقفلة تُفتح به من جديد"
+        elif do == "panel_off":
+            save_ui_pref(LIVE_PANEL_PIN_PREF, None)
+            line = "🔓 أُلغي رمز اللوحات — كل اللوحات مفتوحة"
+        elif do == "panels":
+            save_ui_pref(LIVE_LOCKED_PANELS_PREF, [k for k in self.LIVE_LOCKABLE if params.get(f"lp_{k}") == "1"])
+            line = "🔒 حُفظت اللوحات المقفلة"
+        else:
+            return {"ok": False, "lines": ["أمر غير معروف"]}
+        self.live_apply_locks()
+        return {"ok": True, "lines": [line]}
+
+    def live_apply_locks(self):
+        """الخادم يأخذ الرموز والأقفال فوراً (يتحقق بها في خيطه) — وتتغيّر بصمة البيانات فتتجدّد الصفحات"""
+        prefs = load_ui_prefs()
+        srv = (self.__dict__.get("_live") or {}).get("server")
+        if srv is not None:
+            srv.pin = str(prefs.get(LIVE_PIN_PREF) or "")
+            srv.panel_pin = str(prefs.get(LIVE_PANEL_PIN_PREF) or "")
+            srv.locked = frozenset(self.live_locked_panels())
+        self._live_lock_ver = self.__dict__.get("_live_lock_ver", 0) + 1
 
     # الملء التلقائي في نماذج الإضافة (1.96): تغيّر خانة ← يُسأل الجهاز (v=fill) ← تُملأ الخانات الفارغة (أو التي ملأها هو
     # قبلُ) بما يملؤه الجهاز نفسه: رقم التشغيل من الصف، والصف من رقم التشغيل، والصف التالي، وسطر البيع من القالب والتتبع
@@ -29629,7 +30729,9 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         esc = live_escape
         out = [f'<form class="frm{" compact" if compact else ""}" method="post"{" data-fill" if fill else ""} '
                f'action="{esc(self.live_url({"k": params.get("k")}))}">']
-        hidden = dict(hidden, n=new_live_token()[:20])
+        srv = (self.__dict__.get("_live") or {}).get("server")
+        hidden = dict(hidden, n=new_live_token()[:20],
+                      _cs=srv.csrf(params.get("k")) if srv is not None and hasattr(srv, "csrf") else "")
         for k, v in hidden.items():
             if v not in (None, ""):
                 out.append(f'<input type="hidden" name="{esc(k)}" value="{esc(v)}">')
@@ -29648,6 +30750,10 @@ function(){O.innerHTML='<div class="note">📴</div>'});
                 ctl = f'<input name="{esc(name)}" value="{esc(value)}" type="date">'
             elif kind == "num":
                 ctl = f'<input name="{esc(name)}" value="{esc(value)}" inputmode="decimal" autocomplete="off">'
+            elif kind == "pin":
+                ctl = f'<input name="{esc(name)}" type="password" inputmode="numeric" autocomplete="off">'
+            elif kind == "check":
+                ctl = f'<input name="{esc(name)}" type="checkbox" value="1"{" checked" if value == "1" else ""}>'
             else:
                 ctl = f'<input name="{esc(name)}" value="{esc(value)}" autocomplete="off">'
             out.append(f"<label><span>{esc(label)}</span>{ctl}</label>")
@@ -29660,8 +30766,8 @@ function(){O.innerHTML='<div class="note">📴</div>'});
                 for j, (_label, k) in enumerate(rows):
                     name = f"r{i}_{j}"
                     mode = "" if k in ("set_number", "البيان", "row_number") else ' inputmode="decimal"'
-                    cells.append(f'<td><input name="{name}" value="{esc((values or {}).get(name, ""))}"{mode} '
-                                 'autocomplete="off"></td>')
+                    cells.append(f'<td><input name="{name}" data-k="{esc(k)}" value="{esc((values or {}).get(name, ""))}"'
+                                 f'{mode} autocomplete="off"></td>')
                 out.append(f"<tr><td>{i + 1}</td>{''.join(cells)}</tr>")
             out.append("</tbody></table></div>")
         if confirm:
@@ -29673,7 +30779,17 @@ function(){O.innerHTML='<div class="note">📴</div>'});
             out.append(f"<script>{self.LIVE_FILL_JS}</script>")
         return "".join(out)
 
-    LIVE_CSS = """
+    LIVE_CSS = """.stmt input[type=search]{flex:1;min-width:140px;width:auto}.stmt input[type=date]{width:auto}
+.sbox{margin:0 10px 10px;background:#fff;border-radius:12px;overflow:auto;max-height:68vh;min-height:300px;
+border:1px solid #DDE3EC;scrollbar-width:auto;scrollbar-color:#9AA8BF #EEF1F6}
+.sbox::-webkit-scrollbar{width:11px;height:11px}.sbox::-webkit-scrollbar-thumb{background:#9AA8BF;border-radius:8px}
+table.stm{width:100%}td.rb{background:#EEF3FB;font-weight:700}tr.prev td{background:#FFF7DD;font-weight:700}
+td.pty b{display:block}td.pty small{display:block;color:#64748B;font-size:12px;font-weight:400}
+tr.sel td{background:#FFF1C2!important}td.act a{padding:2px 6px;font-size:16px}
+details.more>summary{cursor:pointer;margin:8px 16px 0;font-weight:700;color:#1F3B73;font-size:16px}
+.navtrack{height:7px;margin:0 12px 6px;background:#E3E8F0;border-radius:7px;position:relative;display:none;touch-action:none}
+.navtrack i{position:absolute;top:0;height:7px;border-radius:7px;background:#8796B0;min-width:24px}
+
 *{box-sizing:border-box}body{margin:0;background:#EEF1F6;color:#111827;
 font:15px/1.6 "Jadeite Plex",Tahoma,"Segoe UI",Arial,sans-serif;-webkit-text-size-adjust:100%}
 a{color:inherit;text-decoration:none}header{background:#13213F;color:#fff;padding:12px 16px;display:flex;
@@ -29756,8 +30872,10 @@ margin-left:4px}
                 q.pop(k, None)
             else:
                 q[k] = v
-        from urllib.parse import urlencode
-        return "/?" + urlencode(q)
+        from urllib.parse import urlencode, quote
+        key = q.pop("k", None)
+        # (2.07) المفتاح في المسار: /m/<المفتاح>/?…
+        return (f"/m/{quote(str(key), safe='')}/" if key else "/") + ("?" + urlencode(q) if q else "")
 
     def live_html(self, params, view, period, periods, chips, blocks, summary=(), note="", home=False, message=None,
                   no_period=False):
@@ -29768,13 +30886,16 @@ margin-left:4px}
         base = {"k": params.get("k"), "p": params.get("p")}
         from urllib.parse import quote
         key = quote(str(params.get("k") or ""), safe="")
-        fonts = "".join(f'@font-face{{font-family:"Jadeite Plex";src:url("{path}?k={key}") format("truetype");'
+        fonts = "".join(f'@font-face{{font-family:"Jadeite Plex";src:url("/m/{key}{path}") format("truetype");'
                         f"font-weight:{path.rsplit('/', 1)[1]};font-display:swap}}" for path in LiveViewServer.FONTS)
         now = datetime.datetime.now()
         out = [f'<!doctype html><html lang="ar" dir="rtl" data-sig="{esc(self.live_data_sig())}" '
-               f'data-gen="{esc(now.strftime("%Y-%m-%d %H:%M"))}"><head><meta charset="utf-8">'
+               f'data-gen="{esc(now.strftime("%Y-%m-%d %H:%M"))}" data-app="{esc(APP_VERSION)}"><head><meta charset="utf-8">'
                '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
-               '<meta name="theme-color" content="#13213F">',
+               '<meta name="theme-color" content="#13213F"><meta name="mobile-web-app-capable" content="yes">'
+               '<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="جاديت">'
+               f'<link rel="manifest" href="/m/{key}/manifest.webmanifest"><link rel="icon" href="/m/{key}/icon-192.png">'
+               f'<link rel="apple-touch-icon" href="/m/{key}/icon-192.png">',
                f"<title>{esc(title)} — {esc(factory)}</title><style>{fonts}{self.LIVE_CSS}</style></head><body>",
                f'<header><div class="brand">◆ {esc(factory)}</div><div class="live"><b>●</b> مباشر · '
                f'{esc(datetime.datetime.now().strftime("%Y-%m-%d %H:%M"))}</div></header><nav>',
@@ -29785,7 +30906,7 @@ margin-left:4px}
         for key, label, icon in self.LIVE_TOOLS:
             out.append(f'<a class="tool{" on" if key == view else ""}" href="{esc(self.live_url(base, v=key))}">'
                        f"{icon} {esc(label)}</a>")
-        out.append("</nav>")
+        out.append('</nav><div class="navtrack"><i></i></div>')
         try:
             out.append(self.live_balance_strip(params, period, periods))
         except Exception as e:
@@ -29797,7 +30918,7 @@ margin-left:4px}
         if not no_period:
             options = list(periods) + ([self.LOSSES_ALL] if view in self.LIVE_ALL_SCREENS else [])
             out.append('<form class="bar" method="get">')
-            for k in ("k", "v", "c", "w", "kind", "f", "op", "s"):
+            for k in ("v", "c", "w", "kind", "f", "op", "s"):
                 if params.get(k) and not (home and k == "v"):
                     out.append(f'<input type="hidden" name="{k}" value="{esc(params.get(k))}">')
             out.append('<label>الفترة: <select name="p" onchange="this.form.submit()">')
@@ -29830,11 +30951,15 @@ margin-left:4px}
         if summary:
             out.append('<div class="summary">' + "".join(f"<div>{esc(s)}</div>" for s in summary) + "</div>")
         if home:
+            locked = self.live_locked_panels()
+            lock = lambda key: " 🔒" if key in locked else ""
             out.append('<div class="home">' + "".join(
-                f'<a href="{esc(self.live_url(base, v=key))}"><span>{icon}</span>{esc(label)}</a>'
-                for key, label, icon in self.LIVE_SCREENS) + "".join(
-                f'<a class="tool" href="{esc(self.live_url(base, v=key))}"><span>{icon}</span>{esc(label)}</a>'
-                for key, label, icon in self.LIVE_TOOLS) + "</div>")
+                f'<a href="{esc(self.live_url(base, v=key))}"><span>{icon}</span>{esc(label)}{lock(key)}</a>'
+                for key, label, icon in self.LIVE_SCREENS) + "</div>")
+            # (2.07) «المزيد» مفتوحٌ افتراضياً ويُطوى بنقرة
+            out.append('<details class="more" open><summary>المزيد</summary><div class="home">' + "".join(
+                f'<a class="tool" href="{esc(self.live_url(base, v=key))}"><span>{icon}</span>{esc(label)}{lock(key)}</a>'
+                for key, label, icon in self.LIVE_TOOLS) + "</div></details>")
         for kind, data in blocks:
             if kind == "html":
                 out.append(data)                         # مبنيٌّ هنا بقيمٍ مُهرَّبة (live_form_html وما شابهها)

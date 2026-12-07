@@ -23,12 +23,16 @@ def member(name):
     return textwrap.dedent("\n".join(lines[start - 1:node.end_lineno]))
 
 
+def module_src_205(name):
+    return ast.get_source_segment(src, module_node(name))
+
+
 def module_node(name):
     return next(n for n in tree.body if (isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name == name)
                 or (isinstance(n, ast.Assign) and any(getattr(t, "id", None) == name for t in n.targets)))
 
 
-SW = ast.literal_eval(module_node("LIVE_SW_JS").value)
+SW = ast.literal_eval(module_node("LIVE_SW_JS").value.func.value.func.value)     # (2.07) .replace(@APP@، @LAYOUT@)
 CLIENT = ast.literal_eval(module_node("LIVE_CLIENT_JS").value)
 BOOK = ast.literal_eval(next(m for m in cls.body if isinstance(m, ast.Assign)
                              and getattr(m.targets[0], "id", "") == "LIVE_BOOK_JS").value)
@@ -43,40 +47,30 @@ if node:
         r = subprocess.run([node, "--check", path], capture_output=True, text=True)
         assert r.returncode == 0, (name, r.stderr[-400:])
     print("✔ «عامل الخدمة» وبرنامج الصفحة و«📒 الكشوف» سليمة الصياغة (node --check)")
-for js in (SW, CLIENT, BOOK):
+for js in (CLIENT, BOOK):                         # المضمَّنان في الصفحة («عامل الخدمة» ملفٌّ مستقل)
     assert "</script" not in js.lower(), "لا يُغلق وسم الصفحة"
 
-# ═══ ١) «عامل الخدمة» ═══
-for need in ("netFirst(req,(v==='manifest'||v==='data')?60000:(req.mode==='navigate'?5000:9000))",
-             "if(r.status>=500)throw 'down'", "cache.put(key,r.clone())", "loose(cache,req.url)",
-             "'&v=book&miss=1'", "if(v==='sig')return;", "qAdd(req.url,body)", "self.registration.sync.register('jd-outbox')",
-             "body:it.body+'&_q=1'", "fetch(it.url||'/'", "await qDel(it.seq)", "e.tag==='jd-outbox'",
-             "back.searchParams.set('qd','1')", "DROP=['m','n','qd','miss','_']",
-             "if(e==='timeout'&&!isDown()){try{r=await late(p,25000);if(r.status<500)return r}catch(_){}downAt=Date.now()}",
-             "if(nav&&isDown())ms=Math.min(ms,1500);"):
+# ═══ ١) «عامل الخدمة» والصفحة والكشوف (2.07 بنى عليها — وتفاصيلها في test_link_207) ═══
+for need in ("pageFetch(req,e)", "late(p,25000)", "base(t)+'?v=book&miss=1'", "if(sub==='/ver'||sub==='/offline/list'",
+             "qAdd({url:req.url,body:body", "self.registration.sync.register('mw-out')", "body:it.body+'&_q=1'",
+             "await qDel(it.seq)", "back.searchParams.set('qd','1')", "if(nav&&isDown())ms=Math.min(ms,1500);"):
     assert need in SW, need
-assert SW.index("if(hit)return hit;") < SW.index("late(p,25000)") < SW.index("'&v=book&miss=1'"), \
+assert SW.index("if(hit)return locked(hit)") < SW.index("late(p,25000)") < SW.index("'?v=book&miss=1'"), \
     "جهازٌ بطيء (لا مطفأ) وصفحةٌ لم تُحفظ: تُنتظر الصفحة نفسها لا «📒 الكشوف»"
-assert SW.index("await qDel(it.seq)") > SW.index("out.push(await r.json())"), "يُحذف من الطابور بعد قبول الجهاز وحده"
-print("✔ «عامل الخدمة»: الجهاز أولاً (٥ ثوانٍ للصفحة، وثانيةٌ ونصف ما دام مطفأً) ثم المحفوظ، وصفحةٌ لم تُحفظ ← «📒 الكشوف» "
-      "(والجهاز البطيء تُنتظر صفحته)، والعملية والجهاز مطفأ "
-      "تُحفظ بعنوانها وترتيبها وتُرسل وحدها (ولا تُحذف من الجوال إلا بعد قبولها)")
-
-for need in ("navigator.serviceWorker.register('/sw.js',{scope:'/'})", "url('v=sig')", "setInterval(tick,60000)",
-             "if(j.sig!==SIG&&!typing()){location.reload();return}", "url('v=manifest')", "if(old[s]===fp)continue",
-             "n.value=uid()", "crypto.randomUUID()", "sw({t:'flush'})", "f.getAttribute('data-sent')",
-             "if(LV)LV.textContent=LV0;"):
+assert SW.index("await qDel(it.seq)") > SW.index("j=await r.json()"), "يُحذف من الطابور بعد قبول الجهاز وحده"
+print("✔ «عامل الخدمة»: الجهاز أولاً ثم المحفوظ، وصفحةٌ لم تُحفظ ← «📒 الكشوف» (والجهاز البطيء تُنتظر صفحته)، "
+      "والعملية والجهاز مطفأ تُحفظ بعنوانها وترتيبها وتُرسل وحدها (ولا تُحذف من الجوال إلا بعد قبولها)")
+for need in ("navigator.serviceWorker.register('/sw.js',{scope:'/'})", "ver?w='", "n.value=uid()", "crypto.randomUUID()",
+             "sw({t:'flush'})", "f.getAttribute('data-sent')", "sw({t:'sync',k:K,v:j.v})"):
     assert need in CLIENT, need
-for need in ("'&v=data&p='", "J('_meta')", "if(ps[i]<sel){if(!wk)open+=v}else rows.push([r,v])", "رصيد أول المدة",
-             "ذهب/باقي", "🧾 خرج مبيعات", "رقم الصف في الدفعة"):
+for need in ("B+'?v=data&p='", "J('_meta')", "رصيد سابق", "ذهب/باقي", "🧾 خرج مبيعات", "رقم الصف في الدفعة"):
     assert need in BOOK, need
-print("✔ الصفحة: تسجيل «عامل الخدمة»، والبصمة كل دقيقة (تتحدث وحدها لا وأنت تكتب)، وما تغيّر وحده، ورقمٌ فريد لكل إرسال؛ "
-      "و«📒 الكشوف» بالرصيد المُرحَّل (والعمال بـ«ذهب/باقي» فترتهم) والأطقم")
+print("✔ الصفحة: «عامل الخدمة»، والبصمة (الدفع المعلّق)، ورقمٌ فريد لكل إرسال؛ و«📒 الكشوف» بالرصيد السابق والأطقم")
 
 # ═══ ٢) الخادم: «/sw.js» بلا مفتاح، والصفحات بالمفتاح ═══
 env = {"re": re, "time": types.SimpleNamespace(sleep=lambda s: None, monotonic=lambda: 0.0), "threading": __import__("threading"),
-       "sys": sys, "os": os, "hashlib": hashlib, "LIVE_SW_JS": SW, "json": json, "datetime": datetime}
-for fn in ("live_escape", "live_same", "live_key_hash", "LiveViewServer"):
+       "sys": sys, "os": os, "hashlib": hashlib, "LIVE_SW_JS": SW, "json": json, "datetime": datetime, "APP_VERSION": "x"}
+for fn in ("live_escape", "live_same", "live_key_hash", "live_hmac", "LiveViewServer"):
     exec(compile(ast.Module(body=[module_node(fn)], type_ignores=[]), fn, "exec"), env)
 srv = env["LiveViewServer"]("secret-key-123", collections.deque())
 srv.WAIT_SECONDS = 0.2
@@ -85,14 +79,13 @@ assert st == 200 and body.decode("utf-8") == SW and dict(hdrs)["Content-Type"].s
 assert dict(hdrs)["Service-Worker-Allowed"] == "/"
 st, _b, _h, _hd = srv.respond(b"GET /?v=sig HTTP/1.1\r\nHost: x\r\n\r\n")
 assert st == 404, "البيانات بالمفتاح وحده"
-st, _b, _h, _hd = srv.respond(b"GET /?k=secret-key-123&v=sig HTTP/1.1\r\nHost: x\r\n\r\n")
-assert st == 503 and len(srv.pending) == 1, "بلا بصمةٍ بعد: يُسأل البرنامج (ولا يرد هنا ← مشغول)"
-srv.pending.clear()
+st, _b, _h, _hd = srv.respond(b"GET /m/secret-key-123/?v=sig HTTP/1.1\r\nHost: x\r\n\r\n")
+assert st == 503 and not srv.pending, "(2.07) بلا بصمةٍ بعد: «انتظار» من خيط الخادم"
 srv.sig = "abc123"
-st, b, _h, hd = srv.respond(b"GET /?k=secret-key-123&v=sig HTTP/1.1\r\nHost: x\r\n\r\n")
+st, b, _h, hd = srv.respond(b"GET /m/secret-key-123/?v=sig HTTP/1.1\r\nHost: x\r\n\r\n")
 assert st == 200 and json.loads(b)["sig"] == "abc123" and not srv.pending and dict(hd)["Content-Type"].startswith(
     "application/json"), "«هل تغيّر شيء؟» فوراً من خيط الخادم"
-st, _b, _h, _hd = srv.respond(b"GET /?k=wrong-key&v=sig HTTP/1.1\r\nHost: x\r\n\r\n")
+st, _b, _h, _hd = srv.respond(b"GET /m/wrong-key/?v=sig HTTP/1.1\r\nHost: x\r\n\r\n")
 assert st == 404 and not srv.pending
 tick = member("_live_tick")
 assert 'live["server"].sig = self.live_data_sig()' in tick and 'if posted or now - live.get("sig_at", 0) >= 1:' in tick
@@ -104,10 +97,13 @@ print("✔ الخادم: «/sw.js» بلا مفتاح (لا بيانات فيه)
 # ═══ ٣) البصمة، وبصمات الفترات، وقائمة الصفحات ═══
 ns = {"hashlib": hashlib, "json": json, "datetime": datetime, "re": re, "APP_VERSION": "2.05.0", "sqlite3": sqlite3,
       "SALE_READ_STATUSES": ("ACTIVE", "SETTLED_INOUT", "MEMO"), "log_cloud_error": lambda *a: None,
-      "new_live_token": lambda: hashlib.sha1(os.urandom(8)).hexdigest()}
+      "new_live_token": lambda: hashlib.sha1(os.urandom(8)).hexdigest(), "contextlib": __import__("contextlib"),
+      "threading": __import__("threading"), "os": os}
+exec(module_src_205("_LiveTxnConn"), ns)
 MEMBERS = ("live_json", "live_data_sig", "live_period_fps", "live_detail_pages", "live_add_pages", "live_manifest",
            "LIVE_PREFETCH_DETAIL", "LIVE_OPS_SQL", "LIVE_OPS_KEEP_DAYS", "_LIVE_UID", "live_op_result", "live_op_save",
-           "live_post", "live_ledger_cache", "live_data_bundle", "inv_period")
+           "live_post", "live_ledger_cache", "live_data_bundle", "inv_period", "WEB_NONCES_SQL", "LIVE_USER",
+           "live_txn", "_LIVE_BAD_NUM", "live_bad_numbers")
 exec("class App:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in MEMBERS) + '''
     LIVE_SCREENS = (("stages", "", ""), ("khayas", "", ""), ("sales", "", ""), ("inbound", "", ""), ("factory", "", ""),
                     ("losses", "", ""))
@@ -169,7 +165,13 @@ exec("class App:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in MEMB
         pass
 
     live_do_move = live_do_control = live_do_any_delete = live_do_inbound = live_do_journal = live_do_add
-    live_do_recovery = live_do_machine = live_do_sale_edit = live_do_add
+    live_do_recovery = live_do_machine = live_do_sale_edit = live_do_locks = live_do_add
+
+    def load_data_from_db(self):
+        pass
+
+    def recalculate_all(self):
+        pass
 
     def live_url(self, params, **ch):
         return "/?" + "&".join(f"{k}={v}" for k, v in dict(params, **ch).items() if v)
@@ -238,7 +240,7 @@ assert j["lines"][0].startswith("↩️ هذه العملية وصلت من قب
 r3 = json.loads(a.live_post(dict(P, n="uid-abcdefghij", _q="1"))["body"])
 assert r3["ok"] and not r3["dup"] and a.handled == ["uid-1234567890", "uid-abcdefghij"] and r3["lines"] == ["✔ سُجّلت"]
 with sqlite3.connect(a.db_path) as c:
-    rows = c.execute("SELECT uid, ok, result FROM live_ops ORDER BY uid").fetchall()
+    rows = c.execute("SELECT nonce, 1, result FROM web_nonces ORDER BY nonce").fetchall()     # (2.07) web_nonces
 assert [x[0] for x in rows] == ["uid-1234567890", "uid-abcdefghij"] and json.loads(rows[0][2])["ids"] == [1]
 bad = json.loads(a.live_post(dict(P, n="x' OR 1=1 --", _q="1"))["body"])
 assert not bad["ok"] and len(a.handled) == 2, "رقمٌ غير صالح لا يُقبل"

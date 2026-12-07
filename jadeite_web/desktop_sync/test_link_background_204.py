@@ -6,7 +6,7 @@
   • على البطارية الجهاز طبيعي: يُلغى الطلب، والغطاء عليها «سكون» (يُعاد مرة) — ويتبع وصل الشاحن وفصله كل دقيقة؛
   • «السكون الحديث» (انطفاء الشاشة يُنيم الجهاز): «🔓 السماح» مرةً يضبط إعداد ويندوز PlatformAoAcOverride = 0 (وإسباتٌ بعد
     ساعة على البطارية)، ثم إعادة تشغيلٍ مرة — فتنطفئ الشاشة والجهاز يعمل والرابط معه."""
-import ast, io, re, sys, textwrap, types
+import ast, io, os, re, sys, textwrap, types
 
 TARGET = sys.argv[1] if len(sys.argv) > 1 else "rageh-1-34-14-cloud.py"
 src = io.open(TARGET, encoding="utf-8").read()
@@ -121,13 +121,13 @@ print("✔ ما ضبطته النسخ السابقة (الغطاء والنوم 
 # ═══ ٤) (2.06) ضغط الصفحات ═══
 import gzip, collections, hashlib, threading, json, datetime
 env2 = {"re": re, "time": types.SimpleNamespace(sleep=lambda s: None), "threading": threading, "sys": sys,
-        "hashlib": hashlib, "json": json, "datetime": datetime, "LIVE_SW_JS": "x"}
+        "hashlib": hashlib, "json": json, "datetime": datetime, "LIVE_SW_JS": "x", "os": os, "APP_VERSION": "x"}
 for fn in ("live_escape", "live_same", "live_key_hash"):
     exec(module_src(fn), env2)
 LVS = ast.get_source_segment(src, next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "LiveViewServer"))
 exec(LVS, env2)
 srv = env2["LiveViewServer"]("k1", collections.deque())
-big = ("<p>" + "ذهب " * 2000 + "</p>").encode("utf-8")
+big = ("<p>" + "ذهب " * 2000 + "</p>").encode("utf-8")      # (2.07) الحدّ 1400 بايت
 GZ = b"GET /?k=k1 HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip, deflate, br\r\n\r\n"
 body, hd = srv.compress(GZ, 200, big, ())
 assert dict(hd)["Content-Encoding"] == "gzip" and gzip.decompress(body) == big and len(body) * 10 < len(big)
