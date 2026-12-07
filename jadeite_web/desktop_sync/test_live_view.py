@@ -45,7 +45,7 @@ for name in ("LIVE_PORT", "LIVE_PROVIDERS", "CLOUDFLARED_CANDIDATES", "TAILSCALE
              "LIVE_WINGET", "LIVE_LINK_RE", "LIVE_HOST_RE", "_TS_ACTION_RE", "_find_tool", "find_cloudflared",
              "find_tailscale", "live_run_capture", "live_link", "live_key_hash", "LiveViewServer", "LiveRelay", "LiveTailscale",
              "LiveCloudflare", "LIVE_GUARD_LOG", "live_mark_probe", "LiveGuard", "_LiveTxnConn", "live_pin_check",
-             "live_pin_make", "live_hmac", "LIVE_PATH_PREFIX", "live_is_ours", "live_same", "new_live_token", "live_escape", "_live_noop", "_LiveSink", "_LiveShadow",
+             "live_pin_make", "live_hmac", "LIVE_PATH_PREFIX", "live_is_ours", "live_device_addr", "live_same", "new_live_token", "live_escape", "_live_noop", "_LiveSink", "_LiveShadow",
              "_LiveEntry", "_LiveDialogs", "_LiveWriter", "live_tree_tables", "live_shadow_labels"):
     exec(module_src(name), ns)
 S = ns["LiveViewServer"]
@@ -548,7 +548,8 @@ if "class AdminPanel" in src:
     assert "cloud_admin_live_devices(client_id)" in body and "live_probe(link, timeout=15)" in body
     assert "self.client_live_manual_address(client_id)" in body, "1.96.1: العنوان من موقع Tailscale يدوياً"
     # 1.96.1: فحص المدير خطوةً خطوة (دالة نقية) والعنوان اليدوي
-    pure = {"re": re, "LIVE_HOST_RE": ns["LIVE_HOST_RE"], "_TS_ACTION_RE": ns["_TS_ACTION_RE"]}
+    pure = {"re": re, "LIVE_HOST_RE": ns["LIVE_HOST_RE"], "_TS_ACTION_RE": ns["_TS_ACTION_RE"],
+            "live_device_addr": ns["live_device_addr"]}
     exec(module_src("version_tuple"), pure)
     for fn in ("live_admin_checks", "normalize_live_address"):
         node = next(m for m in admin.body if isinstance(m, ast.FunctionDef) and m.name == fn)

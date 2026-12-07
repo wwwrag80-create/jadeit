@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.07.1"
+APP_VERSION = "2.07.2"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -1717,6 +1717,7 @@ def cloud_live_sync(client_id, url="", state=""):
     if sb is None or not client_id or not CURRENT_SYNC_TOKEN:
         return None, "offline"
     dev_id, _dev_name = device_identity()
+    url = re.sub(r"^(https://[^/?#]+).*$", r"\1", str(url or ""))    # (2.07.1) العنوان وحده — المسار يضيفه برنامج المدير
     args = {"p_client_id": client_id, "p_sync_token": CURRENT_SYNC_TOKEN, "p_device_id": dev_id, "p_url": url or ""}
     kind = "ok"
     try:
@@ -5265,6 +5266,18 @@ def live_run_capture(cmd, timeout=30, env=None):
         except Exception:
             out = ""
         return None, out or ""
+
+
+def live_device_addr(addr, version=""):
+    """(2.07.1) عنوان جهاز المصنع كما يُحفظ في الحساب (https://الجهاز — السحابة لا تقبل مساراً) + مسار البرنامج إن كان
+    إصداره 2.07.1 أو أحدث (الأقدم على الجذر كما كان)"""
+    if not addr:
+        return addr
+    addr = str(addr).rstrip("/")
+    if addr.endswith(LIVE_PATH_PREFIX):
+        return addr
+    nums = tuple(int(x) for x in re.findall(r"\d+", str(version or ""))[:3])
+    return addr + LIVE_PATH_PREFIX if (not nums or nums >= (2, 7, 1)) else addr
 
 
 def live_link(base_url, token):
@@ -41748,7 +41761,8 @@ class AdminPanel(StableWindowMixin, ctk.CTk):
         else:
             out.append((None, "حال الرابط على جهاز المصنع", "لم يُرسل حاله بعد: على جهازه «🌐 مباشر» ← «🩺 فحص الرابط» "
                         "(وإن بقي هكذا فأعد تشغيل 24_live_admin_link.sql في Supabase)"))
-        addr = next((r.get("live_url") for r in rows if r.get("live_url")), None)
+        dev_url = next((r for r in rows if r.get("live_url")), None)
+        addr = live_device_addr(dev_url.get("live_url"), dev_url.get("app_version")) if dev_url else None
         if addr:
             out.append((True, "عنوان جهاز المصنع", f"{addr} (وصل من الجهاز)"))
         elif manual:
@@ -41847,7 +41861,8 @@ class AdminPanel(StableWindowMixin, ctk.CTk):
             def work():
                 saved, err = cloud_admin_set_live_key(client_id, live_key_hash(key))
                 rows, err2 = cloud_admin_live_devices(client_id) if saved else (None, None)
-                addr = next((r.get("live_url") for r in (rows or []) if r.get("live_url")), None) or manual
+                dev = next((r for r in (rows or []) if r.get("live_url")), None)
+                addr = live_device_addr(dev.get("live_url"), dev.get("app_version")) if dev else live_device_addr(manual)
                 link = live_link(addr, key) if addr else None
                 probe = live_probe(link, timeout=15) if link else None
                 return saved, err or err2, rows, link, probe

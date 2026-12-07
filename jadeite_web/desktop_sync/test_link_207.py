@@ -35,7 +35,7 @@ env = {"re": re, "time": time, "threading": threading, "sys": sys, "os": os, "ha
        "log_cloud_error": lambda *a: None, "live_run_capture": lambda cmd, timeout=30: (0, "")}
 for fn in ("live_escape", "live_same", "live_key_hash", "live_hmac", "LIVE_SECRET_FILE", "LIVE_PIN_PREF", "live_device_secret",
            "live_pin_make", "live_pin_check", "live_pin_valid", "LIVE_LINK_RE", "live_link", "LIVE_OFFLINE_LAYOUT",
-           "LIVE_PATH_PREFIX", "live_is_ours"):
+           "LIVE_PATH_PREFIX", "live_is_ours", "live_device_addr"):
     exec(module_src(fn), env)
 env["LIVE_SW_JS"] = "/*sw*/"
 exec(module_src("_LiveTxnConn"), env)
@@ -64,6 +64,14 @@ class Hd(dict):
     pass
 assert env["live_is_ours"](Hd({"X-Jd": "1", "X-Mw": "1"}), "") and not env["live_is_ours"](Hd({"X-Mw": "1"}), "جاديت")
 assert env["live_is_ours"](Hd(), "<title>جاديت</title>") and not env["live_is_ours"](Hd(), "404")
+da = env["live_device_addr"]
+assert da("https://f.ts.net", "2.07.1") == "https://f.ts.net/jadeite" and da("https://f.ts.net/", "2.10.0") == \
+    "https://f.ts.net/jadeite", "برنامج المدير يضيف مسار البرنامج (السحابة تحفظ العنوان وحده)"
+assert da("https://f.ts.net", "2.07.0") == "https://f.ts.net" and da("https://f.ts.net/jadeite", "2.07.1") == \
+    "https://f.ts.net/jadeite" and da(None) is None, "الأقدم على الجذر كما كان"
+assert 're.sub(r"^(https://[^/?#]+).*$", r"\\1", str(url or ""))' in module_src("cloud_live_sync"), \
+    "الجهاز يرسل العنوان وحده (السحابة لا تقبل مساراً)"
+assert "live_device_addr(dev.get(\"live_url\"), dev.get(\"app_version\"))" in src
 print("✔ (2.07.1) مسار البرنامج /jadeite على عنوان Tailscale المشترك، وعلامته X-JD تميّزه عن برنامجٍ آخر على الجهاز نفسه")
 assert env["LIVE_LINK_RE"].match("https://factory.tail1.ts.net/?k=" + "A" * 40), "والشكل القديم"
 print("✔ سرّ الجهاز عشوائيٌّ ثابت على الجهاز وحده، ورمز الدخول ببصمته وحدها (PBKDF2)، والرابط /m/<المفتاح>/ (والقديم مقبول)")
