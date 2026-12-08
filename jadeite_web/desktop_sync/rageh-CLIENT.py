@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.08.0"
+APP_VERSION = "2.09.0"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -5509,15 +5509,18 @@ else{it.rej=(j&&j.lines&&j.lines[0])||'رُفضت';await qPut(it);out.push({ok:f
 var left=(await qAll()).length;tell({t:'flushed',r:out,state:state,left:left});return {r:out,state:state,left:left}})()
 .finally(function(){flushing=null});return flushing}
 var syncing=null,again=false;
-async function bgSync(t){if(!t)return;if(syncing){again=true;return syncing}
-syncing=(async function(){try{do{again=false;await syncOnce(t)}while(again)}finally{syncing=null}})();return syncing}
+var forceNext=false;
+async function bgSync(t,force){if(!t)return;if(force)forceNext=true;if(syncing){again=true;return syncing}
+syncing=(async function(){try{do{again=false;var f=forceNext;forceNext=false;await syncOnce(t,f)}while(again)}finally{syncing=null}})();
+return syncing}
 var PACK=8;
-async function syncOnce(t){var b=base(t),r;
+async function syncOnce(t,force){var b=base(t),r;
 try{r=await late(fetch(b+'offline/list',{cache:'no-store',credentials:'same-origin'}),90000)}catch(e){return}
 if(!mw(r)||!r.ok)return;var L=await r.json(),map=(await kvGet('map:'+t))||{},now=Date.now(),c=await caches.open(PC);
+if(L.cs)await kvSet('cs:'+t,L.cs);
 cur[t]={v:L.v,f:{}};var todo=[],due=0,n1=0,d1=0;
 L.pages.forEach(function(p){var key=norm(p.u),m=map[key],t1=(p.t||1)===1;cur[t].f[key]=p.f;if(t1)n1++;
-if(m&&(m.f===p.f||now-m.t<p.r*1000)){if(t1)d1++;if(m.f!==p.f)due=due?Math.min(due,m.t+p.r*1000):m.t+p.r*1000;return}
+if(m&&(m.f===p.f||(!force&&now-m.t<p.r*1000))){if(t1)d1++;if(m.f!==p.f)due=due?Math.min(due,m.t+p.r*1000):m.t+p.r*1000;return}
 todo.push(p)});
 function prog(end){tell({t:'prog',n:d1,of:n1||1,end:end?1:0})}
 prog(d1>=n1);var fails=0;
@@ -5541,7 +5544,7 @@ return sv.v!==v||!sv.ok||(sv.due&&now>=sv.due)||now-sv.t>30*60000}
 self.addEventListener('sync',function(e){if(e.tag==='mw-out')e.waitUntil(flush().then(function(x){if(x.state==='down')throw 'retry'}))});
 self.addEventListener('periodicsync',function(e){if(e.tag==='mw-pages')e.waitUntil((async function(){await flush();
 var ks=await caches.open(PC).then(function(c){return c.keys()}),ts={};ks.forEach(function(q){var t=tokOf(q.url);if(t)ts[t]=1});
-for(var t in ts)await bgSync(t)})())});
+for(var t in ts)await bgSync(t,true)})())});
 self.addEventListener('message',function(e){var d=e.data||{},port=e.ports&&e.ports[0],job;
 if(d.t==='flush')job=flush();
 else if(d.t==='list')job=qAll().then(function(a){return {items:a.map(function(x){return {seq:x.seq,label:x.label,rej:x.rej||'',
@@ -5550,15 +5553,42 @@ else if(d.t==='drop')job=qDel(d.seq).then(function(){return {ok:1}});
 else if(d.t==='sync')job=(d.v?needSync(d.k,d.v):Promise.resolve(true)).then(function(go){return go?bgSync(d.k):null}).then(function(){return {ok:1}});
 else if(d.t==='ver'){cur[d.k]=cur[d.k]||{};cur[d.k].v=d.v;job=Promise.resolve({ok:1})}
 else if(d.t==='wipe')job=wipe().then(function(){return {ok:1}});
+else if(d.t==='pushkey')job=Promise.all([kvSet('push_key',d.key),kvSet('push_tok',d.k)]).then(function(){return {ok:1}});
 else if(d.t==='sv')job=Promise.all([kvGet('sv:'+d.k),caches.open(PC).then(function(c){return c.keys()})]).then(function(a){
 return {sv:a[0]||null,n:a[1].length}});
 else job=Promise.resolve(null);
 e.waitUntil(job.then(function(x){if(port)port.postMessage(x)},function(){if(port)port.postMessage(null)}))});
+// (2.09) «إشارة الإيقاظ» من جهاز المصنع (فارغة): يُرسل ما انتظر على الجوال، وينزّل ما تغيّر — والرابط مغلق
+function hm(){var d=new Date();return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)}
+async function toks(){var ks=await caches.open(PC).then(function(c){return c.keys()}),ts={};
+ks.forEach(function(q){var t=tokOf(q.url);if(t)ts[t]=1});var p=await kvGet('push_tok');if(p)ts[p]=1;return Object.keys(ts)}
+async function onPush(){var cs=await self.clients.matchAll({type:'window',includeUncontrolled:true}),
+vis=cs.some(function(c){return c.visibilityState==='visible'&&new URL(c.url).pathname.indexOf(PRE+'/m/')===0}),ts=await toks(),
+u=ts.length?base(ts[0]):PRE+'/';
+function show(b){return vis?Promise.resolve():self.registration.showNotification('جاديت',{body:b,tag:'jd-sync',silent:true,
+renotify:false,data:{u:u},icon:u+'icon-192.png'}).catch(function(){})}
+await show('🔄 '+hm());var ok=await pullAll(ts);await show((ok?'✅ ':'⏳ ')+hm())}
+async function pullAll(ts){ts=ts||await toks();var ok=ts.length>0,t0=Date.now();
+try{await late((async function(){await flush();for(var i=0;i<ts.length;i++){await bgSync(ts[i],true);var sv=await kvGet('sv:'+ts[i]);
+if(!sv||!sv.ok||sv.t<t0)ok=false}})(),240000)}catch(e){ok=false}
+await kvSet('push_at',{t:Date.now(),ok:ok});tell({t:'pushed',ok:ok});return ok}
+self.addEventListener('push',function(e){e.waitUntil(onPush())});
+self.addEventListener('notificationclick',function(e){e.notification.close();var u=(e.notification.data||{}).u||PRE+'/';
+e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(function(cs){
+for(var i=0;i<cs.length;i++)if(cs[i].url.indexOf(new URL(u,self.location.origin).href)===0&&cs[i].focus)return cs[i].focus();
+return self.clients.openWindow(u)}))});
+function b64u(s){s=String(s).replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var r=atob(s),a=new Uint8Array(r.length);
+for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a}
+self.addEventListener('pushsubscriptionchange',function(e){e.waitUntil((async function(){var k=await kvGet('push_key'),
+t=await kvGet('push_tok'),cs=t&&await kvGet('cs:'+t);if(!k||!t||!cs)return;
+var s=await self.registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(k)}),b=new URLSearchParams();
+b.set('_cs',cs);b.set('ep',s.endpoint);await fetch(base(t)+'push/sub',{method:'POST',body:b,credentials:'same-origin',
+headers:{'Content-Type':'application/x-www-form-urlencoded'}})})().catch(function(){}))});
 self.addEventListener('fetch',function(e){var req=e.request,u=new URL(req.url);
 if(u.origin!==self.location.origin||/\/sw\.js$/.test(u.pathname)||u.pathname.indexOf(PRE+'/m/')!==0&&!u.searchParams.get('k'))return;
-if(req.method==='POST'){if(/\/offline\/pack$|\/login$|\/unlock$/.test(u.pathname))return;e.respondWith(post(req));return}
+if(req.method==='POST'){if(/\/offline\/pack$|\/login$|\/unlock$|\/push\/sub$/.test(u.pathname))return;e.respondWith(post(req));return}
 if(req.method!=='GET')return;var sub=u.pathname.replace(/^.*?\/m\/[^\/]+/,'');
-if(sub==='/ver'||sub==='/offline/list'||u.searchParams.get('v')==='sig')return;
+if(sub==='/ver'||sub==='/offline/list'||sub==='/push/key'||u.searchParams.get('v')==='sig')return;
 if(/^\/(font\/|icon-|manifest)/.test(sub)){e.respondWith(staticFetch(req));return}
 e.respondWith(pageFetch(req,e))});""".replace("@APP@", APP_VERSION).replace("@LAYOUT@", LIVE_OFFLINE_LAYOUT)
 
@@ -5629,6 +5659,31 @@ if(j.v!==SIG&&idle()){refresh();return}
 if(j.v!==SIG)setTimeout(function x(){if(idle())refresh();else setTimeout(x,1000)},1000);
 if(j.v!==lastSync||Date.now()-lastSync2>120000){lastSync=j.v;lastSync2=Date.now();sw({t:'sync',k:K,v:j.v})}}}
 var lastSync2=0;
+// (2.09) «تحديث تلقائي»: الجوال يشترك في إشارة جهاز المصنع فيصحو وينزّل كل جديدٍ لحظتها ولو كان الرابط مغلقاً
+function b64u(s){s=String(s).replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var r=atob(s),a=new Uint8Array(r.length);
+for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a}
+function ub64(b){var a=new Uint8Array(b),s='';for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);
+return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+var PUSH=SW&&('PushManager' in window)&&('Notification' in window);
+async function pushOn(ask){try{if(!PUSH)return false;var reg=await navigator.serviceWorker.ready,
+r=await fetch(B+'push/key',{cache:'no-store',credentials:'same-origin'});if(!r.ok||!r.headers.get('X-MW'))return false;
+var j=await r.json();if(!j.k)return false;
+if(Notification.permission!=='granted'){if(!ask||await Notification.requestPermission()!=='granted')return false}
+var s=await reg.pushManager.getSubscription();
+if(s&&s.options&&s.options.applicationServerKey&&ub64(s.options.applicationServerKey)!==j.k){await s.unsubscribe();s=null}
+if(!s)s=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(j.k)});
+var mark=s.endpoint+'|'+j.k,at=0;try{at=+(localStorage.getItem('jd_push_t')||0);if(localStorage.getItem('jd_push')!==mark)at=0}catch(e){}
+if(Date.now()-at>864e5){var b=new URLSearchParams();b.set('_cs',j.cs);b.set('ep',s.endpoint);
+var x=await fetch(B+'push/sub',{method:'POST',body:b,credentials:'same-origin'});if(!x.ok)return false;
+try{localStorage.setItem('jd_push',mark);localStorage.setItem('jd_push_t',String(Date.now()))}catch(e){}}
+await sw({t:'pushkey',k:K,key:j.k});return true}catch(e){return false}}
+function pushChip(){if(!PUSH||Notification.permission!=='default'||!LV||document.getElementById('jd-push'))return;
+var b=document.createElement('button');b.id='jd-push';b.type='button';b.textContent='🔔 تحديث تلقائي';
+b.style.cssText='margin-inline-start:8px;font:inherit;font-size:12px;padding:3px 10px;border-radius:14px;border:1px solid #C9A227;'
++'background:#FFF8E1;color:#13213F;cursor:pointer';
+b.onclick=function(){b.disabled=true;pushOn(true).then(function(){if(Notification.permission!=='default')b.remove();else b.disabled=false})};
+LV.parentNode.insertBefore(b,LV.nextSibling)}
+if(PUSH){if(Notification.permission==='granted')setTimeout(function(){pushOn(false)},1500);else pushChip()}
 addEventListener('online',function(){wait=0});
 document.addEventListener('visibilitychange',function(){if(!document.hidden){wait=0;bar()}});
 addEventListener('pageshow',function(){bar()});
@@ -5717,6 +5772,291 @@ class _LiveTxnConn:
         return False
 
 
+# ── (2.09) نسخة الجوال تتحدث لحظةً بلحظة بلا سحابة: «إشارة إيقاظ» فارغة (Web Push) ──
+#   كل تغييرٍ على جهاز المصنع ← إشارةٌ بلا أي بيانات عبر خدمة إشعارات الجوال نفسها (Google/Apple/Mozilla/Microsoft) ←
+#   «عامل الخدمة» على الجوال يصحو وحده (ولو كان الرابط مغلقاً) وينزّل ما تغيّر من الجهاز مباشرةً (Tailscale) ويرسل ما
+#   انتظر عليه؛ فإذا انطفأ الجهاز بعدها كان على الجوال آخر ما فيه. مفتاح التوقيع (VAPID) يُولَّد عشوائياً على الجهاز ويبقى
+#   فيه، والاشتراكات في ملفٍ على الجهاز لا في القاعدة (فلا تُرفع مع النسخة الاحتياطية). التوقيع ES256 بحسابٍ صريح على
+#   منحنى P-256 (hashlib وحده — exe الحالي قد لا يحمل مكتبات التشفير)
+LIVE_PUSH_KEY_FILE, LIVE_PUSH_SUBS_FILE = "link_push.key", "link_push_subs.json"
+LIVE_PUSH_HOSTS = ("fcm.googleapis.com", "android.googleapis.com", "updates.push.services.mozilla.com",
+                   "push.apple.com", "notify.windows.com")
+_P256_P = 2 ** 256 - 2 ** 224 + 2 ** 192 + 2 ** 96 - 1
+_P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+_P256_G = (0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+           0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5)
+
+
+def _p256_double(pt):
+    x, y, z = pt
+    if not z or not y:
+        return (0, 1, 0)
+    p = _P256_P
+    ysq = y * y % p
+    s = 4 * x * ysq % p
+    zz = z * z % p
+    m = 3 * (x - zz) * (x + zz) % p                  # a = -3
+    nx = (m * m - 2 * s) % p
+    return (nx, (m * (s - nx) - 8 * ysq * ysq) % p, 2 * y * z % p)
+
+
+def _p256_add(a, b):
+    if not a[2]:
+        return b
+    if not b[2]:
+        return a
+    p = _P256_P
+    x1, y1, z1 = a
+    x2, y2, z2 = b
+    z1z1, z2z2 = z1 * z1 % p, z2 * z2 % p
+    u1, u2 = x1 * z2z2 % p, x2 * z1z1 % p
+    s1, s2 = y1 * z2 * z2z2 % p, y2 * z1 * z1z1 % p
+    if u1 == u2:
+        return _p256_double(a) if s1 == s2 else (0, 1, 0)
+    h, r = (u2 - u1) % p, (s2 - s1) % p
+    hh = h * h % p
+    hhh, v = h * hh % p, u1 * hh % p
+    nx = (r * r - hhh - 2 * v) % p
+    return (nx, (r * (v - nx) - s1 * hhh) % p, h * z1 * z2 % p)
+
+
+def p256_mul(k, point=_P256_G):
+    """k·النقطة على P-256 (إحداثيات جاكوبي) ← (x, y) أو None للّانهاية"""
+    acc, add = (0, 1, 0), (point[0], point[1], 1)
+    for bit in bin(int(k))[2:]:
+        acc = _p256_double(acc)
+        if bit == "1":
+            acc = _p256_add(acc, add)
+    x, y, z = acc
+    if not z:
+        return None
+    zi = pow(z, -1, _P256_P)
+    zi2 = zi * zi % _P256_P
+    return (x * zi2 % _P256_P, y * zi2 * zi % _P256_P)
+
+
+def p256_sign(priv, msg):
+    """توقيع ECDSA-SHA256 (r‖s، 64 بايتاً كما يطلبه ES256) — k عشوائيٌّ من os.urandom ممزوجٌ بالمفتاح والرسالة"""
+    e = int.from_bytes(hashlib.sha256(msg).digest(), "big")
+    while True:
+        k = int.from_bytes(hashlib.sha512(os.urandom(32) + int(priv).to_bytes(32, "big") + msg).digest(),
+                           "big") % (_P256_N - 1) + 1
+        r = p256_mul(k)[0] % _P256_N
+        s = pow(k, -1, _P256_N) * (e + r * priv) % _P256_N if r else 0
+        if r and s:
+            return r.to_bytes(32, "big") + s.to_bytes(32, "big")
+
+
+def b64url(raw):
+    return base64.urlsafe_b64encode(bytes(raw)).rstrip(b"=").decode("ascii")
+
+
+def live_push_host_ok(url):
+    """عنوان اشتراكٍ مقبول: https لخدمة إشعاراتٍ معروفة وحدها (لا يُرسل الجهاز إلى عنوانٍ آخر أبداً)"""
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(str(url or ""))
+        port = u.port
+    except ValueError:
+        return False
+    host = (u.hostname or "").lower()
+    return (u.scheme == "https" and port in (None, 443) and not u.username and not u.password and len(str(url)) <= 1024
+            and any(host == h or host.endswith("." + h) for h in LIVE_PUSH_HOSTS))
+
+
+def live_push_post(url, headers, timeout=15):
+    """يرسل الإشارة الفارغة ← رمز الرد (0: لا اتصال). لا يتبع التحويل إلى عنوانٍ آخر"""
+    import urllib.request
+    import urllib.error
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+
+    req = urllib.request.Request(url, data=b"", headers=dict(headers), method="POST")
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
+            return int(r.status)
+    except urllib.error.HTTPError as e:
+        return int(e.code)
+    except Exception:
+        return 0
+
+
+class LivePush:
+    """(2.09) يوقظ الجوال مع كل تغيير: خيطٌ خلفي يرسل لكل جوالٍ اشترك إشارةً فارغة. أول إشارة حين يصل الرابط من الإنترنت
+    (الحارس)، وبعدها مع كل تغيير خلال ثوانٍ، ولا أكثر من مرةٍ كل GAP ثانية (ما تغيّر بينهما يصل في الإشارة التالية)"""
+    DELAY, GAP, READY_WAIT, MAX_SUBS, TTL, DROP_FAILS = 3, 30, 180, 12, 2 * 24 * 3600, 5
+    # TTL: الجوال مطفأ أو بلا إنترنت ← خدمة الإشعارات تحتفظ بآخر إشارة (Topic) يومين وتسلّمها حين يتصل؛
+    # ولم يأتِ الجوال ليأخذ الجديد خلال RETRY_AFTER ثانية (لم يصل الجهاز حين صحا) ← تُعاد الإشارة حتى RETRIES مرات
+    RETRY_AFTER, RETRIES = 90, 3
+    TOPIC = "jdsync"
+
+    def __init__(self, folder=None, ready=None, post=None):
+        self.folder = folder or APP_DATA_DIR
+        self.ready = ready or (lambda: True)
+        self.post = post or live_push_post
+        self._lock = threading.Lock()
+        self._wake, self._stop = threading.Event(), threading.Event()
+        self.due, self.last_sent, self.started = None, 0.0, time.time()
+        self.pulled_at, self.confirm = 0.0, None      # آخر مرةٍ أخذ فيها جوالٌ قائمته، وإشارةٌ تنتظر أن يأخذها (وقتها، مراتها)
+        self.priv = self._load_key()
+        x, y = p256_mul(self.priv)
+        self.public = b64url(b"\x04" + x.to_bytes(32, "big") + y.to_bytes(32, "big"))
+        self.subs = self._load_subs()
+        self._jwt = {}
+        self.sent = self.failed = 0
+
+    def _path(self, name):
+        return os.path.join(self.folder, name)
+
+    def _write(self, name, text):
+        path = self._path(name)
+        try:
+            os.makedirs(self.folder, exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            replace_db_file(tmp, path)                     # الاستبدال بإعادة المحاولة (مضاد الفيروسات على ويندوز)
+        except OSError as e:
+            log_cloud_error("تعذّر حفظ إعداد التحديث اللحظي للجوال", e)
+
+    def _load_key(self):
+        try:
+            with open(self._path(LIVE_PUSH_KEY_FILE), encoding="ascii") as f:
+                raw = f.read().strip()
+            if re.fullmatch(r"[0-9a-f]{64}", raw) and 0 < int(raw, 16) < _P256_N:
+                return int(raw, 16)
+        except OSError:
+            pass
+        value = int.from_bytes(os.urandom(40), "big") % (_P256_N - 1) + 1
+        self._write(LIVE_PUSH_KEY_FILE, f"{value:064x}")
+        return value
+
+    def _load_subs(self):
+        try:
+            with open(self._path(LIVE_PUSH_SUBS_FILE), encoding="utf-8") as f:
+                data = json.load(f)
+            return [d for d in data if isinstance(d, dict) and live_push_host_ok(d.get("ep"))][-self.MAX_SUBS:]
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def _save_subs(self):
+        self._write(LIVE_PUSH_SUBS_FILE, json.dumps(self.subs, ensure_ascii=False))
+
+    def add(self, ep, host=""):
+        """اشتراك جوال (من الرابط بعد الدخول ورمز النماذج) — عنوانه وحده يكفي: الإشارة فارغة"""
+        ep, host = str(ep or ""), str(host or "").lower().split(":")[0]
+        if not live_push_host_ok(ep):
+            return False
+        if not re.fullmatch(r"[a-z0-9.-]{1,253}", host):
+            host = ""
+        with self._lock:
+            self.subs = [d for d in self.subs if d.get("ep") != ep]
+            self.subs.append({"ep": ep, "o": host, "ts": int(time.time()), "n": 0})
+            self.subs = self.subs[-self.MAX_SUBS:]
+            self._save_subs()
+        return True
+
+    def poke(self):
+        """تغيّر شيء: إشارةٌ بعد DELAY ثوانٍ (أو حين تنقضي GAP منذ السابقة)"""
+        with self._lock:
+            if self.due is None:
+                self.due = max(time.time() + self.DELAY, self.last_sent + self.GAP)
+        self._wake.set()
+
+    def pulled(self):
+        """جوالٌ أخذ قائمة الجديد (/offline/list): وصلت الإشارة"""
+        self.pulled_at = time.time()
+
+    def start(self):
+        threading.Thread(target=self._loop, name="JadeiteLinkPush", daemon=True).start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+        self._wake.set()
+
+    def ready_now(self):
+        try:
+            state = self.ready()
+        except Exception:
+            state = None
+        return state is True or (state is None and time.time() - self.started >= self.READY_WAIT)
+
+    def _loop(self):
+        while not self._stop.is_set():
+            self._wake.wait(1.0)
+            self._wake.clear()
+            try:
+                self.tick()
+            except Exception as e:
+                log_cloud_error("تعذّر إرسال التحديث اللحظي للجوال", e)
+
+    def tick(self, now=None):
+        now = time.time() if now is None else now
+        with self._lock:
+            c = self.confirm
+            if c and self.pulled_at >= c[0]:
+                self.confirm = c = None                   # أخذه الجوال
+            if c and self.due is None and now - c[0] >= self.RETRY_AFTER:
+                self.due = now                            # لم يأخذه: تُعاد الإشارة
+            if self.due is None or now < self.due:
+                return False
+            if not self.subs:
+                self.due = None
+                return False
+        if not self.ready_now():
+            return False                       # الرابط لا يصل من الإنترنت الآن: تنتظر الإشارة حتى يعود
+        with self._lock:
+            self.due, self.last_sent = None, now
+            c = self.confirm
+            tries = (c[1] + 1) if c and self.pulled_at < c[0] else 0
+            self.confirm = (now, tries) if tries < self.RETRIES else None
+        self.send_all()
+        return True
+
+    def jwt(self, aud, host):
+        sub = f"https://{host}" if host else "mailto:link@jadeite.invalid"
+        now = int(time.time())
+        hit = self._jwt.get((aud, sub))
+        if hit and hit[1] - now > 3600:
+            return hit[0]
+        exp = now + 12 * 3600
+        head = b64url(b'{"typ":"JWT","alg":"ES256"}')
+        body = b64url(json.dumps({"aud": aud, "exp": exp, "sub": sub}, separators=(",", ":")).encode("utf-8"))
+        token = f"{head}.{body}.{b64url(p256_sign(self.priv, f'{head}.{body}'.encode('ascii')))}"
+        self._jwt[(aud, sub)] = (token, exp)
+        return token
+
+    def send_all(self):
+        from urllib.parse import urlparse
+        changed = False
+        for sub in list(self.subs):
+            u = urlparse(sub["ep"])
+            code = self.post(sub["ep"], {
+                "TTL": str(self.TTL), "Urgency": "high", "Topic": self.TOPIC, "Content-Length": "0",
+                "Authorization": f"vapid t={self.jwt(f'{u.scheme}://{u.netloc}', sub.get('o'))}, k={self.public}"})
+            with self._lock:
+                if 200 <= code < 300:
+                    self.sent += 1
+                    if sub.get("n"):
+                        sub["n"], changed = 0, True
+                    continue
+                self.failed += 1
+                sub["n"] = int(sub.get("n") or 0) + 1
+                changed = True
+                if code in (404, 410) or (code in (400, 401, 403) and sub["n"] >= self.DROP_FAILS) or sub["n"] >= 200:
+                    self.subs = [d for d in self.subs if d is not sub]      # انتهى الاشتراك على الجوال
+        if changed:
+            with self._lock:
+                self._save_subs()
+
+
 class LiveViewServer:
     """خادم الرابط المباشر — يعمل في خيوط خلفية ولا يلمس الواجهة (pending: طابور إلى خيط الواجهة)"""
     MAX_REQUEST = 8192                # رأس الطلب
@@ -5742,7 +6082,7 @@ class LiveViewServer:
     PIN_MAX_FAILS, PIN_LOCK_SECONDS = 10, 900
     AUTH_COOKIE, AUTH_DAYS = "mw_a", 365
     OPEN_ROUTES = ("/ver", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/login", "/unlock", "/logout",
-                   "/offline/list", "/offline/pack")
+                   "/offline/list", "/offline/pack", "/push/key", "/push/sub")
     PACK_MAX, PACK_SECONDS = 25, 8           # (2.08) حُزمةٌ أخفّ: ٨ ثوانٍ على الأكثر، واستراحةٌ للبرنامج بين صفحاتها
     UNLOCK_COOKIE, UNLOCK_SECONDS = "mw_u", 12 * 3600
     # النموذج ← لوحته (عمليةٌ محفوظة على الجوال للوحةٍ انتهى فتحها تنتظر الرمز ولا تُرفض)
@@ -5791,6 +6131,7 @@ class LiveViewServer:
         self.allow_post = True         # (2.07) «السماح بالتسجيل من الرابط» من البرنامج
         self.app_version = APP_VERSION
         self._pin_fails = {"n": 0, "until": 0.0}
+        self.push = None               # (2.09) LivePush: إشارة إيقاظ الجوال مع كل تغيير
 
     def _get_sig(self):
         return self._sig
@@ -5802,6 +6143,8 @@ class LiveViewServer:
             self._sig = value
             if changed:
                 self._sig_cv.notify_all()
+        if changed and value is not None and self.push is not None:
+            self.push.poke()                               # (2.09) والجوال يصحو وينزّل الجديد ولو كان الرابط مغلقاً
 
     sig = property(_get_sig, _set_sig)
 
@@ -6076,8 +6419,21 @@ class LiveViewServer:
             if method == "POST":
                 return 401, self.message_page("أدخل رمز الدخول"), False, (("X-MW-Auth", "1"), ("X-MW-Offline", "no"))
             return 200, self.login_page(given, base), head_only, (("X-MW-Auth", "1"), ("X-MW-Offline", "no"))
+        if sub in ("/push/key", "/push/sub"):
+            # (2.09) اشتراك الجوال في «إشارة الإيقاظ»: المفتاح العام ورمز النماذج، ثم عنوان الاشتراك (خدمة إشعاراتٍ معروفة)
+            json_h = (("Content-Type", "application/json"), ("X-MW-Offline", "no"))
+            if self.push is None:
+                return 404, b"{}", head_only, json_h
+            if sub == "/push/key" and method != "POST":
+                return 200, json.dumps({"k": self.push.public, "cs": self.csrf(given)}).encode("utf-8"), head_only, json_h
+            if sub == "/push/sub" and method == "POST":
+                ok = self.push.add(form.get("ep"), headers.get("host", ""))
+                return (200 if ok else 400), (b'{"ok":1}' if ok else b'{"ok":0}'), False, json_h
+            return 405, b"{}", head_only, json_h
         if sub == "/offline/list" and method != "POST":
             params = {"v": "_list"}
+            if self.push is not None:
+                self.push.pulled()
         elif sub != "/":
             return 404, self.message_page("غير موجود"), head_only, ()
         if method == "POST":
@@ -27976,6 +28332,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self.live_awake_apply(None)                       # (2.06) الجهاز طبيعي: لا طلب طاقة ولا منع نوم
         self._live["guard"] = LiveGuard(lambda: getattr((self.__dict__.get("_live") or {}).get("server"), "port", None),
                                         lambda: (self.__dict__.get("_live") or {}).get("relay")).start()
+        # (2.09) إشارة إيقاظ الجوال: أول مرة حين يصل الرابط من الإنترنت، ثم مع كل تغيير
+        server.push = self._live["push"] = LivePush(ready=lambda: getattr(
+            (self.__dict__.get("_live") or {}).get("guard"), "ok", None)).start()
         self.live_start_relay()
         save_ui_pref(LIVE_ENABLED_PREF, True)
         self.live_sync_async()
@@ -28025,7 +28384,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             pass
         new = LiveViewServer(old.token, live["pending"], verifier=old.verifier)
         new.secret, new.pin, new.panel_pin, new.locked = old.secret, old.pin, old.panel_pin, old.locked
-        new.allow_post = old.allow_post
+        new.allow_post, new.push = old.allow_post, old.push
         for _ in range(3):
             try:
                 new.start(old.port or LIVE_PORT)
@@ -28051,7 +28410,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if user:
             self.live_report_state("أوقف المستخدم الرابط على جهاز المصنع")
         live = self.__dict__.pop("_live", None) or {}
-        for part in ("guard", "relay", "server"):
+        for part in ("guard", "push", "relay", "server"):
             obj = live.get(part)
             if obj is not None:
                 try:
