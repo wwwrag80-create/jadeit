@@ -157,11 +157,9 @@ print("✔ مع الرابط: الطلب فوراً ثم نوع الجهاز (ا
 
 # ═══ ٤) «السماح» على الجهاز، وما يراه المدير ═══
 notice = member("live_awake_notice")
-assert "self.LIVE_AWAKE_NOTICE_PREF" in notice and \
-    "if not force and power_ok and not standby_needed and load_ui_prefs().get(" in notice, "مرةً واحدة إن ضُبط كل شيء"
-assert "🔓 السماح" in notice and "live_power_fix(elevate=True)" in notice and "if not good:" in notice, \
-    "وإن لم يسمح ويندوز: زر «🔓 السماح» يطلب إذنه"
-assert "الشاشة تنطفئ طبيعياً" in notice and "الشاشة تبقى مضاءة" not in notice
+assert notice.rstrip().endswith("return None") and "CTkToplevel" not in notice and "السماح" not in notice.split('"""')[2], \
+    "(2.07.3) نافذة «يحتاج ويندوز إذنك — السماح» أُلغيت نهائياً: لا تُعرض ولو استُدعيت"
+assert "يحتاج ويندوز إذنك" not in src and "الشاشة تبقى مضاءة" not in src
 auto = member("live_power_auto")
 assert "live_awake_notice" not in auto and "elevate=True" not in auto and "live_wake_disarm()" in auto \
     and "live_power_normal_cmds()" in auto and "save_ui_pref(self.LIVE_POWER_NORMAL_PREF, True)" in auto, \

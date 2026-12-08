@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.07.2"
+APP_VERSION = "2.07.3"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -13926,8 +13926,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 border_width=1, border_color=(UI["line"], "#3A434F"), text_color=(UI["ink"], "#E6EDF3"),
                 hover_color=(UI["surface_alt"], "#232A33"), command=self.open_live_view_dialog)
             self.btn_live_view.pack(side="right", padx=(0, 6))
-            HoverTip(self.btn_live_view, "الرابط المباشر: رابطٌ ثابت خاص للمدير يفتح هذا الجهاز من أي مكان — عرضٌ وإضافة "
-                                         "وتعديل ولوحة تحكم، بلا سحابة")
+            _HoverTip(self.btn_live_view, self.live_guard_tip)   # (2.07.3) حال الحارس وآخر أحداثه داخل زر «مباشر»
         # المحذوفات (1.96): لا يُحذف شيءٌ نهائياً — كل حركة حُذفت هنا بوقتها وسببها وتُستعاد
         btn_bin = ctk.CTkButton(
             tools_row, text="🗑️ المحذوفات", width=104, height=32, corner_radius=10,
@@ -14241,12 +14240,6 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                       hover_color="#22304A", text_color="#E9C75C",
                       command=lambda: self.gold_watcher and self.gold_watcher.refresh_now()
                       ).pack(side="left", padx=10)
-        # (2.07.1) حارس رابط المدير في الشريط السفلي: «🔗 رابط المدير يعمل» أو «منقطع» — والمرور عليه يعرض آخر فحصٍ وأحداثه،
-        # والنقر يفتح نافذة الرابط
-        self.lbl_link_guard = ctk.CTkLabel(self.gold_bar, text="", cursor="hand2",
-                                           font=ctk.CTkFont(family=UI_FONT, size=14, weight="bold"), text_color="#7EE2B8")
-        self.lbl_link_guard.bind("<Button-1>", lambda _e: self.open_live_view_dialog())
-        _HoverTip(self.lbl_link_guard, self.live_guard_tip)
         # مدة الاشتراك: في الشريط السفلي الظاهر على كل الشاشات (خانة الحالة أعلى الشاشة تُزاح
         # على الشاشات المتوسطة). يظهر فقط لحساب حدّد له المدير مدة — update_access_ui
         self.lbl_access = ctk.CTkLabel(self.gold_bar, text="", font=ctk.CTkFont(family=UI_FONT, size=14, weight="bold"),
@@ -28054,74 +28047,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     LIVE_AWAKE_NOTICE_PREF = "live_awake_notice_v3"      # (2.04) مرةً أخرى: الشاشة تنطفئ طبيعياً والرابط في الخلفية
 
     def live_awake_notice(self, power_ok, force=False):
-        """(2.00.1) على جهاز المصنع: «السماح» — ما فُعّل ليبقى الرابط يعمل (الغطاء، والسكون، والشاشة) — مرةً واحدة على
-        الجهاز (أو إن لم يسمح ويندوز بضبط الطاقة: زر «🔓 السماح» يطلب إذنه)"""
-        live = self.__dict__.get("_live") or {}
-        standby_needed = bool(live.get("modern_standby")) and not live.get("aoac_override")
-        if not force and power_ok and not standby_needed and load_ui_prefs().get(self.LIVE_AWAKE_NOTICE_PREF):
-            return None
-        old = self.__dict__.get("_awake_notice")
-        if old is not None and old.winfo_exists():
-            old.destroy()
-        win = ctk.CTkToplevel(self)
-        self._awake_notice = win
-        win.title("رابط المدير — يعمل في الخلفية")
-        self.fit_dialog_to_screen(win, 760, 360)
-        win.transient(self)
-        win.configure(fg_color=(UI["canvas"], "#10141A"))
-        ok_color, bad_color = (UI["success"], "#7EE2B8"), (UI["danger"], "#F08A8F")
-        good = power_ok and not standby_needed
-        ctk.CTkLabel(win, text="🟢 رابط المدير يعمل في الخلفية على هذا الجهاز" if good else
-                     "⚠️ يحتاج ويندوز إذنك مرة واحدة", font=(UI_FONT, 19, "bold"),
-                     text_color=ok_color if good else bad_color).pack(padx=22, pady=(16, 6))
-        lines = ["✔ الشاشة تنطفئ طبيعياً — والرابط يعمل في الخلفية ما دام الشاحن موصولاً",
-                 ("✔ " if power_ok else "✘ ") + "على الشاحن لا نوم: لا يدخل السكون (طلبٌ رسمي من ويندوز باسم البرنامج)، "
-                 "وإغلاق الغطاء لا ينيمه",
-                 "✔ على البطارية الجهاز طبيعي: ينام كعادته حمايةً للبطارية — ويعود الرابط وحده عند الشحن والاستيقاظ",
-                 "✔ وإن نام على الشاحن يوقظه ويندوز خلال ١٠ دقائق فيعود الرابط وحده"]
-        if standby_needed:
-            lines.append("✘ هذا الجهاز «سكونٌ حديث»: انطفاء شاشته يُنيمه فيتوقف الرابط — اضغط «🔓 السماح» مرةً واحدة "
-                         "ثم أعد تشغيل الجهاز: بعدها تنطفئ الشاشة والجهاز يعمل والرابط معه")
-        elif live.get("modern_standby") and live.get("aoac_override"):
-            lines.append("⏳ ضُبط الجهاز لتنطفئ شاشته والرابط يعمل — أعد تشغيل الجهاز مرةً واحدة ليعمل الإعداد")
-        lines.append("🔌 أبقِ الشاحن موصولاً")
-        ctk.CTkLabel(win, text="\n".join(lines), font=(UI_FONT, 15), justify="right", anchor="e", wraplength=660,
-                     text_color=(UI["ink"], "#E5E7EB")).pack(padx=22, pady=4, fill="x")
-        bar = ctk.CTkFrame(win, fg_color="transparent")
-        bar.pack(pady=(10, 16))
-
-        def allow():
-            btn_allow.configure(state="disabled", text="⏳ اضغط «نعم» في رسالة ويندوز…")
-
-            def work():
-                res = live_power_fix(elevate=True) if not power_ok else (True, "")
-                standby = live_disable_modern_standby() if standby_needed else (True, "")
-                return res, standby
-
-            def done(res):
-                (p_ok, _why), (s_ok, _why2) = res if isinstance(res, tuple) and len(res) == 2 else \
-                    ((False, ""), (False, ""))
-                if live is not None:
-                    live["power_ok"] = bool(p_ok)
-                    if standby_needed and s_ok:
-                        live["aoac_override"] = True
-                if win.winfo_exists():
-                    win.destroy()
-                if standby_needed and s_ok:
-                    self.live_restart_offer()
-                    return
-                self.live_awake_notice(bool(p_ok), force=True)
-            tk_background(self, work, done)
-        btn_allow = ctk.CTkButton(bar, text="🔓 السماح", width=160, height=40, font=(UI_FONT, 15, "bold"), command=allow,
-                                  **BUTTON_STYLES["primary"])
-        if not good:
-            btn_allow.pack(side="right", padx=6)
-        ctk.CTkButton(bar, text="موافق", width=120, height=40, font=(UI_FONT, 15, "bold"), command=win.destroy,
-                      **BUTTON_STYLES["primary" if good else "secondary"]).pack(side="right", padx=6)
-        if good:
-            save_ui_pref(self.LIVE_AWAKE_NOTICE_PREF, True)
-        win._allow, win._lines = allow, lines                       # للاختبار
-        return win
+        """(2.07.3) نافذة «السماح» (إذن ويندوز) أُلغيت نهائياً (لا تُستدعى منذ 2.06): الجهاز طبيعي، والرابط يعمل
+        من محفوظات الجوال حين ينام — فلا تُعرض أبداً ولو استُدعيت"""
+        return None
 
     def live_restart_offer(self):
         """(2.04) بعد «السماح» على جهاز «سكونٍ حديث»: إعادة التشغيل مرةً ليعمل الإعداد — الآن (بعد دقيقة) أو لاحقاً"""
@@ -28466,25 +28394,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         return True
 
     def update_link_indicator(self):
-        """(2.07.1) مؤشّر الحارس في الشريط السفلي — يظهر ما دام الرابط يعمل على هذا الجهاز"""
-        lbl = self.__dict__.get("lbl_link_guard")
-        if lbl is None:
-            return
-        live = self.__dict__.get("_live") or {}
-        guard = live.get("guard")
-        try:
-            if live.get("server") is None or guard is None:
-                if lbl.winfo_ismapped():
-                    lbl.pack_forget()
-                return
-            text, color = (("🔗 رابط المدير يعمل", "#7EE2B8") if guard.ok else
-                           ("⛔ رابط المدير منقطع", "#F08A8F") if guard.ok is False else ("⏳ رابط المدير يتصل…", "#F0CF6A"))
-            if lbl.cget("text") != text:
-                lbl.configure(text=text, text_color=color)
-            if not lbl.winfo_ismapped():
-                lbl.pack(side="left", padx=10)
-        except Exception:
-            pass
+        """(2.07.3) حارس الرابط داخل زر «مباشر»: يُحدَّث كل ثانية (ولا يُعاد رسم الزر إلا إن تغيّرت حاله)"""
+        self.update_live_button()
 
     def live_guard_lines(self, events=5):
         guard = (self.__dict__.get("_live") or {}).get("guard")
@@ -28507,17 +28418,23 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         btn = getattr(self, "btn_live_view", None)
         if btn is None:
             return
-        state = self.live_state()
-        guard = (self.__dict__.get("_live") or {}).get("guard")
+        live = self.__dict__.get("_live") or {}
+        guard = live.get("guard")
+        running = live.get("server") is not None
+        # (2.07.3) حال رابط المدير داخل الزر نفسه — والمرور عليه يعرض آخر فحصٍ وأحداث الحارس
+        if running and guard is not None and guard.ok:
+            look = ("🔗 مباشر · يعمل", (UI["success"], "#7EE2B8"))
+        elif running and guard is not None and guard.ok is False:
+            look = ("⛔ مباشر · منقطع", (UI["danger"], "#F08A8F"))
+        elif running:
+            look = ("⏳ مباشر · يتصل", (UI["ink"], "#F0CF6A"))
+        else:
+            look = ("🌐 مباشر", (UI["ink"], "#E6EDF3"))
+        if self.__dict__.get("_live_btn_look") == look:
+            return
         try:
-            if guard is not None and guard.ok is False:
-                btn.configure(text="🔴 مباشر · منقطع", text_color=(UI["danger"], "#F08A8F"))
-            elif state["link"]:
-                btn.configure(text="🟢 مباشر · 🔗 يعمل", text_color=(UI["success"], "#7EE2B8"))
-            elif state["running"]:
-                btn.configure(text="🟡 مباشر", text_color=(UI["ink"], "#F0CF6A"))
-            else:
-                btn.configure(text="🌐 مباشر", text_color=(UI["ink"], "#E6EDF3"))
+            btn.configure(text=look[0], text_color=look[1])
+            self._live_btn_look = look
         except Exception:
             pass
 

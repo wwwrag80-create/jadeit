@@ -449,8 +449,10 @@ for need in ("[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/
     assert need in BOOK, need
 print("✔ الجوال: «عامل الخدمة» (الجهاز أولاً والمحفوظ بعد ثانيتين، والفتح الفوري للحالية، والحُزَم، وما لا يُحفظ، والمسح "
       "بـX-MW-Gone، والطابور بالمرفوض وانتظار الرمز)، والصفحة (الدفع المعلّق، والتحديث بعد ٣ ثوانٍ سكون، والإصدار)، والكشف")
-ind = member("update_link_indicator")
-assert "🔗 رابط المدير يعمل" in ind and "⛔ رابط المدير منقطع" in ind
+btn = member("update_live_button")
+assert "🔗 مباشر · يعمل" in btn and "⛔ مباشر · منقطع" in btn and "self.update_live_button()" in member("update_link_indicator")
+assert "_HoverTip(self.btn_live_view, self.live_guard_tip)" in src and "lbl_link_guard" not in src, \
+    "(2.07.3) الحارس داخل زر «مباشر» لا أسفل الشاشة"
 assert "الحارس يفحص الطريق لحظة بلحظة ويصلحه وحده." in member("live_guard_lines") and "انقر لفتح «رابط المدير»." in \
     member("live_guard_tip")
 win = member("open_live_view_dialog")

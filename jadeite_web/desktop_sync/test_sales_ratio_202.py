@@ -259,7 +259,7 @@ assert "live_wake_disarm()" in member("on_app_closing")
 tick = member("live_auto_tick")
 assert "self.live_power_auto()" in tick and "live_wake_arm" not in tick, "(2.06) لا إيقاظ: الجهاز طبيعي"
 assert '= "live_awake_notice_v' in member("LIVE_AWAKE_NOTICE_PREF"), "نافذة «السماح» مرةً أخرى بما أُضيف"
-assert "يوقظه ويندوز خلال ١٠ دقائق" in member("live_awake_notice")
+assert member("live_awake_notice").rstrip().endswith("return None"), "(2.07.3) النافذة أُلغيت"
 print("✔ الرابط في الخلفية: الطاقة تُراجع كل ١٥ دقيقة بلا إذن، ومهمة إيقاظ يتقدّم موعدها (UTF-16، على الشاحن وحده) "
       "وتُحذف بإغلاق البرنامج")
 print("\n✅ 2.02: النسبة الثابتة، وكم التعديل، والرابط في الخلفية، والبحث عن الطقم سليمة")
