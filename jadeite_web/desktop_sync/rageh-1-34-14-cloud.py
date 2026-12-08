@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.07.3"
+APP_VERSION = "2.08.0"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -320,6 +320,9 @@ KHAYAS_MARK_ASSEMBLER = 5.0  # خياس المركب (مأخوذ من مراحل
 #  خياس البوليش، وخياس المركب (محمّل أصلاً على صندوق المركبين)، وصافي الطقم.
 # ══════════════════════════════════════════════════════════════════════════
 MEMO_STATUS = "MEMO"
+# (2.08) صفٌّ مستبعد في المصنعين/المركبين: حركاته الفعّالة (ACTIVE وحدها) تصير بهذه الحالة — فتخرج من كل حسابٍ وصندوقٍ
+# وخزينةٍ وكشفٍ كأنها محذوفة (الفلتر أعلاه)، وتبقى في القاعدة ويُعرض صفّها مظلّلاً للعرض، وإلغاء الاستبعاد يعيدها ACTIVE كما كانت
+EXCLUDED_STATUS = "EXCLUDED"
 
 # الحالات التي تُقرأ عند إعادة بناء فاتورة مبيعات أو حذفها
 SALE_READ_STATUSES = ("ACTIVE", "SETTLED_INOUT", MEMO_STATUS)
@@ -5401,7 +5404,7 @@ function tokOf(u){var x=new URL(u,self.location.origin),m=x.pathname.match(/\/m\
 return m?decodeURIComponent(m[1]):(x.searchParams.get('k')||'')}
 function base(t){return PRE+'/m/'+encodeURIComponent(t)+'/'}
 function norm(u){var x=new URL(u,self.location.origin),t=tokOf(u),y=new URL(base(t),x.origin);
-x.searchParams.forEach(function(v,k){if(DROP.indexOf(k)<0)y.searchParams.append(k,v)});y.searchParams.sort();return y.toString()}
+x.searchParams.forEach(function(v,k){if(DROP.indexOf(k)<0&&v!=='')y.searchParams.append(k,v)});y.searchParams.sort();return y.toString()}
 function late(p,ms){return new Promise(function(res,rej){var t=setTimeout(function(){rej('timeout')},ms);
 p.then(function(r){clearTimeout(t);res(r)},function(e){clearTimeout(t);rej(e)})})}
 function mw(r){return !!(r&&r.headers&&r.headers.get('X-MW'))}
@@ -5469,9 +5472,14 @@ if(e==='timeout'&&!isDown()){try{return await late(p,25000)}catch(_){}}
 if(why==='gone')return waitPage(u,'gone');
 if(!nav)return new Response('',{status:504,headers:{'X-MW-From':'sw'}});
 if(v==='recent'&&/[?&]id=/.test(u)||v==='sedit')return page('تعديل','<h2>✎ تعديل هذا المستند يحتاج جهاز المصنع</h2><p><a href="'+base(t)+'">🏠 الرئيسية</a></p>');
-var bk=await c.match(norm(base(t)+'?v=book'));
-if(bk&&v!=='book')return Response.redirect(base(t)+'?v=book&miss=1',302);
+var alt=await nearest(c,u,t);if(alt)return locked(alt)?lockedPage(u):fromCache(alt);
 return waitPage(u,why,code)}}
+async function nearest(c,u,t){var x=new URL(norm(u)),v=x.searchParams.get('v')||'',keys=await c.keys(),
+b=new URL(base(t),self.location.origin).pathname,same=null,sp='',home=null,book=null,any=null;
+for(var i=0;i<keys.length;i++){var y=new URL(keys[i].url);if(y.pathname!==b)continue;var yv=y.searchParams.get('v')||'';
+if(yv==='data'||yv==='_list')continue;any=keys[i];var yp=y.searchParams.get('p')||'';
+if(v&&yv===v&&(!same||yp>sp)){same=keys[i];sp=yp}if(!yv)home=keys[i];if(yv==='book')book=keys[i]}
+var k=same||(v?book||home:home||book)||any;return k?c.match(k):null}
 async function staticFetch(req){var c=await caches.open(PC),key=norm(req.url),hit=await c.match(key);if(hit)return hit;
 var r=await fetch(req);if(r.ok&&mw(r))await save(key,r);return r}
 var LABEL={add:'عملية جديدة',je_save:'قيد يومي',inb_save:'وارد',rec_save:'استرجاع',mach_save:'مكينة',move_save:'تعديل حركة',
@@ -5503,28 +5511,31 @@ var left=(await qAll()).length;tell({t:'flushed',r:out,state:state,left:left});r
 var syncing=null,again=false;
 async function bgSync(t){if(!t)return;if(syncing){again=true;return syncing}
 syncing=(async function(){try{do{again=false;await syncOnce(t)}while(again)}finally{syncing=null}})();return syncing}
+var PACK=8;
 async function syncOnce(t){var b=base(t),r;
-try{r=await late(fetch(b+'offline/list',{cache:'no-store',credentials:'same-origin'}),60000)}catch(e){return}
+try{r=await late(fetch(b+'offline/list',{cache:'no-store',credentials:'same-origin'}),90000)}catch(e){return}
 if(!mw(r)||!r.ok)return;var L=await r.json(),map=(await kvGet('map:'+t))||{},now=Date.now(),c=await caches.open(PC);
-cur[t]={v:L.v,f:{}};var todo=[],done=0,due=0;
-L.pages.forEach(function(p){var key=norm(p.u),m=map[key];cur[t].f[key]=p.f;
-if(m&&m.f===p.f){done++;return}
-if(m&&now-m.t<p.r*1000){done++;due=due?Math.min(due,m.t+p.r*1000):m.t+p.r*1000;return}todo.push(p)});
-var total=L.pages.length,fails=0,more=false,start=done;tell({t:'prog',n:done,of:total});
-for(var i=0;i<todo.length&&fails<3;i+=25*2){var batch=[todo.slice(i,i+25),todo.slice(i+25,i+50)].filter(function(x){return x.length});
-var res=await Promise.all(batch.map(function(ps){var body=new URLSearchParams();body.set('_cs',L.cs);
+cur[t]={v:L.v,f:{}};var todo=[],due=0,n1=0,d1=0;
+L.pages.forEach(function(p){var key=norm(p.u),m=map[key],t1=(p.t||1)===1;cur[t].f[key]=p.f;if(t1)n1++;
+if(m&&(m.f===p.f||now-m.t<p.r*1000)){if(t1)d1++;if(m.f!==p.f)due=due?Math.min(due,m.t+p.r*1000):m.t+p.r*1000;return}
+todo.push(p)});
+function prog(end){tell({t:'prog',n:d1,of:n1||1,end:end?1:0})}
+prog(d1>=n1);var fails=0;
+while(todo.length&&fails<5){var ps=todo.slice(0,PACK),body=new URLSearchParams(),pk=null;body.set('_cs',L.cs);
 ps.forEach(function(p){body.append('u',p.u)});
-return late(fetch(b+'offline/pack',{method:'POST',body:body,credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'}}),45000)
-.then(function(x){return x.ok&&mw(x)?x.json():null},function(){return null})}));
-for(var j=0;j<res.length;j++){var pk=res[j];if(!pk){fails++;continue}fails=0;
-for(var k=0;k<pk.pages.length;k++){var g=pk.pages[k],key=norm(g.u),f=cur[t].f[key]||'';
+try{var x=await late(fetch(b+'offline/pack',{method:'POST',body:body,credentials:'same-origin',
+headers:{'Content-Type':'application/x-www-form-urlencoded'}}),90000);if(x.ok&&mw(x))pk=await x.json()}catch(e){}
+if(!pk||!pk.pages||!pk.pages.length){fails++;await new Promise(function(z){setTimeout(z,4000)});continue}
+fails=0;var got={};
+for(var k=0;k<pk.pages.length;k++){var g=pk.pages[k],key=norm(g.u),f=cur[t].f[key]||'';got[g.u]=1;
 if(g.s===200&&(g.h['X-MW-Offline']||'')!=='no'){var h=Object.assign({},g.h,{'X-MW-F':f,'X-MW-Saved':String(Date.now())});
 try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(e){var ks=await c.keys();
 for(var z=0;z<ks.length;z++)if(/[?&]id=/.test(ks[z].url))await c.delete(ks[z]);try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(_){}}}
-map[key]={f:f,t:Date.now()};done++}if(pk.more)more=true}
-await kvSet('map:'+t,map);tell({t:'prog',n:done,of:total})}
-var ok=done>=total;await kvSet('sv:'+t,{v:L.v,ok:ok,t:Date.now(),due:due});
-if(!ok&&fails<3&&done>start)again=true;tell({t:'prog',n:done,of:total,end:ok?1:0})}
+map[key]={f:f,t:Date.now()}}
+ps.forEach(function(p){if(got[p.u]&&(p.t||1)===1)d1++});
+todo=ps.filter(function(p){return !got[p.u]}).concat(todo.slice(ps.length));
+await kvSet('map:'+t,map);prog(d1>=n1);await new Promise(function(z){setTimeout(z,250)})}
+var ok=!todo.length;await kvSet('sv:'+t,{v:L.v,ok:ok,t:Date.now(),due:due});prog(d1>=n1)}
 async function needSync(t,v){var sv=await kvGet('sv:'+t);if(!sv)return true;var now=Date.now();
 return sv.v!==v||!sv.ok||(sv.due&&now>=sv.due)||now-sv.t>30*60000}
 self.addEventListener('sync',function(e){if(e.tag==='mw-out')e.waitUntil(flush().then(function(x){if(x.state==='down')throw 'retry'}))});
@@ -5602,15 +5613,15 @@ b.onclick=function(e){e.preventDefault();sw({t:'drop',seq:x.seq}).then(bar)};d.a
 qb.style.display='block'})}
 function live(){if(!LV)return;if(online){LV.innerHTML=LV0+(prog?' · '+prog:'')}else LV.textContent='● آخر تحديث '+GEN}
 var prT=0,tries=0;
-setInterval(function(){if(prog&&online&&Date.now()-prT>20000){if(++tries>3){prog='';live();return}prT=Date.now();sw({t:'sync',k:K})}},5000);
-var lastSync=0,wait=1000,polling=false;
+setInterval(function(){if(prog&&online&&Date.now()-prT>20000){prT=Date.now();sw({t:'sync',k:K})}},5000);
+var lastSync=0,wait=1000,polling=false,first=true;
 async function poll(){if(polling)return;polling=true;
 while(true){var j=null,c=new AbortController(),t=setTimeout(function(){c.abort()},35000);
-try{var r=await fetch(B+'ver?w='+encodeURIComponent(last),{cache:'no-store',signal:c.signal});
+try{var r=await fetch(B+'ver'+(first?'':'?w='+encodeURIComponent(last)),{cache:'no-store',signal:c.signal});
 if(r.headers.get('X-MW')&&r.ok)j=await r.json();else if(r.headers.get('X-MW-Gone')){sw({t:'wipe'})}}catch(e){}
 clearTimeout(t);
 if(!j){if(online){online=false;live()}await new Promise(function(z){setTimeout(z,wait)});wait=Math.min(5000,wait+1000);continue}
-wait=1000;if(!online){online=true;live()}last=j.v;sw({t:'ver',k:K,v:j.v});
+wait=1000;first=false;if(!online){online=true;live()}last=j.v;sw({t:'ver',k:K,v:j.v});
 sw({t:'flush'}).then(bar);
 if(j.a&&APP&&j.a!==APP){navigator.serviceWorker&&navigator.serviceWorker.getRegistration().then(function(g){if(g)g.update()});
 if(idle()){refresh();return}}
@@ -5732,7 +5743,7 @@ class LiveViewServer:
     AUTH_COOKIE, AUTH_DAYS = "mw_a", 365
     OPEN_ROUTES = ("/ver", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/login", "/unlock", "/logout",
                    "/offline/list", "/offline/pack")
-    PACK_MAX, PACK_SECONDS = 25, 12
+    PACK_MAX, PACK_SECONDS = 25, 8           # (2.08) حُزمةٌ أخفّ: ٨ ثوانٍ على الأكثر، واستراحةٌ للبرنامج بين صفحاتها
     UNLOCK_COOKIE, UNLOCK_SECONDS = "mw_u", 12 * 3600
     # النموذج ← لوحته (عمليةٌ محفوظة على الجوال للوحةٍ انتهى فتحها تنتظر الرمز ولا تُرفض)
     ACTION_PANEL = {"add": "add", "inb_save": "add", "je_save": "add", "rec_save": "add", "mach_save": "add",
@@ -6132,8 +6143,10 @@ class LiveViewServer:
         host = headers.get("host", "127.0.0.1")
         out, end, urls = [], time.monotonic() + self.PACK_SECONDS, (form.get("u") or [])[:self.PACK_MAX]
         for u in urls:
-            if time.monotonic() > end:
+            if time.monotonic() > end or self._stop.is_set():
                 break
+            if out:
+                time.sleep(0.05)                       # البرنامج على الجهاز يتنفّس بين صفحات الحزمة (لا ثقل)
             if not (u == base or u.startswith(base + "?")) or any(c in u for c in "\r\n "):
                 continue
             raw = (f"GET {u} HTTP/1.1\r\nHost: {host}\r\n" + (f"Cookie: {cookie}\r\n" if cookie else "")
@@ -14516,6 +14529,28 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             out = [(k, v, d + sold(v), a) if k == "رقم تشغيل" else (k, v, d, a) for k, v, d, a in out]
         return out
 
+    def search_set_columns(self, sets):
+        """(2.08) لأرقام التشغيل الظاهرة في البحث: {الرقم: (مباع؟، المصنّع، المركّب)} — «مباع» = خرج بفاتورة مبيعات،
+        والمصنّع والمركّب من حركاتهما الفعّالة على الرقم (المستبعد خارجها كالمحذوف)"""
+        sets = {s for s in sets if s}
+        if not sets:
+            return {}
+        mfg, asm = set(self.categories.get("المصنعين", [])), set(self.categories.get("المركبين", []))
+        out = {s: [False, [], []] for s in sets}
+        for inv in self.invoices.values():
+            sn = self.normalize_set_number(inv.get("set_number"))
+            if sn not in out:
+                continue
+            st, name = inv.get("settled_status"), inv.get("الاسم")
+            if inv.get("النوع") in self.SALE_TYPES and st in SALE_READ_STATUSES:
+                out[sn][0] = True
+            elif st in self.TRACE_STATUSES and inv.get("النوع") not in self.JOURNAL_TYPES:
+                for who, pool, idx in ((name, mfg, 1), (name, asm, 2)):
+                    if who in pool and who not in out[sn][idx]:
+                        out[sn][idx].append(who)
+        return {s: ("✅ مباع" if v[0] else "غير مباع", "، ".join(v[1]) or "-", "، ".join(v[2]) or "-")
+                for s, v in out.items()}
+
     def open_account_statement_for(self, name):
         self.navigate_to_screen("كشف حساب")
         if hasattr(self, "kh_account_name"):
@@ -14531,7 +14566,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         win = ctk.CTkToplevel(self)
         self._search_win = win
         win.title("بحث شامل")
-        win.geometry("760x520")
+        win.geometry("980x540")
         win.transient(self)
         ctk.CTkLabel(win, text="🔍 بحث شامل", font=(UI_FONT, 19, "bold"), text_color=UI_TITLE).pack(pady=(14, 2))
         ctk.CTkLabel(win, text="اسم حساب أو عامل أو مورد · رقم تشغيل (أو امسح باركوده) · رقم فاتورة مبيعات · رقم حركة",
@@ -14542,10 +14577,13 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         status.pack()
         frame = ttk.Frame(win)
         frame.pack(fill="both", expand=True, padx=18, pady=(4, 6))
-        cols = ("النوع", "القيمة", "التفاصيل")
+        # (2.08) رقم التشغيل: مباع أو غير مباع، والمصنّع والمركّب — وEnter يفتح قالبه
+        cols = ("النوع", "القيمة", "الحالة", "المصنّع", "المركّب", "التفاصيل")
         tree = self.create_standard_treeview(frame, cols, height=12)
-        for c, w in zip(cols, (130, 200, 360)):
+        for c, w in zip(cols, (100, 120, 90, 130, 130, 300)):
             tree.column(c, width=w, anchor="center")
+        tree.tag_configure("sold", foreground="#1E8E5A")
+        tree.tag_configure("unsold", foreground="#B7791F")
         state = {"rows": [], "job": None}
 
         def run():
@@ -14554,8 +14592,11 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             state["rows"] = rows
             for i in tree.get_children():
                 tree.delete(i)
+            info = self.search_set_columns({v for k, v, _d, _a in rows if k == "رقم تشغيل"})
             for n, (kind, value, detail, _a) in enumerate(rows):
-                tree.insert("", "end", iid=str(n), values=(kind, value, detail))
+                st, mk, asm = info.get(value, ("", "", "")) if kind == "رقم تشغيل" else ("", "", "")
+                tree.insert("", "end", iid=str(n), values=(kind, value, st, mk, asm, detail),
+                            tags=(("sold",) if st == "✅ مباع" else ("unsold",)) if st else ())
             if rows:
                 tree.selection_set("0")
             status.configure(text=(f"{len(rows)} نتيجة — Enter أو النقر المزدوج يفتح المحدد" if rows
@@ -15880,6 +15921,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
         btn_edit_row = ctk.CTkButton(ledger_header, text="✏️ تعديل", font=(UI_FONT, 13, "bold"), fg_color=UI["edit"], hover_color=UI["edit_hover"], width=90, height=30, command=self.op_ledger_edit_selected)
         btn_edit_row.pack(side="left", padx=3)
+        # (2.08) استبعاد الصف المحدد (أو إعادته) في المصنعين والمركبين
+        ctk.CTkButton(ledger_header, text="🚫 استبعاد", font=(UI_FONT, 13, "bold"), width=96, height=30,
+                      command=self.op_ledger_toggle_exclusion, **BUTTON_STYLES["secondary"]).pack(side="left", padx=3)
 
         # سطر الإجماليات يُحجز أسفل الشاشة قبل الجدول، فيأخذ الجدول كل ما بينهما
         self.lbl_op_ledger_totals = ctk.CTkLabel(self.mfg_inst_container, text="", font=(UI_FONT, 14, "bold"), text_color=UI_TITLE)
@@ -18501,6 +18545,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
         self.op_ledger_tree.tag_configure("total_tag", foreground="#d4af37", font=(UI_FONT, 13, "bold"))
         self.op_ledger_tree.tag_configure("red_tag", foreground="#e74c3c", font=(UI_FONT, 13, "bold"))
+        # (2.08) الصف المستبعد: تظليلٌ بسيط ولونٌ هادئ — ظاهرٌ في مكانه، وخارج كل حساب
+        self.op_ledger_tree.tag_configure("excluded_tag", background="#E9ECF1", foreground="#8A94A6")
         self.op_ledger_tree.bind("<Double-1>", self._on_op_ledger_double_click)
 
         if cat == "المصنعين" and worker_name not in ("الكاستينج", "التلميع النهائي"):
@@ -18532,10 +18578,19 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
         worker_invs = [inv for inv in self.invoices.values() if inv.get("الاسم") == worker_name and inv.get("settled_status") == "ACTIVE" and self.inv_in_period(inv, self.current_display_month)]
         worker_invs = sorted(worker_invs, key=lambda x: x.get("التاريخ", ""))
+        # (2.08) الصفوف المستبعدة: تُعرض في مكانها مظلّلةً للعرض وحده — لا تدخل أي إجمالي ولا رصيد
+        excluded_invs = sorted((inv for inv in self.invoices.values()
+                                if group_by_row and inv.get("الاسم") == worker_name
+                                and inv.get("settled_status") == EXCLUDED_STATUS
+                                and self.inv_in_period(inv, self.current_display_month)),
+                               key=lambda x: x.get("التاريخ", ""))
+        self.op_ledger_excluded = {}
 
         grouped_data = {}
-        for inv in worker_invs:
+        for inv in worker_invs + excluded_invs:
             gkey = (inv.get("row_number", "") or "") if group_by_row else inv["التاريخ"]
+            if inv.get("settled_status") == EXCLUDED_STATUS:
+                gkey = ("excluded", gkey)
             if gkey not in grouped_data:
                 grouped_data[gkey] = {
                     "inv_id": inv["رقم الفاتورة"], "dt": inv["التاريخ"], "note": inv["البيان"] or "",
@@ -18571,9 +18626,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 data["الخياس"] = w
                 data["trees"] = inv.get("trees_count", 0.0)
 
-        # الترتيب: تدريجي برقم الصف في المصنعين والمركبين، وبالتاريخ لباقي الأقسام
+        # الترتيب: تدريجي برقم الصف في المصنعين والمركبين، وبالتاريخ لباقي الأقسام (والمستبعد في مكان صفّه)
         if group_by_row:
-            ordered = sorted(grouped_data.items(), key=lambda kv: (self.row_sort_key(kv[0]), kv[1]["dt"]))
+            ordered = sorted(grouped_data.items(), key=lambda kv: (
+                self.row_sort_key(kv[0][1] if isinstance(kv[0], tuple) else kv[0]), isinstance(kv[0], tuple), kv[1]["dt"]))
         else:
             ordered = sorted(grouped_data.items(), key=lambda kv: (kv[1]["dt"], str(kv[0])))
 
@@ -18583,10 +18639,21 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         # الراجع/عيار لكل صف من المصدر الموحّد مع صناديق الخياس (سلك الصف بعياره، أو آخر
         # عيار للعامل في الفترة إن لم يُسجَّل للصف عيار) — فيتطابق الكشف والصناديق دائماً
         raji_rows, last_purity = self.worker_rows_raji(worker_invs) if group_by_row else ({}, 0.0)
+        excl_raji, _p = self.worker_rows_raji(excluded_invs) if excluded_invs else ({}, 0.0)
+        reasons = self.excluded_row_reasons() if excluded_invs else {}
 
         for gkey, data in ordered:
             note = data["note"]
             row_id = None
+            excluded = isinstance(gkey, tuple)
+            if excluded:
+                # المستبعد: قيمه تُحسب للعرض بالمعادلات نفسها ثم تُعاد الإجماليات كما كانت — لا أثر له في أي رقم
+                saved_tot, gkey = dict(tot), gkey[1]
+                ids = [inv["رقم الفاتورة"] for inv in excluded_invs
+                       if (inv.get("row_number", "") or "") == gkey]
+                why = (reasons.get(str(min(ids))) or {}).get("reason", "") if ids else ""
+                note = "🚫 مستبعد" + (f": {why}" if why else "") + (f" · {note}" if note else "")
+                raji_save, raji_rows = raji_rows, excl_raji
             row_label = gkey if gkey else "بدون ترقيم"
 
             for k in ("صرف", "قبض", "ليز", "بوليش", "مفنش 8", "مفنش 4", "سلاسل", "سلك راجع", "قبل", "بعد", "trees"):
@@ -18639,6 +18706,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 tot["ذهب صافي"] = round(tot["ذهب صافي"] + net_gold, 2)
                 row_id = self.op_ledger_tree.insert("", "end", values=name_prefix + (row_label, data['set_number'], f"{data['صرف']:.2f}", f"{data['قبض']:.2f}", f"{data['مفنش 8']:.2f}", f"{data['مفنش 4']:.2f}", f"{data['سلاسل']:.2f}", f"{data['بوليش']:.2f}", f"{data['ليز']:.2f}", f"{data['سلك راجع']:.2f}", f"{data['عيار']:.1f}", f"{raji_v:.3f}", f"{faqid:.2f}", f"{allow8:.3f}", f"{allow4:.3f}", f"{net_gold:.2f}", note), tags=row_tags)
 
+            if excluded:
+                tot, raji_rows = saved_tot, raji_save
+                if row_id is not None:
+                    self.op_ledger_tree.item(row_id, tags=("excluded_tag",))
+                    self.op_ledger_excluded[row_id] = (gkey, min(ids) if ids else None)
+                continue
             if row_id is not None:
                 self.op_ledger_group_map[row_id] = gkey
 
@@ -18718,6 +18791,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
         if col_name == "رقم التشغيل":
             self.rename_op_ledger_set_number()
+        elif self.current_op_cat in ("المصنعين", "المركبين") and \
+                any(s in (self.__dict__.get("op_ledger_excluded") or {}) for s in self.op_ledger_tree.selection()):
+            self.op_ledger_toggle_exclusion()                # (2.08) المستبعد: سببه وإعادته
         elif self.current_op_cat in ("المصنعين", "المركبين"):
             # النقر المزدوج للعرض، والتعديل من زره المخصّص
             sel = self.op_ledger_tree.selection()
@@ -19118,6 +19194,102 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             self.toast("✅ تم تحديث كل خانات الصف — وللتراجع: ↩️ تراجع (Ctrl+Z)", "success")
 
         self.finish_horizontal_edit_window(win, all_entries, save_row, focus=all_entries[2], width=1240)
+
+    # ══ (2.08) استبعاد صفٍّ في المصنعين/المركبين — يبقى ظاهراً مظلّلاً بسببه، وخارج كل حساب كأنه محذوف ══
+    EXCLUDE_CATS = ("المصنعين", "المركبين")
+    EXCLUDED_ROWS_SETTING = "excluded_rows_v1"
+
+    def excluded_row_reasons(self):
+        """{أصغر رقم حركةٍ في الصف: {reason, ts, name, row}} — بالرقم (لا بالفترة) فيبقى السبب مع الصف إن نُقل العامل"""
+        try:
+            data = json.loads(self.get_setting(self.EXCLUDED_ROWS_SETTING, "") or "{}")
+            return data if isinstance(data, dict) else {}
+        except (ValueError, sqlite3.Error):
+            return {}
+
+    def worker_row_invoices(self, name, row, period, statuses):
+        row = str(row or "").strip()
+        return [inv for inv in self.invoices.values()
+                if inv.get("الاسم") == name and str(inv.get("row_number") or "").strip() == row
+                and self.inv_in_period(inv, period) and inv.get("settled_status") in statuses]
+
+    def set_worker_row_excluded(self, cat, name, row, period, exclude, reason=""):
+        """يستبعد صفّ العامل (حركاته الفعّالة ← EXCLUDED) أو يعيده (EXCLUDED ← ACTIVE) — خطوة تراجعٍ واحدة، وكل حركةٍ
+        بمسار الحفظ نفسه (الفترة المقفلة وقفل التعديل والسجل)؛ وإن تعذّرت إحداها عاد الصف كله كما كان. (تمّ؟، الرسالة)"""
+        if getattr(self, "view_only", False):
+            return False, "للعرض فقط"
+        row = str(row or "").strip()
+        if cat not in self.EXCLUDE_CATS:
+            return False, "الاستبعاد لصفوف المصنعين والمركبين"
+        if not row:
+            return False, "صفٌّ بلا رقم لا يُستبعد"
+        if self.is_period_locked(period):
+            return False, f"الفترة {period} مقفلة — لا يُغيَّر فيها شيء"
+        src, dst = ("ACTIVE", EXCLUDED_STATUS) if exclude else (EXCLUDED_STATUS, "ACTIVE")
+        invs = self.worker_row_invoices(name, row, period, (src,))
+        if not invs:
+            return False, ("لا حركات في هذا الصف تُستبعد" if exclude else "هذا الصف غير مستبعد")
+        key = str(min(inv["رقم الفاتورة"] for inv in invs))
+        step = self.push_undo(f"{'استبعاد' if exclude else 'إعادة'} الصف {row} — {name}")
+        done = 0
+        for inv in sorted(invs, key=lambda x: x["رقم الفاتورة"]):
+            if not self.save_invoice_to_db(inv["رقم الفاتورة"], dict(inv, settled_status=dst)):
+                break
+            done += 1
+        if done != len(invs):
+            if step is not None and step.get("rows"):
+                try:
+                    self.apply_undo_step(step)
+                except Exception as e:
+                    log_cloud_error("تعذّرت إعادة الصف بعد تعذّر استبعاده", e)
+            self.recalculate_all()
+            return False, "تعذّر حفظ إحدى حركات الصف (التعديل مقفول أو الفترة مقفلة) — لم يتغيّر شيء"
+        reasons = self.excluded_row_reasons()
+        if exclude:
+            reasons[key] = {"reason": str(reason or "").strip()[:300], "name": name, "row": row,
+                            "ts": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
+        else:
+            reasons.pop(key, None)
+        self.set_setting(self.EXCLUDED_ROWS_SETTING, json.dumps(reasons, ensure_ascii=False))
+        self.recalculate_all()
+        if exclude:
+            return True, (f"🚫 استُبعد الصف {row} ({name}): {done} حركة — يبقى ظاهراً مظلّلاً ولا يدخل في أي حساب "
+                          "(الصندوق والخزينة والكشف)")
+        return True, f"↩️ عاد الصف {row} ({name}) إلى الحساب: {done} حركة"
+
+    def op_ledger_toggle_exclusion(self):
+        """زر «🚫 استبعاد»: الصف المحدد فعّال ← يُسأل السبب ثم يُستبعد؛ مستبعد ← سببه وإعادته إلى الحساب"""
+        cat = self.current_op_cat
+        tree = getattr(self, "op_ledger_tree", None)
+        if cat not in self.EXCLUDE_CATS or not tree:
+            messagebox.showinfo("استبعاد صف", "الاستبعاد لصفوف المصنعين والمركبين.")
+            return
+        sel = tree.selection()
+        if not sel:
+            messagebox.showwarning("استبعاد صف", "حدّد الصف أولاً.")
+            return
+        name, period = self.clean_name(self.combo_op_name.get()), self.current_display_month
+        excluded = (self.__dict__.get("op_ledger_excluded") or {}).get(sel[0])
+        if excluded:
+            row, first = excluded
+            why = (self.excluded_row_reasons().get(str(first)) or {}).get("reason", "") if first else ""
+            if not messagebox.askyesno("إعادة الصف", f"الصف {row} ({name}) مستبعد"
+                                       + (f"\nالسبب: {why}" if why else "")
+                                       + "\n\nإعادته إلى الحساب (الصندوق والخزينة والكشف)؟"):
+                return
+            ok_, msg = self.set_worker_row_excluded(cat, name, row, period, False)
+        else:
+            row = str(self.op_ledger_group_map.get(sel[0]) or "").strip()
+            if not row:
+                messagebox.showwarning("استبعاد صف", "حدّد صفاً برقمه.")
+                return
+            reason = ctk.CTkInputDialog(title="🚫 استبعاد الصف",
+                                        text=f"سبب استبعاد الصف {row} ({name}) — يظهر في بيانه:").get_input()
+            if reason is None:
+                return
+            ok_, msg = self.set_worker_row_excluded(cat, name, row, period, True, reason)
+        (messagebox.showinfo if ok_ else messagebox.showwarning)("استبعاد صف", msg)
+        self.refresh_op_ledger_table()
 
     def op_ledger_edit_selected(self):
         if not self.check_edit_permission():
@@ -28748,7 +28920,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     # (2.07) أقلّ مدة (ثوانٍ) بين تحديثين لكل صفحة على الجوال — والصفحة لا تُنزَّل إلا إن تغيّرت بصمتها
     LIVE_OFFLINE_R = {"home": 10, "factory": 20, "data_meta": 30, "data": 60, "cur": 60, "old": 600, "detail": 120,
                       "form": 600, "recent": 60, "book": 3600, "edit": 600}
-    LIVE_EDIT_PAGES = 150
+    LIVE_EDIT_PAGES = 60
 
     def live_own_fps(self):
         """بصمة حركات كل فترة وحدها (لبيانات الكشوف: تعديلٌ في ديسمبر لا يعيد تنزيل بيانات نوفمبر)"""
@@ -28774,11 +28946,13 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         R = self.LIVE_OFFLINE_R
         pages, seen = [], set()
 
-        def add(qs, fp, r):
+        def add(qs, fp, r, tier=1):
+            # (2.08) t=1 الأساسي (الرئيسية والكشوف والبيانات والفترة الحالية والنماذج) — نسبة الحفظ منه فتصل 100% سريعاً؛
+            # t=2 الفترات الأقدم وصفحات التعديل — تُحفظ بعده بهدوء
             if qs in seen:
                 return
             seen.add(qs)
-            pages.append({"u": base + ("?" + qs if qs else ""), "f": f"{LIVE_OFFLINE_LAYOUT}.{fp}", "r": r})
+            pages.append({"u": base + ("?" + qs if qs else ""), "f": f"{LIVE_OFFLINE_LAYOUT}.{fp}", "r": r, "t": tier})
         for qs, fp in man["data"]:
             p = qs.rsplit("p=", 1)[-1]
             add(qs, own.get(p, fp) if p != "_meta" else fp, R["data_meta"] if p == "_meta" else R["data"])
@@ -28800,15 +28974,15 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             else:
                 r, w = (R["old"]), 6
             order.append((w, len(order), qs, fp, r))
-        for _w, _i, qs, fp, r in sorted(order):
-            add(qs, fp, r)
+        for w, _i, qs, fp, r in sorted(order):
+            add(qs, fp, r, 2 if w == 6 else 1)
         # صفحات تعديل آخر المستندات (تُعدَّل والجهاز مطفأ فتُرسل حين يعود)
         recent = sorted(self.invoices.values(), key=lambda x: x.get("رقم الفاتورة", 0) or 0)[-self.LIVE_EDIT_PAGES:]
         for inv in reversed(recent):
             fp = hashlib.sha1(repr(tuple(inv.get(k) for k in ("التاريخ", "الاسم", "النوع", "الوزن", "settled_status",
                                                                "set_number", "row_number", "البيان"))).encode(
                 "utf-8")).hexdigest()[:12]
-            add(f"v=recent&id={inv.get('رقم الفاتورة')}", fp, R["edit"])
+            add(f"v=recent&id={inv.get('رقم الفاتورة')}", fp, R["edit"], 2)
         return {"v": self.live_data_sig(), "a": APP_VERSION, "layout": LIVE_OFFLINE_LAYOUT, "pages": pages}
 
     def live_detail_pages(self, period):
@@ -32108,6 +32282,15 @@ margin-left:4px}
             "ext": ext, "sale": sale,
         }
 
+    def sb_maker_text(self, key):
+        """(2.08) المصنّع ورقم صفّه لرقم التشغيل: «أحمد — ص4» (أكثر من واحد: مفصولين بفاصلة) — من حركاته، فلا يلزم إدخالٌ"""
+        out = []
+        for g in (self.set_worker_groups("المصنعين", key) if key else []):
+            text = str(g.get("name") or "") + (f" — ص{g['row']}" if g.get("row") else "")
+            if text and text not in out:
+                out.append(text)
+        return "، ".join(out)
+
     def sb_mfg_receipts(self):
         """رقم التشغيل ← قبض المصنّعين له: w8 (شغل 8 والسلاسل)، w4 (شغل 4)، kasr، chains، والمصنّع وصفّه، و born (أول
         قبض شغلٍ له = ولادة الطقم) و periods (فترات شغله) — في كل الفترات. حركةٌ بلا رقم تشغيل في صفٍّ له رقم تُحسب لرقم
@@ -32833,7 +33016,7 @@ margin-left:4px}
     # ─────────────────── شاشة «قالب رقم التشغيل» ───────────────────
     SB_SCREEN = "قالب رقم التشغيل"
     # ترتيب الخانات بزر Enter: بترتيب العمل على الطقم (البيانات، التصنيع، البوليش، التركيب، الأحجار، بوليش 2)
-    SB_FLOW = ("customer", "model", "label", "date", "assembler", "kind", "p08", "p04", "mfg_khayas",
+    SB_FLOW = ("customer", "model", "date", "assembler", "kind", "p08", "p04", "mfg_khayas",
                "p1_before", "p1_after", "asm_before", "asm_after", "gems", "stones", "stones_pct", "diamond",
                "chain", "p2_before", "p2_after", "gems_ct", "stones_ct")
     # خانات المرحلة المُرحَّلة: خانة الشاشة ← خانة الترحيل (٠٫٠٤٪ في التصنيع هو قبل البوليش نفسه)
@@ -32843,7 +33026,8 @@ margin-left:4px}
     # «بعد» ← خانة «قبل» في مرحلته (تُرحَّل قبله إن كانت مكتوبة أو مقترحة ولم تُرحَّل)
     SB_PAIR_BEFORE = {"p1_after": "p1_before", "asm_after": "asm_before", "p2_after": "p2_before"}
     # نوع كل خانة إدخال: post مُرحَّلة، num رقم يُحفظ في القالب، text نص، name اسم المركّب، kind النوع (ذهب/الماس)
-    SB_CELL_KINDS = {"customer": "text", "model": "text", "label": "text", "date": "text", "kind": "kind",
+    # (2.08) «label» (NAME) لم تعد خانة إدخال: مكانها «المصنّع» للعرض — وما كُتب فيها قبلُ يبقى في القالب كما هو
+    SB_CELL_KINDS = {"customer": "text", "model": "text", "date": "text", "kind": "kind",
                      "assembler": "name", "p08": "num", "p04": "post", "mfg_khayas": "num",
                      "p1_before": "post", "p1_after": "post", "asm_before": "post", "asm_after": "post",
                      "gems": "num", "stones": "num", "stones_pct": "num", "diamond": "num", "chain": "num",
@@ -32921,14 +33105,16 @@ margin-left:4px}
         (a0, a1), (b0, b1) = L["info"]
         quarter = (right - left) / 4
         for i, (text, key) in enumerate((("اسم العميل:", "customer"), ("رقم الموديل:", "model"),
-                                         (":NAME", "label"), (":DATE", "date"))):
+                                         ("المصنّع:", "maker"), (":DATE", "date"))):
             x1 = right - i * quarter
             label(x1 - 24 * MM, a0, x1, a1, text, "cream", size=10.5)
-            cell(key, x1 - quarter, a0, x1 - 24 * MM, a1, 11)
+            # (2.08) «المصنّع» مكان NAME: اسمه ورقم صفّه من حركاته (يُعرض وحده — لا يُكتب)
+            (calc if key == "maker" else cell)(key, x1 - quarter, a0, x1 - 24 * MM, a1, 11)
         half = (right - left) / 2
         label(right - 24 * MM, b0, right, b1, "اسم المركب:", "cream", size=10.5)
         # اسم المركب بلا خانة صف (1.92): الصف يُعطى وحده عند الترحيل لحسابه، وبلا اسمٍ يبقى التركيب في القالب
-        cell("assembler", right - half, b0, right - 24 * MM, b1, 11)
+        cell("assembler", right - half + 16 * MM, b0, right - 24 * MM, b1, 11)
+        calc("asm_row_view", right - half, b0, right - half + 16 * MM, b1, 10.5)   # (2.08) صفّه — يُعرض وحده
         label(right - half - 24 * MM, b0, right - half, b1, "النوع:", "cream", size=10.5)
         cell("kind", left, b0, right - half - 24 * MM, b1, 11)
 
@@ -33347,6 +33533,26 @@ margin-left:4px}
         rows.append(("الوزن المقيد المباع", f"{info['bound']:.2f}"))
         return rows
 
+    def worker_row_remaining(self, cat, name, period, row):
+        """(2.08) المتبقي في صفّ العامل بمعادلة كشف قسمه حرفياً (ذهب/باقي): المصنعين صرف − قبض − بوليش + ليز − قبض/٨ −
+        السلاسل − قبض/٤ − الراجع/عيار، والمركبين صرف − قبض + ليز − الراجع/عيار"""
+        invs = [inv for inv in self.invoices.values() if inv.get("الاسم") == name
+                and inv.get("settled_status") == "ACTIVE" and self.inv_in_period(inv, period)]
+        row = str(row or "")
+        d = {k: 0.0 for k in ("صرف", "قبض", "ليز", "بوليش", "مفنش 8", "مفنش 4", "سلاسل")}
+        for inv in invs:
+            if (inv.get("row_number", "") or "") != row:
+                continue
+            field = LEDGER_FIELD_BY_TYPE.get(inv.get("النوع"))
+            if field == "مفنش 8" and self.movement_slot(inv) == self.MFG_CHAINS_SLOT:
+                field = "سلاسل"
+            if field in d:
+                d[field] = round(d[field] + (inv.get("الوزن") or 0.0), 2)
+        raji = self.worker_rows_raji(invs)[0].get(row, 0.0)
+        if cat == "المركبين":
+            return round(d["صرف"] - d["قبض"] + d["ليز"] - raji, 2)
+        return round(d["صرف"] - d["قبض"] - d["بوليش"] + d["ليز"] - d["مفنش 8"] - d["سلاسل"] - d["مفنش 4"] - raji, 2)
+
     def set_stage_history(self, set_number):
         """مراحل رقم التشغيل التي تمّت — للوحة يمين القالب (وللعرض المباشر):
           {"mfg": [...], "asm": [...], "polish": [...]} — كل عنصر شريط: الاسم والفترة والصف، والخانات [(العنوان، القيمة)]
@@ -33370,6 +33576,9 @@ margin-left:4px}
                     sarf, qabd = sums.get("صرف ذهب"), sums.get("قبض ذهب")
                     if sarf is not None and qabd is not None:
                         fields.append(("الخياس", round(sarf - qabd, 2)))
+                if g.get("row") and g.get("period"):
+                    # (2.08) المتبقي عند العامل في صفّه = «ذهب/باقي» في كشف قسمه (المعادلة نفسها)
+                    fields.append(("المتبقي", self.worker_row_remaining(cat, g["name"], g["period"], g["row"])))
                 out[part].append({"name": g["name"], "period": g["period"], "row": g["row"], "fields": fields,
                                   "ops": ops})
         # البوليش: قبل وبعد وخياسه كما في «تتبع رقم التشغيل»، وعملياته حركات التلميع/البف برقمه (من القالب أو غيره)
@@ -34499,6 +34708,8 @@ margin-left:4px}
         for k in ("customer", "model", "label", "date", "assembler"):
             val = v.get(k) if k == "assembler" else rec.get(k)
             self.sb_put(k, pending.get(k, val or ""))
+        self.sb_put("maker", self.sb_maker_text(key))
+        self.sb_put("asm_row_view", f"ص {v['asm_row']}" if v.get("asm_row") else "")
         self.sb_put("kind", rec.get("kind") or ("الماس" if v["diamond"] else "ذهب"))
         for k in ("p08", "gems", "stones", "stones_pct", "diamond", "chain", "gems_ct", "stones_ct"):
             if k == "p08" and v["mfg_w8"] is not None:
@@ -35130,7 +35341,8 @@ margin-left:4px}
             "assemblers": v["assembler"], "kind": kind, "mfg_name": self.set_manufacturer_names(key),
             "name": rec.get("customer") or (str(data.get("name") or "") if sold else ""),
             "date": rec.get("date") or (str(data.get("date") or "")[:10] if sold else ""),
-            "model": rec.get("model") or "", "label": rec.get("label") or "",
+            "model": rec.get("model") or "", "label": rec.get("label") or "", "maker": self.sb_maker_text(key),
+            "asm_row": v.get("asm_row") or "",
             "pieces": rec.get("pieces") or [], "pieces_totals": self.sb_pieces_totals(rec.get("pieces")),
             "carats": (v["gems_ct"], v["stones_ct"]),
             "final_values": [("الوزن النهائي", v["final"]), ("ناقص فصوص", v["gems"]), ("ناقص احجار", v["stones"]),
@@ -35234,12 +35446,14 @@ margin-left:4px}
         (a0, a1), (b0, b1) = L["info"]
         quarter = (right - left) / 4
         for i, (label, value) in enumerate((("اسم العميل:", sec["name"]), ("رقم الموديل:", sec.get("model", "")),
-                                            (":NAME", sec.get("label", "")), (":DATE", sec["date"] or "/      /"))):
+                                            ("المصنّع:", sec.get("maker", "")), (":DATE", sec["date"] or "/      /"))):
             x1 = right - i * quarter
             cell(x1 - 24 * MM, a0, x1, a1, label, CREAM, size=10.5)
             cell(x1 - quarter, a0, x1 - 24 * MM, a1, value, None, size=10.5)
         half = (right - left) / 2
-        for i, (label, value) in enumerate((("اسم المركب:", sec["assemblers"]), ("النوع:", sec["kind"]))):
+        asm_text = str(sec.get("assemblers") or "") + (f" — ص{sec['asm_row']}" if sec.get("asm_row") and sec.get("assemblers")
+                                                       else "")        # (2.08) وصفّه
+        for i, (label, value) in enumerate((("اسم المركب:", asm_text), ("النوع:", sec["kind"]))):
             x1 = right - i * half
             cell(x1 - 24 * MM, b0, x1, b1, label, CREAM, size=10.5)
             cell(x1 - half, b0, x1 - 24 * MM, b1, value, None, size=10.5)
@@ -37540,7 +37754,7 @@ margin-left:4px}
 
     # ══ (2.03) نقل عاملٍ (المصنعين/المركبين) بكل حركاته إلى فترة أخرى — تواريخها كما هي وفترتها تتغيّر ══
     WORKER_MOVE_CATS = ("المصنعين", "المركبين")
-    WORKER_MOVE_STATUSES = COUNTED_STATUSES + (MEMO_STATUS,)
+    WORKER_MOVE_STATUSES = COUNTED_STATUSES + (MEMO_STATUS, EXCLUDED_STATUS)    # (2.08) والصفوف المستبعدة تنتقل معه
 
     @staticmethod
     def _row_key(text):

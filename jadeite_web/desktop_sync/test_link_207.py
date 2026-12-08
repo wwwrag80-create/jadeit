@@ -436,12 +436,16 @@ for need in ("PC='jd-pages-v1'", "MINE=/^(jd-|jadeite-)/", "return k!==PC&&MINE.
              "ms=nav?(hit?2000:9000)", "return fromCache(hit)", "if(r.status===401){state='auth';break}",
              "it.rej=(j&&j.lines&&j.lines[0])", "e.tag==='mw-out'", "e.tag==='mw-pages'", "offline/pack",
              "تعديل هذا المستند يحتاج جهاز المصنع", "هذه اللوحة مقفلة، يرجى إدخال الرمز", "locked(hit)?lockedPage(u)",
-             "!/[?&](m|qd)=/.test(u)", "sv.v!==v||!sv.ok||(sv.due&&now>=sv.due)||now-sv.t>30*60000"):
+             "!/[?&](m|qd)=/.test(u)", "var alt=await nearest(c,u,t);if(alt)return",
+             "if(DROP.indexOf(k)<0&&v!=='')", "var PACK=8;", "while(todo.length&&fails<5)", "(p.t||1)===1", "sv.v!==v||!sv.ok||(sv.due&&now>=sv.due)||now-sv.t>30*60000"):
     assert need in SW, need
-for need in ("ver?w='+encodeURIComponent(last)", "Date.now()-touch>=3000", "navigator.storage.persist()",
+for need in ("ver'+(first?'':'?w='+encodeURIComponent(last))", "Date.now()-touch>=3000", "navigator.storage.persist()",
              "periodicSync.register('mw-pages'", "register(PRE+'/sw.js',{scope:PRE+'/'})", "mine(localStorage)", "'● آخر تحديث '+GEN", "عملية محفوظة على الجوال — تُسجَّل وحدها حين يعود جهاز المصنع",
              "[إزالة]", "بِيع على الجوال وينتظر الإرسال", "location.href=B+'logout'", "neg?-f*m:m-f*m", "g.update()",
              "Date.now()-prT>20000", "Math.min(5000,wait+1000)"):
+    assert need in CLIENT, need
+assert "if(++tries>3)" not in CLIENT, "(2.08) يُستأنف الحفظ وحده بلا حدٍّ للمحاولات"
+for need in ():
     assert need in CLIENT, need
 for need in ("[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/ـ/g,'')", "(d.getDay()+1)%7", "رصيد سابق",
              "حركة أقدم — تُرى باختيار فترة", "فرز: كل العمليات (", "last.className='sel';box.scrollTop=box.scrollHeight",

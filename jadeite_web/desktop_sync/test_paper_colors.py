@@ -52,7 +52,7 @@ for text in ("0.08%", "0.04%", "قبل", "بعد", "خياس", "فصوص", "اح
              "ناقص الماس", "الوزن الصافي", "الوزن المقيد", "الاحجار %", "العدد", "المقاس", "النوع", "الوزن",
              "البيان", "فصوص:", "احجار:"):
     assert fill_of_text[text] == {"lavender"}, (text, fill_of_text[text])
-for text in ("اسم العميل:", "رقم الموديل:", ":NAME", ":DATE", "اسم المركب:", "النوع:"):
+for text in ("اسم العميل:", "رقم الموديل:", "المصنّع:", ":DATE", "اسم المركب:", "النوع:"):
     assert fill_of_text[text] == {"cream"}, (text, fill_of_text[text])
 for key in ("mfg_khayas", "p1_khayas", "asm_khayas", "p2_khayas"):
     assert fill_of_cell[key] == "khayas", (key, fill_of_cell[key])

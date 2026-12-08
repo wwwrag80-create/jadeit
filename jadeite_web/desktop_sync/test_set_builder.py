@@ -78,16 +78,16 @@ MEMBERS = ("_SET_DIGITS", "ASSEMBLER_KHAYAS_STATUSES", "SALE_TYPES", "POLISH_BEF
            "sb_unproduce", "sb_delete", "sb_next_set_number", "sb_sale_fill", "sb_stage_rows", "sb_ids",
            "sb_voucher_sections", "SB_FLOW", "SB_POST_CELLS", "SB_PAIR_BEFORE", "sb_flow_next", "CARAT_PER_GRAM", "SALE_KIND_GOLD",
            "SALE_KIND_DIAMOND", "SALE_KINDS", "SALE_KIND_HIDDEN_KEYS", "sale_hidden_keys", "sb_p2_incomplete", "sb_sale_index", "sb_apply_sale",
-           "sb_sync_from_sale", "sb_mfg_receipts", "movement_slot", "note_head", "CHAINS_HEAD", "MFG_CHAINS_SLOT",
+           "sb_sync_from_sale", "sb_mfg_receipts", "sb_maker_text", "movement_slot", "note_head", "CHAINS_HEAD", "MFG_CHAINS_SLOT",
            "RECEIPT_KINDS", "TREE_HEAD", "ISSUE_HEADS", "MFG_SARF_KINDS", "MFG_SARF_SLOTS", "SADAYA", "CAST_NAME",
            "ASSEMBLED", "PARTS", "READY_SETS", "SB_PART_FIELDS", "SB_KIND_FIELDS", "TREASURY_KINDS", "invoices_by_period",
            "treasury_kind_of", "treasury_kind_breakdown", "sub_balance_lines", "POLISH1_SADAYA",
            "treasury_set_context", "sb_kind_mark", "sb_split_exit", "treasury_kind_moves", "sb_set_kind_mark",
-           "sb_p2_after_split", "ROW_EDIT_FIELDS", "POLISH_MOVE_TYPES", "set_worker_groups", "set_stage_history", "set_manufacturer_names", "pct_text", "SALE_KIND_DERIVED",
+           "sb_p2_after_split", "ROW_EDIT_FIELDS", "POLISH_MOVE_TYPES", "set_worker_groups", "set_stage_history", "worker_row_remaining", "worker_rows_raji", "set_manufacturer_names", "pct_text", "SALE_KIND_DERIVED",
            "sale_kind_derived", "current_sale_kind",
            "get_operation_datetime",
            "SB_DISMISSED_KEY", "sb_dismissed", "sb_set_dismissed", "_sb_undo_setting")
-ns = {"sqlite3": sqlite3, "json": json, "datetime": datetime, "messagebox": mb, "log_cloud_error": lambda *a: None,
+ns = {"LEDGER_FIELD_BY_TYPE": {"صرف ذهب": "صرف", "قبض ذهب": "قبض", "الليز": "ليز", "البوليش": "بوليش", "المفنش ٨ بالالف": "مفنش 8", "المفنش ٤ بالالف": "مفنش 4", "السلك الراجع": "سلك راجع"}, "RAJI_PURITY": 750.0, "sqlite3": sqlite3, "json": json, "datetime": datetime, "messagebox": mb, "log_cloud_error": lambda *a: None,
       "SALE_READ_STATUSES": ("ACTIVE", "SETTLED_INOUT", "MEMO"), "IS_ADMIN_BUILD": False,
       "COUNTED_STATUSES": module_value("COUNTED_STATUSES"),
       "KHAYAS_MARK_POLISH": module_value("KHAYAS_MARK_POLISH"), "KHAYAS_MARK_NET": module_value("KHAYAS_MARK_NET"),
@@ -548,7 +548,7 @@ assert '"7": 6' in src and '"٧": 6' in src and '"Ctrl + 1 … 7"' in src
 print("✔ الشاشة في الشريط الجانبي (السابعة، Ctrl+7) وتُبنى عند أول فتح وتُحدَّث بالحساب الشامل")
 
 flow = list(a.SB_FLOW)
-assert flow == ["customer", "model", "label", "date", "assembler", "kind", "p08", "p04", "mfg_khayas",
+assert flow == ["customer", "model", "date", "assembler", "kind", "p08", "p04", "mfg_khayas",
                 "p1_before", "p1_after", "asm_before", "asm_after", "gems", "stones", "stones_pct", "diamond",
                 "chain", "p2_before", "p2_after", "gems_ct", "stones_ct"], flow
 assert a.sb_flow_next("stones_ct") == "piece:0:0" and a.sb_flow_next("p1_after") == "asm_before", \
@@ -598,10 +598,11 @@ assert set(keys) - pieces == set(paper.SB_CELL_KINDS) | {"set_no"}, set(keys) ^ 
 assert len(pieces) == a.SB_PIECE_ROWS * len(a.SB_PIECE_COLS) == 90
 calcs = {el[1] for el in spec if el[0] == "calc"}
 assert calcs == {"p1_khayas", "asm_khayas", "weight_after", "total", "p2_khayas", "final", "minus_gems", "minus_stones",
-                 "minus_diamond", "net", "net2", "gems2", "stones_disc", "bound", "pct2", "mfg_name"}, calcs
+                 "minus_diamond", "net", "net2", "gems2", "stones_disc", "bound", "pct2", "mfg_name",
+                 "maker", "asm_row_view"}, calcs          # (2.08) المصنّع وصفّه، وصفّ المركّب — للعرض
 titles = {el[3] for el in spec if el[0] == "text"}
 assert {"مصنع جاديت", "NO:", "التصنيع", "البوليش", "التركيب", "بوليش 2", "الوزن النهائي", "الاجمالي", "الأجمالي",
-        "اسم العميل:", "رقم الموديل:", ":NAME", ":DATE", "اسم المركب:", "النوع:", "الوزن بعد", "السلسال",
+        "اسم العميل:", "رقم الموديل:", "المصنّع:", ":DATE", "اسم المركب:", "النوع:", "الوزن بعد", "السلسال",
         "الوزن الأجمالي:", "ناقص فصوص", "الوزن الصافي", "الوزن المقيد", "توقيع المدير", "توقيع المحاسب",
         "توقيع مدير الانتاج"} <= titles
 print(f"✔ الورقة: كل خانات القالب ({len(keys) - 90} خانة + جدول القطع ٩٠) مرة واحدة، و{len(calcs)} خانة محسوبة، وعناوين القالب")
@@ -636,7 +637,7 @@ assert nb("gems_ct", "left") == "stones_ct" and nb("gems_ct", "up") in ("piece:1
 print("✔ الأسهم على الورقة: ← → في السطر نفسه، و↑ ↓ في العمود نفسه (لا قفز للعمود الآخر)، وجدول القطع خانةً خانة")
 
 flow = list(a.SB_FLOW)
-assert flow[:6] == ["customer", "model", "label", "date", "assembler", "kind"] and "asm_row" not in paper.SB_CELL_KINDS \
+assert flow[:5] == ["customer", "model", "date", "assembler", "kind"] and "asm_row" not in paper.SB_CELL_KINDS \
     and set(flow) <= set(paper.SB_CELL_KINDS)
 arrow = member("sb_arrow")
 assert 'cell["kind"] != "post" or key in st["pending"]' in arrow, "المقترح (بالأصفر) لا يُرحَّل بالمرور عليه"
@@ -759,17 +760,18 @@ assert a.sb_load(L2)["asm_before"] is None and mb.last()[1] == "مسح «قبل 
 a.view_only = True
 assert a.sb_post(L2, "asm_before", 5.0) is False and a.sb_load(L2)["asm_before"] is None
 a.view_only = False
-assert 'cell("assembler", right - half, b0, right - 24 * MM, b1, 11)' in member("sb_paper_spec") and \
-    '"الصف:"' not in member("sb_paper_spec"), "1.92: بلا خانة صف المركّب في رأس القالب"
+assert 'cell("assembler", right - half + 16 * MM, b0, right - 24 * MM, b1, 11)' in member("sb_paper_spec") and \
+    'calc("asm_row_view"' in member("sb_paper_spec") and '"الصف:"' not in member("sb_paper_spec"), \
+    "1.92: بلا خانة إدخالٍ لصف المركّب — (2.08) صفّه يُعرض بجانبه وحده"
 print("✔ 1.92: التركيب بلا اسم مركّب يُحفظ في القالب وحده (تأكيد وتراجع) ويحسب الخياس والوزن والإجمالي وتفصيل الخزينة؛ "
       "وباسمٍ يصير حركةً في حساب المركّب بصفٍّ تلقائي بلا ازدواج؛ والتفريغ يمسحه؛ ووضع العرض لا يكتب")
 
 # ═══ ١٩) 1.94: مراحل رقم التشغيل يمين القالب — المصنعين ثم المركبين ثم البوليش، لكلٍّ اسمه وخاناته وعملياته ═══
 h = a.set_stage_history(S)
-assert [(g["name"], g["row"], g["period"], g["fields"]) for g in h["mfg"]] == [("أحمد", "1", "2026-10", [("قبض/٤", 50.0)])], h["mfg"]
+assert [(g["name"], g["row"], g["period"], g["fields"]) for g in h["mfg"]] == [("أحمد", "1", "2026-10", [("قبض/٤", 50.0), ("المتبقي", -50.0)])], h["mfg"]
 assert [o[:3] for o in h["mfg"][0]["ops"]] == [("2026-10-10", "قبض/٤", 50.0)]
 assert [(g["name"], g["row"], g["fields"]) for g in h["asm"]] == [
-    ("سالم", "3", [("صرف", 49.6), ("قبض", 49.1), ("الخياس", 0.5)])], h["asm"]
+    ("سالم", "3", [("صرف", 49.6), ("قبض", 49.1), ("الخياس", 0.5), ("المتبقي", 0.5)])], h["asm"]   # (2.08) المتبقي
 assert [o[1:3] for o in h["asm"][0]["ops"]] == [("صرف", 49.6), ("قبض", 49.1)]
 assert h["polish"][0]["fields"] == [("قبل البوليش", 50.2), ("بعد البوليش", 49.6), ("الخياس", 0.6)], h["polish"]
 assert [o[1:3] for o in h["polish"][0]["ops"]] == [("قبل البوليش (صرف)", 50.2), ("بعد البوليش (قبض)", 49.6)]

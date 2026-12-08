@@ -51,16 +51,17 @@ for js in (CLIENT, BOOK):                         # المضمَّنان في ا
     assert "</script" not in js.lower(), "لا يُغلق وسم الصفحة"
 
 # ═══ ١) «عامل الخدمة» والصفحة والكشوف (2.07 بنى عليها — وتفاصيلها في test_link_207) ═══
-for need in ("pageFetch(req,e)", "late(p,25000)", "base(t)+'?v=book&miss=1'", "if(sub==='/ver'||sub==='/offline/list'",
+for need in ("pageFetch(req,e)", "late(p,25000)", "var alt=await nearest(c,u,t)", "if(sub==='/ver'||sub==='/offline/list'",
              "qAdd({url:req.url,body:body", "self.registration.sync.register('mw-out')", "body:it.body+'&_q=1'",
              "await qDel(it.seq)", "back.searchParams.set('qd','1')", "if(nav&&isDown())ms=Math.min(ms,1500);"):
     assert need in SW, need
-assert SW.index("if(hit)return locked(hit)") < SW.index("late(p,25000)") < SW.index("'?v=book&miss=1'"), \
-    "جهازٌ بطيء (لا مطفأ) وصفحةٌ لم تُحفظ: تُنتظر الصفحة نفسها لا «📒 الكشوف»"
+assert SW.index("if(hit)return locked(hit)") < SW.index("late(p,25000)") < SW.index("var alt=await nearest(c,u,t)") \
+    < SW.index("return waitPage(u,why,code)"), \
+    "(2.08) جهازٌ بطيء تُنتظر صفحته؛ والمطفأ: أقرب صفحةٍ محفوظة (القسم نفسه، ثم الكشوف، ثم الرئيسية) — لا صفحة انتظار"
 assert SW.index("await qDel(it.seq)") > SW.index("j=await r.json()"), "يُحذف من الطابور بعد قبول الجهاز وحده"
 print("✔ «عامل الخدمة»: الجهاز أولاً ثم المحفوظ، وصفحةٌ لم تُحفظ ← «📒 الكشوف» (والجهاز البطيء تُنتظر صفحته)، "
       "والعملية والجهاز مطفأ تُحفظ بعنوانها وترتيبها وتُرسل وحدها (ولا تُحذف من الجوال إلا بعد قبولها)")
-for need in ("navigator.serviceWorker.register(PRE+'/sw.js',{scope:PRE+'/'})", "ver?w='", "n.value=uid()", "crypto.randomUUID()",
+for need in ("navigator.serviceWorker.register(PRE+'/sw.js',{scope:PRE+'/'})", "?w='+encodeURIComponent(last)", "n.value=uid()", "crypto.randomUUID()",
              "sw({t:'flush'})", "f.getAttribute('data-sent')", "sw({t:'sync',k:K,v:j.v})"):
     assert need in CLIENT, need
 for need in ("B+'?v=data&p='", "J('_meta')", "رصيد سابق", "ذهب/باقي", "🧾 خرج مبيعات", "رقم الصف في الدفعة"):

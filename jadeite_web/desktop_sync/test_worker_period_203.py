@@ -31,7 +31,8 @@ fake_datetime.datetime = FakeDT
 fake_datetime.timedelta = datetime.timedelta
 LOG = []
 ns = {"re": __import__("re"), "datetime": fake_datetime, "COUNTED_STATUSES": ("ACTIVE", "SETTLED_INOUT"),
-      "MEMO_STATUS": "MEMO", "log_cloud_error": lambda *a: LOG.append(a), "sqlite3": __import__("sqlite3")}
+      "MEMO_STATUS": "MEMO", "EXCLUDED_STATUS": "EXCLUDED", "log_cloud_error": lambda *a: LOG.append(a),
+      "sqlite3": __import__("sqlite3")}
 MEMBERS = ("WORKER_MOVE_CATS", "WORKER_MOVE_STATUSES", "_row_key", "worker_period_moves", "plan_worker_period_move",
            "move_worker_to_period", "worker_move_preview", "MOVABLE_EXCLUDED", "JOURNAL_TYPES", "inv_period",
            "period_years", "year_period_values")

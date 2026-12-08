@@ -63,6 +63,12 @@ const swmsg = (page, m) => page.evaluate((m) => new Promise(r => { const c = nav
     res.offlineSame = (await page.textContent('table')) === onl;
     res.offLive = await page.textContent('header .live');
     await page.screenshot({ path: OUT + '/p1_offline.png' });
+    res.noWait = true;                               // (2.08) والجهاز مطفأ: لا صفحة انتظار أبداً ما دام شيءٌ محفوظاً
+    for (const q of ['v=', 'v=stages&c=' + encodeURIComponent('لا-قسم') + '&p=2026-12', 'v=khayas&p=1999-01', 'v=recentx']) {
+      await page.goto(u(q)).catch(() => {});
+      await page.waitForTimeout(800);
+      if ((await page.content()).indexOf('جارٍ الاتصال بجهاز المصنع') >= 0) { res.noWait = false; res.waitAt = q; }
+    }
     await page.goto(u('v=book'));
     await page.fill('#bk-q', 'أحمد');
     await page.waitForTimeout(400);
