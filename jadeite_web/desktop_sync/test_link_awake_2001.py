@@ -100,7 +100,7 @@ try:
          + "\n" + module_src("live_keep_awake"), penv)
     req, awake = penv["live_power_request"], penv["live_keep_awake"]
     assert req(True, display=True) == (0, 1, 3)
-    assert CALLS[0][0] == "create" and "جاديت" in CALLS[0][1] and CALLS[0][2] == 1, "باسم البرنامج (يظهر في powercfg /requests)"
+    assert CALLS[0][0] == "create" and "رابط المدير" in CALLS[0][1] and CALLS[0][2] == 1, "بسببه (يظهر في powercfg /requests)"
     assert [c for c in CALLS if c[0] == "set"] == [("set", 4242, 0), ("set", 4242, 1), ("set", 4242, 3)], \
         "الشاشة، والنظام، والتنفيذ (لا يُجمَّد في السكون الحديث)"
     CALLS.clear()

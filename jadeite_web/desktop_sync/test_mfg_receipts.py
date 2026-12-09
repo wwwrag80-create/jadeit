@@ -46,7 +46,7 @@ MEMBERS = ("_SET_DIGITS", "normalize_set_number", "inv_period", "inv_in_period",
            "post_casting_loss", "post_generic_stage", "is_recovery_op", "is_row_recovery", "TREE_RETURN_NAME",
            "CAST_ANALYSIS_OPS",
            "post_manufacturer_receipt", "next_row_number", "find_row_by_set_number", "row_set_numbers", "plan_unified_values",
-           "calculate_single_ledger", "worker_rows_raji", "invoices_by_name", "invoices_by_name_period",
+           "calculate_single_ledger", "allowance_rate_history", "allowance_rates", "worker_rows_raji", "invoices_by_name", "invoices_by_name_period",
            "MFG_SARF_KINDS", "MFG_SARF_SLOTS", "SLOT_TYPES", "SLOT_HEADS", "SADAYA", "CAST_NAME", "invoices_by_period",
            "ASSEMBLED", "PARTS", "READY_SETS", "SB_PART_FIELDS", "SB_KIND_FIELDS", "ASSEMBLER_KHAYAS_STATUSES",
            "SALE_TYPES", "SB_P2_IN", "SB_P2_OUT", "treasury_set_context", "sb_kind_mark", "sb_split_exit",
@@ -714,7 +714,7 @@ row_edit = member("open_row_full_edit_dialog")
 assert "self.movement_slot(inv)" in row_edit and "move_note = self.with_note_head(head, new_note)" in row_edit
 
 led = member("refresh_op_ledger_table")
-assert 'field = "سلاسل"' in led and "- data['سلاسل']" in led and "(data['مفنش 8'] + data['سلاسل']) * ALLOWANCE_8" in led
+assert 'field = "سلاسل"' in led and "- data['سلاسل']" in led and "(data['مفنش 8'] + data['سلاسل']) * r8" in led
 assert '"سلاسل"' in member("build_op_ledger_columns")
 stage_edit = member("open_stage_op_edit_dialog")
 assert "self.with_note_head(qabd_head, new_note)" in stage_edit

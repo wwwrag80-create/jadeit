@@ -8,7 +8,7 @@
   • رقم الفاتورة (اليدوي) في الجانب الأيسر
 الرسم نفسه يُجرَّب فعلياً حيث تتوفّر reportlab (جهاز البناء)، وبقية الفحوص في كل مكان.
 """
-import ast, base64, io, os, re, sys, textwrap
+import ast, base64, io, json, os, re, sys, textwrap
 
 TARGET = sys.argv[1] if len(sys.argv) > 1 else "rageh-1-34-14-cloud.py"
 src = io.open(TARGET, encoding="utf-8").read()
@@ -103,8 +103,8 @@ head = member("draw_pdf_letterhead")
 assert "self.draw_pdf_letterhead(" in page and "APP_LOGO_B64" not in page and "45 * mm" not in page
 assert '"رقم الفاتورة"' in page and 'd.get("manual_no")' in page and "box(M, band_top, side_w" in page
 assert "self.letterhead_ar()" in head and "self.letterhead_en()" in head and "self.pdf_logo()" in head
-assert App.BRAND_DEFAULT["name_ar"] == App.LETTERHEAD_AR[0], "الافتراضي هوية جاديت"
-assert App.LETTERHEAD_AR[0] == "مصنع جاديت للتصنيع" and App.LETTERHEAD_EN[0] == "Jadeite Factory"
+assert App.LETTERHEAD_AR == () and App.LETTERHEAD_EN == () and not any(App.BRAND_DEFAULT.values()), \
+    "(2.11) لا ترويسة مصنعٍ بعينه: كل مصنع من «🏷️ هوية المصنع»"
 assert 'resource_path("jadeite_logo.png")' in member("default_brand_logo") and "self.brand_logo_image()" in member("pdf_logo")
 assert App.SALES_SUMMARY_MIN_ROWS == 26 and "max(len(page_rows), fill_rows) if is_last" in page
 assert '"بضاعة صادرة" if page_no == 1 else "بضاعة صادرة (تابع)"' in page and "فاتورة مبيعات" not in page.split('"""')[2], \
@@ -186,6 +186,10 @@ if HAVE_RL:
 
     PW, PH = A4
     rapp = g["App"]()
+    # (2.11) ترويسة مصنعٍ كاملة (أربعة أسطر بكل لغة) كما يضبطها في «🏷️ هوية المصنع»
+    rapp.__dict__["_brand_preview"] = {"brand_identity": json.dumps({
+        "name_ar": "مصنع الاختبار", "addr1_ar": "المملكة العربية السعودية", "addr2_ar": "الرياض", "cr": "1234567890",
+        "name_en": "Test Factory", "addr1_en": "Saudi Arabia", "addr2_en": "Riyadh"}, ensure_ascii=False)}
     many = [dict(d1, set_number=f"8800{i}") for i in range(1, 31)]
     out = io.BytesIO()
     c = Rec(out, pagesize=A4)
@@ -212,7 +216,7 @@ if HAVE_RL:
     L0 = rapp.sales_summary_layout()
     assert all(L0["sig_line_y"] < v[2] < L0["foot_zone"] for v in sig.values()), "تحت الجدول وفوق خط التوقيع"
     # الترويسة: كل سطر في مكانه — لا سطرين على ارتفاع واحد (أو متقاربين) في الجهة نفسها
-    for side_lines, align in ((rapp.LETTERHEAD_AR, "right"), (rapp.LETTERHEAD_EN, "left")):
+    for side_lines, align in ((rapp.letterhead_ar(), "right"), (rapp.letterhead_en(), "left")):
         ys = sorted(y for pg, x, y, s, a in c.items if pg == 1 and a == align and s in {ar(t) for t in side_lines})
         assert len(ys) == 4 and all(b - a >= 4 * mm for a, b in zip(ys, ys[1:])), ys
     logo = [im for im in c.images if im[0] == 1]

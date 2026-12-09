@@ -69,7 +69,7 @@ for need in ("B+'?v=data&p='", "J('_meta')", "رصيد سابق", "ذهب/باق
 print("✔ الصفحة: «عامل الخدمة»، والبصمة (الدفع المعلّق)، ورقمٌ فريد لكل إرسال؛ و«📒 الكشوف» بالرصيد السابق والأطقم")
 
 # ═══ ٢) الخادم: «/sw.js» بلا مفتاح، والصفحات بالمفتاح ═══
-env = {"re": re, "time": types.SimpleNamespace(sleep=lambda s: None, monotonic=lambda: 0.0), "threading": __import__("threading"),
+env = {"ALLOWANCE_8": 0.008, "ALLOWANCE_4": 0.004, "re": re, "time": types.SimpleNamespace(sleep=lambda s: None, monotonic=lambda: 0.0), "threading": __import__("threading"),
        "sys": sys, "os": os, "hashlib": hashlib, "LIVE_SW_JS": SW, "json": json, "datetime": datetime, "APP_VERSION": "x",
        "LIVE_PATH_PREFIX": "/jadeite"}
 for fn in ("live_escape", "live_same", "live_key_hash", "live_hmac", "LiveViewServer"):
@@ -97,12 +97,12 @@ print("✔ الخادم: «/sw.js» بلا مفتاح (لا بيانات فيه)
       "و«هل تغيّر شيء؟» يُجاب فوراً من خيط الخادم (البصمة يكتبها البرنامج كل ثانية وبعد كل حفظ) — جهازٌ مشغولٌ لا يبدو مطفأً")
 
 # ═══ ٣) البصمة، وبصمات الفترات، وقائمة الصفحات ═══
-ns = {"hashlib": hashlib, "json": json, "datetime": datetime, "re": re, "APP_VERSION": "2.05.0", "sqlite3": sqlite3,
+ns = {"ALLOWANCE_8": 0.008, "ALLOWANCE_4": 0.004, "hashlib": hashlib, "json": json, "datetime": datetime, "re": re, "APP_VERSION": "2.05.0", "sqlite3": sqlite3,
       "SALE_READ_STATUSES": ("ACTIVE", "SETTLED_INOUT", "MEMO"), "log_cloud_error": lambda *a: None,
       "new_live_token": lambda: hashlib.sha1(os.urandom(8)).hexdigest(), "contextlib": __import__("contextlib"),
       "threading": __import__("threading"), "os": os}
 exec(module_src_205("_LiveTxnConn"), ns)
-MEMBERS = ("live_json", "live_data_sig", "live_period_fps", "live_detail_pages", "live_add_pages", "live_manifest",
+MEMBERS = ("live_json", "live_data_sig", "live_period_fps", "allowance_rate_history", "allowance_rates", "live_detail_pages", "live_add_pages", "live_manifest",
            "LIVE_PREFETCH_DETAIL", "LIVE_OPS_SQL", "LIVE_OPS_KEEP_DAYS", "_LIVE_UID", "live_op_result", "live_op_save",
            "live_post", "live_ledger_cache", "live_data_bundle", "inv_period", "WEB_NONCES_SQL", "LIVE_USER",
            "live_txn", "_LIVE_BAD_NUM", "live_bad_numbers")

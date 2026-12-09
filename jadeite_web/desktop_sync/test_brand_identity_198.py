@@ -165,10 +165,11 @@ def make_app():
 
 
 app, store = make_app()
-assert app.letterhead_ar() == App.LETTERHEAD_AR and app.letterhead_en() == App.LETTERHEAD_EN, \
-    "الافتراضي هوية جاديت كما كانت حرفياً"
+# (2.11) لا ترويسة مصنعٍ بعينه في البرنامج: الافتراضي اسم الحساب وحده (لا عنوان ولا سجل تجاري لمصنعٍ آخر)
+assert App.LETTERHEAD_AR == () and App.LETTERHEAD_EN == () and not any(App.BRAND_DEFAULT.values())
+assert app.letterhead_ar() == ("حساب العميل",) and app.letterhead_en() == (), "الافتراضي اسم الحساب وحده"
 assert not app.brand_is_custom() and app.brand_display_name() == "حساب العميل"
-assert app.brand_identity()["short_ar"] == "مصنع جاديت"
+assert app.brand_identity()["short_ar"] == "حساب العميل"
 assert app.brand_logo_image().size == (30, 60), "الشعار الافتراضي: جاديت"
 
 data = {"name_ar": "  مصنع النور  ", "short_ar": "", "addr1_ar": "جدة - الصناعية", "addr2_ar": "", "cr": "4030000000",
@@ -206,13 +207,14 @@ assert store == before and app.letterhead_ar()[0] == "مصنع النور", "ا�
 # قيمٌ تالفة لا توقف البرنامج
 store["brand_identity"] = "{not json"
 store["brand_logo_png"] = "@@@"
-assert app.letterhead_ar() == App.LETTERHEAD_AR and app.brand_logo_image().size == (30, 60) and errors
+assert app.letterhead_ar() == ("حساب العميل",) and app.brand_logo_image().size == (30, 60) and errors
 store["brand_identity"] = json.dumps(["list"])
-assert app.letterhead_ar() == App.LETTERHEAD_AR
+assert app.letterhead_ar() == ("حساب العميل",)
 # حسابٌ آخر (قاعدة أخرى) هويته مستقلة
 other, _s = make_app()
-assert other.letterhead_ar() == App.LETTERHEAD_AR
-print("✔ بيانات الترويسة لكل حساب: الافتراضي جاديت حرفياً، والفارغ لا يُطبع، والشعار يُحفظ/يُحذف/يعود، والمعاينة لا تكتب")
+other.client_name = "مصنعٌ آخر"
+assert other.letterhead_ar() == ("مصنعٌ آخر",)
+print("✔ بيانات الترويسة لكل حساب: الافتراضي اسم الحساب وحده (لا مصنعٌ بعينه)، والفارغ لا يُطبع، والشعار يُحفظ/يُحذف/يعود، والمعاينة لا تكتب")
 
 # ═══ ٣) نسخة العميل: الهوية على الجهاز لشاشة الدخول ═══
 tmp = tempfile.mkdtemp()
@@ -271,7 +273,8 @@ assert "self.live_template_svg(q)" in member("live_view_set")
 assert "self.brand_display_name()" in member("live_html")
 home = member("build_home_screen")
 assert "self.render_home_logo()" in home and "brand_is_custom" in member("render_home_logo")
-assert "brand_is_custom" in member("build_sidebar")
+side = member("build_sidebar")      # (2.11) دائماً شعار المصنع (أو العام) واسمه — لا ترويسة مصنعٍ بعينه
+assert "self.brand_logo_image()" in side and "self.brand_display_name()" in side and "APP_LOGO_B64" not in side
 changed = member("brand_changed")
 for call in ('"build_sidebar"', '"render_home_logo"', "sb_layout_paper(force=True)", "write_device_brand("):
     assert call in changed, f"الحفظ يطبّق الهوية فوراً ({call})"

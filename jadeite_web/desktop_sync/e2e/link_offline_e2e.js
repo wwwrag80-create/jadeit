@@ -103,12 +103,12 @@ const swmsg = (page, m) => page.evaluate((m) => new Promise(r => { const c = nav
     await page.waitForTimeout(1500);
     res.rejBar = await page.textContent('#jd-q');
     await page.screenshot({ path: OUT + '/p3_back.png' });
-    const cs = await page.evaluate(async (B) => { const r = await fetch(B + 'offline/list'); const j = await r.json(); return j.cs; }, B);
-    res.dup = await page.evaluate(async ([B, cs]) => {
-      const body = new URLSearchParams({ a: 'add', v: 'add', f: 'journal', n: 'fixed-uid-12345678', from: 'زبون الرابط', to: 'حساب الخزينة', amount: '2', note: 'dup-test', date: new Date().toISOString().slice(0, 10), _q: '1', _cs: cs }).toString();
-      const go = () => fetch(B, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }).then(r => r.json());
-      return [await go(), await go()];
-    }, [B, cs]);
+    // (2.09.1) الصفحة تتجدّد وحدها حين تتغيّر البيانات (بعد إرسال المحفوظ): الطلبات من سياق المتصفح نفسه (ملفات تعريفه)
+    // لا من داخل الصفحة، فلا يقطعها التجدّد
+    const cs = (await (await ctx.request.get(base + B + 'offline/list')).json()).cs;
+    const dupBody = new URLSearchParams({ a: 'add', v: 'add', f: 'journal', n: 'fixed-uid-12345678', from: 'زبون الرابط', to: 'حساب الخزينة', amount: '2', note: 'dup-test', date: new Date().toISOString().slice(0, 10), _q: '1', _cs: cs }).toString();
+    const goDup = async () => (await ctx.request.fetch(base + B, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: base }, data: dupBody })).json();
+    res.dup = [await goDup(), await goDup()];
     res.csrf = (await ctx.request.fetch(base + B, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, data: 'a=add&n=uid-nocsrf-0001&_q=1' })).status();
     await page.waitForTimeout(5000);
     // ── مباشر: تغييرٌ على الجهاز يظهر وحده ──

@@ -15,7 +15,7 @@ tree = ast.parse(src)
 cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "GoldSystemApp")
 
 NEEDED = ("_SET_DIGITS", "ASSEMBLER_KHAYAS_STATUSES", "normalize_set_number", "get_assembler_khayas_for_set",
-          "get_assembler_khayas_details", "assembler_khayas_index", "describe_assembler_khayas",
+          "get_assembler_khayas_details", "assembler_khayas_index", "allowance_rate_history", "allowance_rates", "describe_assembler_khayas",
           "audit_sale_assembler_khayas", "autofill_assembler_khayas", "inv_period", "inv_in_period",
           "SALE_TYPES", "sale_records_to_rows", "sale_row_order", "SALE_KIND_GOLD", "SALE_KIND_DIAMOND", "SALE_KINDS",
           "SALE_DIAMOND_TYPES", "sale_kind_inferred", "sale_key_of", "SALE_NOTE_SEP", "sale_note_of")
@@ -40,7 +40,7 @@ consts = {}
 for node in tree.body:
     if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
         n = node.targets[0].id
-        if n.startswith("KHAYAS_MARK_") or n in ("ALLOWANCE_8", "MEMO_STATUS"):
+        if n.startswith("KHAYAS_MARK_") or n in ("ALLOWANCE_8", "ALLOWANCE_4", "MEMO_STATUS"):
             consts[n] = eval(compile(ast.Expression(node.value), "c", "eval"), {})
 consts["SALE_READ_STATUSES"] = ("ACTIVE", "SETTLED_INOUT", consts["MEMO_STATUS"])
 errors = []

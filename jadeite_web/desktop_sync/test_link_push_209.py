@@ -314,7 +314,7 @@ for name in ("APP_VERSION", "LIVE_OFFLINE_LAYOUT", "LIVE_SW_JS", "LIVE_CLIENT_JS
 SWJ, CLJ = ns["LIVE_SW_JS"], ns["LIVE_CLIENT_JS"]
 for need in ("self.addEventListener('push',function(e){e.waitUntil(onPush())})", "await flush();",
              "await bgSync(ts[i],true)", "(!force&&now-m.t<p.r*1000)",
-             "if(!sv||!sv.ok||sv.t<t0)ok=false", "for(var t in ts)await bgSync(t,true)", "showNotification('جاديت'", "tag:'jd-sync',silent:true", "vis?Promise.resolve()",
+             "if(!sv||!sv.ok||sv.t<t0)ok=false", "for(var t in ts)await bgSync(t,true)", "showNotification('رابط المدير'", "tag:'jd-sync',silent:true", "vis?Promise.resolve()",
              "self.addEventListener('notificationclick'", "self.addEventListener('pushsubscriptionchange'",
              "\\/push\\/sub$/.test(u.pathname))return", "sub==='/push/key'", "kvSet('cs:'+t,L.cs)", "late((async function(){"):
     assert need in SWJ, need

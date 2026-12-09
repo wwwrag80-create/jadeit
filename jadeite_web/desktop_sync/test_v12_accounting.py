@@ -29,7 +29,7 @@ print(f"✔ الصافي = (الفصوص + الأحجار بعد الخصم) −
 # ---------- ٢) خياس المركب من مراحل التصنيع ----------
 chunks = []
 NEEDED = ("_SET_DIGITS", "ASSEMBLER_KHAYAS_STATUSES", "normalize_set_number", "get_assembler_khayas_for_set",
-          "get_assembler_khayas_details", "assembler_khayas_index", "inv_period", "inv_in_period")
+          "get_assembler_khayas_details", "assembler_khayas_index", "allowance_rate_history", "allowance_rates", "inv_period", "inv_in_period")
 for x in cls.body:
     name = x.name if isinstance(x, ast.FunctionDef) else (
         x.targets[0].id if isinstance(x, ast.Assign) and isinstance(x.targets[0], ast.Name) else None)
@@ -37,7 +37,7 @@ for x in cls.body:
         deco = "".join("@" + ast.get_source_segment(src, d) + "\n" for d in getattr(x, "decorator_list", []))
         chunks.append(textwrap.dedent(deco + ast.get_source_segment(src, x)))
 raji_fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "raji_ayar")
-ns2 = {"RAJI_PURITY": 750.0, "ALLOWANCE_8": 0.008}
+ns2 = {"RAJI_PURITY": 750.0, "ALLOWANCE_8": 0.008, "ALLOWANCE_4": 0.004}
 exec(ast.get_source_segment(src, raji_fn), ns2)
 exec("class S:\n" + "\n".join(textwrap.indent(c, "    ") for c in chunks), ns2)
 app = ns2["S"]()
