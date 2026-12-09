@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.09.1"
+APP_VERSION = "2.10.0"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -1918,6 +1918,171 @@ def draw_qr_canvas(canvas, text):
                 canvas.create_rectangle(off + c * cell, off + r * cell, off + (c + 1) * cell, off + (r + 1) * cell,
                                         fill="#000000", outline="")
     return True
+
+
+# ── (2.10) نشر تحديث العملاء من برنامج المدير: «📢 نشر للعملاء» ← إشعار «تحديث جديد» عند كل عميل حتى يثبّته ──
+#   السحابة تحفظ آخر حزمة عملاءٍ منشورة وحدها (صفٌّ واحد ~1.5 ميجا، 27_app_updates.sql). الحزمة موقّعة على جهاز المدير
+#   (ECDSA P-256) بمفتاحٍ يُولَّد هناك عشوائياً ولا يغادره؛ والعميل يتحقق من البصمة والتوقيع ويثبّت مفتاح الناشر أول مرة،
+#   فلا يُقبل بعدها تحديثٌ بمفتاحٍ آخر (ولو كتب أحدٌ في السحابة). التثبيت نفسه بنافذة «⬆️ تحديث» المعتادة.
+UPDATE_SIGN_FILE = "update_sign.key"
+UPDATE_PIN_PREF = "update_pub_pin"
+UPDATE_SQL_MISSING = ("نشر التحديث يحتاج تشغيل ملف السحابة 27_app_updates.sql مرةً واحدة "
+                      "(Supabase ← SQL Editor ← الصق محتواه ← Run) — أو INSTALL_ALL.sql كاملاً.")
+
+
+def update_sign_message(version, sha256_hex):
+    return f"jadeite-update|client|{version}|{sha256_hex}".encode("ascii")
+
+
+def update_sign_key(folder=None):
+    """(المدير) مفتاح توقيع التحديثات: يُولَّد عشوائياً أول مرة ويبقى في مجلد المدير على هذا الجهاز وحده"""
+    path = os.path.join(folder or admin_secret_dir(), UPDATE_SIGN_FILE)
+    try:
+        with open(path, encoding="ascii") as f:
+            raw = f.read().strip()
+        if re.fullmatch(r"[0-9a-f]{64}", raw) and 0 < int(raw, 16) < _P256_N:
+            return int(raw, 16)
+    except OSError:
+        pass
+    value = int.from_bytes(os.urandom(40), "big") % (_P256_N - 1) + 1
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="ascii") as f:
+        f.write(f"{value:064x}")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return value
+
+
+def update_public_b64(priv):
+    x, y = p256_mul(priv)
+    return b64url(b"\x04" + x.to_bytes(32, "big") + y.to_bytes(32, "big"))
+
+
+def _b64url_bytes(text):
+    text = str(text or "")
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def verify_published_update(raw, meta, pin=None):
+    """(العميل) الحزمة المنزّلة من السحابة: حجمها وبصمتها وتوقيع الناشر — ومفتاحه هو المثبَّت على هذا الجهاز إن وُجد.
+    ← (صالحة؟، السبب، مفتاح الناشر)"""
+    try:
+        raw = bytes(raw or b"")
+        version, sha = str(meta.get("version") or ""), str(meta.get("sha256") or "").lower()
+        pub, sig = str(meta.get("pub") or ""), str(meta.get("sig") or "")
+        if not version_tuple(version) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+            return False, "بيانات التحديث المنشور ناقصة.", pub
+        if len(raw) != int(meta.get("size") or -1) or hashlib.sha256(raw).hexdigest() != sha:
+            return False, "الحزمة وصلت ناقصة أو مُعدَّلة (البصمة لا تطابق) — لم يُثبَّت شيء.", pub
+        if not p256_verify(_b64url_bytes(pub), update_sign_message(version, sha), _b64url_bytes(sig)):
+            return False, "توقيع الحزمة غير صحيح — لم يُثبَّت شيء.", pub
+        if pin and pin != pub:
+            return False, ("الحزمة موقّعة بمفتاح نشرٍ غير المعروف لهذا الجهاز — لم تُثبَّت. "
+                           "إن غيّر المدير جهازه فثبّت هذا التحديث مرةً واحدة من ملفٍ يرسله لك."), pub
+        return True, "", pub
+    except Exception as e:
+        return False, f"تعذّر التحقق من الحزمة: {e}", ""
+
+
+def cloud_admin_publish_update(path, folder=None):
+    """(المدير) ينشر حزمة العملاء ‎.jup: يتحقق منها ويوقّعها ثم يرفعها مكان المنشورة قبلها ← (نجح؟، الإصدار أو السبب)"""
+    if not IS_ADMIN_BUILD:
+        return False, "النشر من برنامج المدير وحده."
+    try:
+        info = read_jup_package(path)
+        with open(path, "rb") as f:
+            raw = f.read()
+    except (ValueError, OSError) as e:
+        return False, str(e)
+    if info.get("build") != "client":
+        return False, "هذه ليست حزمة العملاء (Jadeite-Client-….jup) — حزمة المدير لا تُنشر أبداً."
+    if len(raw) > 8 * 1024 * 1024:
+        return False, "الحزمة أكبر من المسموح للنشر."
+    sb = get_supabase_admin_client()
+    if sb is None:
+        return False, "تعذّر الاتصال بالسحابة بمفتاح المدير."
+    priv = update_sign_key(folder)
+    sha = hashlib.sha256(raw).hexdigest()
+    row = {"channel": "client", "version": info["version"], "runtime": int(info.get("runtime") or 1),
+           "size": len(raw), "sha256": sha, "sig": b64url(p256_sign(priv, update_sign_message(info["version"], sha))),
+           "pub": update_public_b64(priv), "notes": info.get("notes") or {},
+           "data": base64.b64encode(raw).decode("ascii"),
+           "published_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    try:
+        sb.table("app_updates").upsert(row, on_conflict="channel").execute()
+        return True, info["version"]
+    except Exception as e:
+        if "app_updates" in str(e) or rpc_missing(e):
+            return False, UPDATE_SQL_MISSING
+        log_cloud_error("تعذّر نشر التحديث", e)
+        return False, f"تعذّر النشر:\n{str(e)[:200]}"
+
+
+def cloud_admin_published_update():
+    """(المدير) المنشور الآن للعملاء: {version، published_at، size} أو None (لا شيء) أو {"error": السبب}"""
+    sb = get_supabase_admin_client()
+    if sb is None:
+        return {"error": "تعذّر الاتصال بالسحابة بمفتاح المدير."}
+    try:
+        rows = sb.table("app_updates").select("version, published_at, size").eq("channel", "client") \
+            .execute().data or []
+        return rows[0] if rows else None
+    except Exception as e:
+        if "app_updates" in str(e):
+            return {"error": UPDATE_SQL_MISSING}
+        return {"error": str(e)[:200]}
+
+
+def cloud_update_latest(client_id):
+    """(العميل) التحديث المنشور لحسابه برمز المزامنة: {version، runtime، size، sha256، sig، pub، notes} أو None"""
+    sb = get_supabase_public_client()
+    if sb is None or not client_id or not CURRENT_SYNC_TOKEN:
+        return None
+    try:
+        rows = sb.rpc("app_update_latest", {"p_client_id": client_id, "p_sync_token": CURRENT_SYNC_TOKEN}) \
+            .execute().data or []
+    except Exception as e:
+        if not rpc_missing(e):
+            log_cloud_error("تعذّر فحص التحديث المنشور", e)
+        return None
+    if not rows:
+        return None
+    r = rows[0]
+    return {"version": r.get("out_version"), "runtime": int(r.get("out_runtime") or 1), "size": r.get("out_size"),
+            "sha256": r.get("out_sha256"), "sig": r.get("out_sig"), "pub": r.get("out_pub"),
+            "notes": r.get("out_notes") or {}, "published_at": r.get("out_published_at")}
+
+
+def cloud_update_download(client_id, version):
+    """(العميل) الحزمة المنشورة نفسها (بايتات) أو None"""
+    sb = get_supabase_public_client()
+    if sb is None or not client_id or not CURRENT_SYNC_TOKEN:
+        return None
+    try:
+        data = sb.rpc("app_update_download", {"p_client_id": client_id, "p_sync_token": CURRENT_SYNC_TOKEN,
+                                              "p_version": version}).execute().data
+    except Exception as e:
+        log_cloud_error("تعذّر تنزيل التحديث المنشور", e)
+        return None
+    if isinstance(data, list):
+        data = data[0] if data else None
+    if not data:
+        return None
+    try:
+        return base64.b64decode(str(data))
+    except ValueError:
+        return None
+
+
+def embedded_client_package():
+    """(المدير) حزمة العملاء التي وصلت داخل حزمة المدير (client.jup بجانب ملف البرنامج الذي يعمل) — مسارها أو None"""
+    for folder in (os.path.dirname(os.path.abspath(__file__)), get_app_base_dir()):
+        path = os.path.join(folder, "client.jup")
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 def cloud_check_can_edit(client_id):
@@ -5864,6 +6029,36 @@ def p256_sign(priv, msg):
             return r.to_bytes(32, "big") + s.to_bytes(32, "big")
 
 
+_P256_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
+
+
+def p256_verify(pub, msg, sig):
+    """(2.10) تحقق ECDSA-SHA256 على P-256: pub نقطةٌ غير مضغوطة (65 بايتاً)، وsig r‖s (64 بايتاً)"""
+    try:
+        pub, sig = bytes(pub), bytes(sig)
+        if len(pub) != 65 or pub[0] != 4 or len(sig) != 64:
+            return False
+        p, n = _P256_P, _P256_N
+        qx, qy = int.from_bytes(pub[1:33], "big"), int.from_bytes(pub[33:], "big")
+        if not (qx < p and qy < p) or (qy * qy - (qx * qx * qx - 3 * qx + _P256_B)) % p:
+            return False                               # ليست نقطةً على المنحنى
+        r, s = int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")
+        if not (0 < r < n and 0 < s < n):
+            return False
+        w = pow(s, -1, n)
+        e = int.from_bytes(hashlib.sha256(bytes(msg)).digest(), "big")
+        a, b = p256_mul(e * w % n), p256_mul(r * w % n, (qx, qy))
+        if a is None or b is None:
+            return False
+        x, y, z = _p256_add((a[0], a[1], 1), (b[0], b[1], 1))
+        if not z:
+            return False
+        zi = pow(z, -1, p)
+        return x * zi * zi % p % n == r
+    except Exception:
+        return False
+
+
 def b64url(raw):
     return base64.urlsafe_b64encode(bytes(raw)).rstrip(b"=").decode("ascii")
 
@@ -7748,6 +7943,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             self.protocol("WM_DELETE_WINDOW", self.on_app_closing)
             if not self.is_admin_session:
                 self.schedule_permission_refresh()   # تحديث دوري لصلاحية التعديل (كل دقيقة)
+            if not IS_ADMIN_BUILD:
+                self.after(8000, self.check_published_update)   # (2.10) تحديثٌ نشره المدير؟ (ثم كل نصف ساعة)
         
         self.load_data_from_db()
         self.sync_working_period()
@@ -9575,11 +9772,14 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self.recalculate_all()
 
     # ══ زر «⬆️ تحديث»: تحديث البرنامج كاملاً من الحزمة المرسلة (inspect_update_package / plan_update) ══
-    def open_app_update(self):
-        """نافذة التحديث: اختيار الحزمة ← عرض ما سيحدث (الإصدار الحالي ← الجديد) ← «تحديث الآن»"""
+    def open_app_update(self, preset=None):
+        """نافذة التحديث: اختيار الحزمة ← عرض ما سيحدث (الإصدار الحالي ← الجديد) ← «تحديث الآن».
+        (2.10) preset: حزمةٌ منشورة من المدير نُزّلت وتحقّق منها البرنامج — تُعرض مباشرةً بلا اختيار ملف"""
         old = getattr(self, "_update_win", None)
         try:
             if old is not None and old.winfo_exists():
+                if preset and hasattr(old, "_jd_load"):
+                    old._jd_load(preset, True)
                 old.lift()
                 old.focus_force()
                 return
@@ -9591,7 +9791,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self.fit_dialog_to_screen(win, 800, 680)
         win.transient(self)
         win.focus_force()
-        state = {"info": None, "plan": None, "busy": False}
+        state = {"info": None, "plan": None, "busy": False, "published": False}
         frozen = bool(getattr(sys, "frozen", False))
         kind = app_build_kind()
         hot_now = read_hot_pointer(kind) if frozen else None
@@ -9694,9 +9894,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 parent=win, title="اختر حزمة التحديث (كما وصلت — من الواتساب أو غيره)",
                 filetypes=[("كل الملفات — الحزمة تُعرف من محتواها", "*.*"),
                            ("حزم التحديث (.jup .exe .zip)", "*.jup *.exe *.zip")])
-            if not path:
-                return
-            lbl_file.configure(text=path)
+            if path:
+                load(path)
+
+        def load(path, published=False):
+            state["published"] = published
+            lbl_file.configure(text=("📥 التحديث المنشور من المدير — تحقّق البرنامج من توقيعه" if published else path))
             lbl_file.pack(pady=(2, 0), after=btn_pick)
             card.pack(fill="both", expand=True, padx=20, pady=(10, 4), after=lbl_file)
             try:
@@ -9755,6 +9958,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 messagebox.showerror("تعذّر التحديث", f"{e}\n\nالبرنامج الحالي باقٍ كما هو.", parent=win)
                 set_busy(False)
                 return
+            if not IS_ADMIN_BUILD and not state["published"]:
+                # (2.10) حزمةٌ اختارها المستخدم بنفسه (من ملفٍ وصله): ثقةٌ صريحة — يُقبل بعدها مفتاح نشرٍ جديد
+                # (المدير غيّر جهازه)؛ والمنشورة من السحابة لا تغيّر المفتاح المثبَّت أبداً
+                save_ui_pref(UPDATE_PIN_PREF, None)
             step(1.0, f"✅ تم التحديث إلى الإصدار {info['version']} — يُفتح البرنامج الآن…")
             win.after(1100, self._relaunch)
 
@@ -9824,7 +10031,254 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             # تحديث سريع مثبَّت: يمكن الرجوع عنه بضغطة
             btn_back.pack(side="left", padx=6)
         win.protocol("WM_DELETE_WINDOW", close)
+        win._jd_load = load
+        if IS_ADMIN_BUILD and not getattr(self, "restricted", False) and not getattr(self, "view_only", False):
+            self.build_publish_card(win, btns)
+        if preset:
+            load(preset, True)
         return win
+
+    # ══ (2.10) «📢 نشر للعملاء» في برنامج المدير، و«⬆️ تحديث جديد» عند العملاء حتى يُثبَّت ══
+    def build_publish_card(self, win, below):
+        """بطاقة النشر في نافذة التحديث (المدير): المنشور الآن، وزرّ نشر حزمة العملاء التي وصلت داخل حزمته، أو ملفٍ يختاره"""
+        card = ctk.CTkFrame(win, corner_radius=12, border_width=1, fg_color=(UI["surface_alt"], "#1D232B"),
+                            border_color=(UI["line"], "#2A313B"))
+        card.pack(side="bottom", fill="x", padx=20, pady=(0, 6), before=below)
+        lbl = ctk.CTkLabel(card, text="📢 تحديث العملاء: …", font=(UI_FONT, 13, "bold"), justify="right",
+                           wraplength=520)
+        lbl.pack(side="right", padx=12, pady=8)
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(side="left", padx=8, pady=6)
+        own = embedded_client_package()
+        own_info = None
+        try:
+            own_info = read_jup_package(own) if own else None
+        except ValueError:
+            own_info = None
+
+        def publish(path):
+            try:
+                info = read_jup_package(path)
+            except ValueError as e:
+                messagebox.showerror("نشر للعملاء", str(e), parent=win)
+                return
+            if info.get("build") != "client":
+                messagebox.showerror("نشر للعملاء", "اختر حزمة العملاء (Jadeite-Client-….jup) — حزمة المدير لا تُنشر.",
+                                     parent=win)
+                return
+            if not messagebox.askyesno("نشر للعملاء", f"نشر الإصدار {info['version']} لكل العملاء؟\n\n"
+                                                      "يظهر عند كل عميل إشعار «تحديث جديد» يبقى حتى يثبّته.",
+                                       parent=win):
+                return
+            lbl.configure(text="📢 جارٍ النشر…")
+            out = {}
+
+            def work():
+                out["r"] = cloud_admin_publish_update(path)
+
+            th = threading.Thread(target=work, daemon=True)
+            th.start()
+
+            def wait():
+                if th.is_alive():
+                    win.after(200, wait)
+                    return
+                ok_, msg = out.get("r") or (False, "تعذّر النشر")
+                if ok_:
+                    messagebox.showinfo("نشر للعملاء", f"✅ نُشر الإصدار {msg} — يظهر عند العملاء خلال دقائق.", parent=win)
+                else:
+                    messagebox.showerror("نشر للعملاء", msg, parent=win)
+                refresh()
+            wait()
+
+        def pick():
+            path = filedialog.askopenfilename(parent=win, title="اختر حزمة العملاء (Jadeite-Client-….jup)",
+                                              filetypes=[("كل الملفات", "*.*"), ("حزمة العملاء", "*.jup")])
+            if path:
+                publish(path)
+
+        btn_own = ctk.CTkButton(row, text="", width=200, height=34, font=(UI_FONT, 13, "bold"),
+                                fg_color=UI["success"], hover_color=UI["success_hover"],
+                                command=lambda: publish(own))
+        ctk.CTkButton(row, text="اختيار حزمة العملاء…", width=150, height=34, font=(UI_FONT, 12),
+                      command=pick, **BUTTON_STYLES["secondary"]).pack(side="left", padx=4)
+        cur = {"v": None}
+
+        def show(pub):
+            if isinstance(pub, dict) and pub.get("error"):
+                text = f"📢 تحديث العملاء: {pub['error']}"
+            elif pub:
+                text = f"📢 المنشور للعملاء الآن: {pub.get('version')} ({str(pub.get('published_at') or '')[:16].replace('T', ' ')})"
+            else:
+                text = "📢 لا تحديث منشوراً للعملاء بعد"
+            cur["v"] = pub.get("version") if isinstance(pub, dict) and not pub.get("error") else None
+            try:
+                lbl.configure(text=text)
+                if own_info and version_tuple(own_info["version"]) > version_tuple(cur["v"] or "0.0.0"):
+                    btn_own.configure(text=f"📢 نشر للعملاء {own_info['version']}")
+                    btn_own.pack(side="left", padx=4)
+                else:
+                    btn_own.pack_forget()
+            except Exception:
+                pass
+
+        def refresh():
+            res = {}
+
+            def work():
+                res["p"] = cloud_admin_published_update()
+
+            th = threading.Thread(target=work, daemon=True)
+            th.start()
+
+            def wait():
+                if th.is_alive():
+                    win.after(250, wait)
+                    return
+                show(res.get("p"))
+            wait()
+        refresh()
+        return card
+
+    def update_bar_show(self, text, button, command):
+        """شريطٌ أعلى النافذة يبقى حتى يُثبَّت التحديث (بلا زرّ إغلاق)"""
+        bar = getattr(self, "update_bar", None)
+        if bar is None or not bar.winfo_exists():
+            bar = ctk.CTkFrame(self, height=40, corner_radius=0, fg_color=(UI["success"], UI["success"]))
+            anchor = getattr(self, "sidebar", None) or getattr(self, "list_frame", None)
+            while anchor is not None and getattr(anchor, "master", None) is not self:
+                anchor = getattr(anchor, "master", None)        # القائمة القابلة للتمرير داخل إطار: الإطار هو المرصوف
+            kw = {"before": anchor} if anchor is not None and anchor.winfo_manager() == "pack" else {}
+            bar.pack(side="top", fill="x", **kw)
+            self.update_bar = bar
+            self.update_bar_label = ctk.CTkLabel(bar, text="", font=(UI_FONT, 14, "bold"), text_color="#FFFFFF")
+            self.update_bar_label.pack(side="right", padx=14, pady=6)
+            self.update_bar_btn = ctk.CTkButton(bar, text="", width=150, height=28, font=(UI_FONT, 13, "bold"),
+                                                **BUTTON_STYLES["secondary"])
+            self.update_bar_btn.pack(side="left", padx=12)
+        self.update_bar_label.configure(text=text)
+        self.update_bar_btn.configure(text=button, command=command, state="normal")
+
+    def update_bar_hide(self):
+        bar = getattr(self, "update_bar", None)
+        if bar is not None:
+            try:
+                bar.destroy()
+            except Exception:
+                pass
+        self.update_bar = None
+
+    UPDATE_CHECK_MS = 30 * 60 * 1000
+
+    def check_published_update(self, reschedule=True):
+        """(العميل) كل نصف ساعة: تحديثٌ منشور أحدث من هذا الإصدار ← شريط «تحديث جديد» يبقى حتى يُثبَّت.
+        (المدير) حزمة العملاء التي وصلته أحدث من المنشور ← شريط «📢 نشر للعملاء»"""
+        if reschedule:
+            try:
+                self.after(self.UPDATE_CHECK_MS, self.check_published_update)
+            except Exception:
+                pass
+        if getattr(self, "view_only", False):
+            return
+        if not IS_ADMIN_BUILD and not getattr(self, "client_id", None):
+            return
+        res = {}
+
+        def work():
+            try:
+                if IS_ADMIN_BUILD:
+                    own = embedded_client_package()
+                    res["own"] = read_jup_package(own) if own else None
+                    res["pub"] = cloud_admin_published_update() if res["own"] else None
+                else:
+                    res["meta"] = cloud_update_latest(self.client_id)
+            except Exception as e:
+                log_cloud_error("تعذّر فحص التحديث المنشور", e)
+
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+
+        def wait():
+            if th.is_alive():
+                self.after(300, wait)
+                return
+            self.apply_published_update_check(res)
+        self.after(300, wait)
+
+    def apply_published_update_check(self, res):
+        if IS_ADMIN_BUILD:
+            own, pub = res.get("own"), res.get("pub")
+            if own and not (isinstance(pub, dict) and pub.get("error")) and \
+                    version_tuple(own["version"]) > version_tuple((pub or {}).get("version") or "0.0.0"):
+                self.update_bar_show(f"📢 تحديث العملاء {own['version']} وصل مع برنامجك ولم يُنشر بعد",
+                                     "📢 نشر للعملاء", self.open_app_update)
+            else:
+                self.update_bar_hide()
+            return
+        meta = res.get("meta")
+        if not meta or version_tuple(meta.get("version")) <= version_tuple(APP_VERSION):
+            self.update_bar_hide()
+            return
+        if int(meta.get("runtime") or 1) > embedded_runtime() and getattr(sys, "frozen", False):
+            self.update_bar_show(f"⬆️ تحديث جديد {meta['version']} يحتاج برنامجاً كاملاً جديداً — اطلبه من المدير",
+                                 "حسناً", lambda: None)
+            return
+        self._published_meta = meta
+        self.update_bar_show(f"⬆️ تحديث جديد {meta['version']} جاهز — يُثبَّت في ثوانٍ وبياناتك كما هي",
+                             "⬆️ تثبيت الآن", self.install_published_update)
+
+    def install_published_update(self):
+        """(العميل) تنزيل الحزمة المنشورة ← التحقق من بصمتها وتوقيع المدير ← نافذة «⬆️ تحديث» بها جاهزة"""
+        meta = getattr(self, "_published_meta", None)
+        if not meta or getattr(self, "_published_busy", False):
+            return
+        self._published_busy = True
+        try:
+            self.update_bar_btn.configure(text="⏳ تنزيل…", state="disabled")
+        except Exception:
+            pass
+        res = {}
+
+        def work():
+            res["raw"] = cloud_update_download(self.client_id, meta["version"])
+
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+
+        def wait():
+            if th.is_alive():
+                self.after(250, wait)
+                return
+            self._published_busy = False
+            raw = res.get("raw")
+            try:
+                self.update_bar_btn.configure(text="⬆️ تثبيت الآن", state="normal")
+            except Exception:
+                pass
+            if not raw:
+                messagebox.showerror("تحديث جديد", "تعذّر تنزيل التحديث — تأكد من الإنترنت ثم أعد المحاولة.")
+                return
+            ok_, why, pub = verify_published_update(raw, meta, load_ui_prefs().get(UPDATE_PIN_PREF))
+            if not ok_:
+                log_cloud_error("رُفض التحديث المنشور", why)
+                messagebox.showerror("تحديث جديد", why)
+                return
+            folder = _make_dir(os.path.join(APP_DATA_DIR, "Updates", "published"))
+            path = os.path.join(folder, f"Jadeite-Client-{meta['version']}.jup")
+            with open(path, "wb") as f:
+                f.write(raw)
+            try:
+                info = read_jup_package(path)
+            except ValueError as e:
+                messagebox.showerror("تحديث جديد", str(e))
+                return
+            if info.get("build") != "client" or info.get("version") != meta["version"]:
+                messagebox.showerror("تحديث جديد", "الحزمة المنشورة ليست تحديث العملاء لهذا الإصدار — لم يُثبَّت شيء.")
+                return
+            if not load_ui_prefs().get(UPDATE_PIN_PREF):
+                save_ui_pref(UPDATE_PIN_PREF, pub)          # أول تحديثٍ منشور: مفتاح الناشر يُثبَّت على هذا الجهاز
+            self.open_app_update(preset=path)
+        self.after(250, wait)
 
     def _restart_after_update(self, win, version):
         """التشغيل من ملفات بايثون: يُفتح البرنامج الجديد ثم يُغلق الحالي"""
@@ -42069,9 +42523,17 @@ class AdminPanel(StableWindowMixin, ctk.CTk):
         self.list_frame.pack(fill="both", expand=True, padx=20, pady=10)
 
         self.refresh_clients()
+        if not self.restricted:
+            self.after(6000, self.check_published_update)    # (2.10) حزمة العملاء وصلت ولم تُنشر؟
 
     # نافذة «⬆️ تحديث» نفسها التي في النظام (حزمة ‎.jup أو exe أو المصدر، و«ما الجديد»، والرجوع للسابق)
     open_app_update = GoldSystemApp.open_app_update
+    build_publish_card = GoldSystemApp.build_publish_card
+    update_bar_show = GoldSystemApp.update_bar_show
+    update_bar_hide = GoldSystemApp.update_bar_hide
+    check_published_update = GoldSystemApp.check_published_update
+    apply_published_update_check = GoldSystemApp.apply_published_update_check
+    UPDATE_CHECK_MS = GoldSystemApp.UPDATE_CHECK_MS
     fit_dialog_to_screen = GoldSystemApp.fit_dialog_to_screen
     _restart_after_update = GoldSystemApp._restart_after_update
     _relaunch = GoldSystemApp._relaunch

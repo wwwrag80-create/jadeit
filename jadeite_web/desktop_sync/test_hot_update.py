@@ -264,10 +264,13 @@ try:
         if kind == "client":
             assert "rageh-1-34-14-cloud.py" not in names, "حزمة العميل بلا ملف المدير"
             assert b"IS_ADMIN_BUILD = False" in blob
-        assert os.path.getsize(path) < 1_200_000
+        # (2.10) حزمة المدير تحمل حزمة العملاء بالإصدار نفسه (client.jup) لـ«📢 نشر للعملاء»: ضعف الحجم تقريباً
+        assert os.path.getsize(path) < (1_200_000 if kind == "client" else 2_500_000)
+        if kind == "admin":
+            assert "client.jup" in man["files"] and "client.jup" in names
         info = g["read_jup_package"](path)
         assert info["build"] == kind and info["entry"] == entry
-    print(f"✔ صانع الحزمة: حزمتا العميل والمدير (أقل من ١٫٢ ميجا)، بصمات صحيحة، «ما الجديد» للإصدار، "
+    print(f"✔ صانع الحزمة: حزمتا العميل (أقل من ١٫٢ ميجا) والمدير (ومعها حزمة العملاء)، بصمات صحيحة، «ما الجديد» للإصدار، "
           f"وحزمة العميل بلا ملف المدير ولا مفتاح سري")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

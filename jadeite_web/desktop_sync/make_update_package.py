@@ -95,6 +95,17 @@ def build_package(kind, out_dir=None, allow_missing_notes=False, regenerate_clie
         raise PackageError("rageh-1-34-14-cloud.py ليس مضبوطاً كنسخة مدير")
     names = [entry] + list(EXTRA_FILES)
     files, blobs = {}, {}
+    if kind == "admin":
+        # (2.10) حزمة العملاء بالإصدار نفسه داخل حزمة المدير: يثبّتها المدير ثم «📢 نشر للعملاء» من برنامجه
+        cpath = build_package("client", out_dir, allow_missing_notes, regenerate_client)
+        with open(cpath, "rb") as f:
+            cdata = f.read()
+        with zipfile.ZipFile(io.BytesIO(cdata)) as czf:
+            cver = json.loads(czf.read("manifest.json"))["version"]
+        if cver != version:
+            raise PackageError(f"إصدار حزمة العملاء ({cver}) غير إصدار المدير ({version})")
+        files["client.jup"] = hashlib.sha256(cdata).hexdigest()
+        blobs["client.jup"] = cdata
     for name in names:
         data = _read(name)
         for pat in SECRET_PATTERNS:
@@ -114,7 +125,7 @@ def build_package(kind, out_dir=None, allow_missing_notes=False, regenerate_clie
     tmp = out + ".tmp"
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
-        for name in names:
+        for name in blobs:
             zf.writestr(name, blobs[name])
     os.replace(tmp, out)
     return out
@@ -140,7 +151,7 @@ def main():
     if "client" in kinds:
         print("   حزمة العملاء: أرسلها لهم — زر «⬆️ تحديث» ← اختيار الحزمة ← تحديث الآن (ثوانٍ).")
     if "admin" in kinds:
-        print("   ⚠️ حزمة المدير لك وحدك — لا تسلّمها لأي عميل.")
+        print("   ⚠️ حزمة المدير لك وحدك — لا تسلّمها لأي عميل. وفيها حزمة العملاء: «📢 نشر للعملاء» من برنامج المدير.")
 
 
 if __name__ == "__main__":
