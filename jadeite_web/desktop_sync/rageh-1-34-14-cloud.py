@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.09.0"
+APP_VERSION = "2.09.1"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  نوع النسخة — يضبطه make_client_build.py تلقائياً
@@ -5551,7 +5551,7 @@ else if(d.t==='list')job=qAll().then(function(a){return {items:a.map(function(x)
 sets:x.rej?[]:(x.sets||[])}})}});
 else if(d.t==='drop')job=qDel(d.seq).then(function(){return {ok:1}});
 else if(d.t==='sync')job=(d.v?needSync(d.k,d.v):Promise.resolve(true)).then(function(go){return go?bgSync(d.k):null}).then(function(){return {ok:1}});
-else if(d.t==='ver'){cur[d.k]=cur[d.k]||{};cur[d.k].v=d.v;job=Promise.resolve({ok:1})}
+else if(d.t==='ver'){cur[d.k]=cur[d.k]||{};if(cur[d.k].v!==d.v)cur[d.k].f=null;cur[d.k].v=d.v;job=Promise.resolve({ok:1})}
 else if(d.t==='wipe')job=wipe().then(function(){return {ok:1}});
 else if(d.t==='pushkey')job=Promise.all([kvSet('push_key',d.key),kvSet('push_tok',d.k)]).then(function(){return {ok:1}});
 else if(d.t==='sv')job=Promise.all([kvGet('sv:'+d.k),caches.open(PC).then(function(c){return c.keys()})]).then(function(a){
@@ -5615,11 +5615,22 @@ if(d.t==='wiped')mine(localStorage);
 if(d.t==='app'&&d.a&&d.a!==APP&&idle())refresh()})}
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
 try{var y=sessionStorage.getItem(SKEY);if(y!==null){sessionStorage.removeItem(SKEY);addEventListener('load',function(){scrollTo(0,+y)})}}catch(e){}
-var dirty=false;document.addEventListener('input',function(){dirty=true},true);
+// (2.09.1) لا تتجدّد الصفحة وأنت تكتب فقط: نموذج تسجيلٍ بدأت تعبئته، أو كتابةٌ في آخر 15 ثانية — لا لأن القائمة أو
+// خانة البحث بقيت محدّدة بعد النقر (كان يوقف التحديث المباشر نهائياً)؛ وما كُتب في البحث يبقى بعد التجدّد
+var dirty=false,typedAt=0,VKEY='jd_vals:'+location.pathname+location.search,RKEY='jd_rl:'+location.pathname+location.search;
+function txt(a){return !!a&&(a.tagName==='TEXTAREA'||(a.tagName==='INPUT'&&!/^(button|submit|reset|checkbox|radio|hidden|range|color|file|image)$/i.test(a.type||'')))}
+function postForm(a){var f=a&&a.form;return !!f&&(f.getAttribute('method')||'').toLowerCase()==='post'}
+document.addEventListener('input',function(e){var a=e.target;if(!e.isTrusted)return;if(txt(a))typedAt=Date.now();if(postForm(a))dirty=true},true);
 ['pointerdown','keydown','scroll','touchstart'].forEach(function(n){addEventListener(n,function(){touch=Date.now()},{passive:true})});
-function typing(){var a=document.activeElement;return dirty||!!(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))}
+function typing(){return dirty||(txt(document.activeElement)&&Date.now()-typedAt<15000)}
 function idle(){return !typing()&&Date.now()-touch>=3000&&!document.querySelector('dialog[open]')}
-function refresh(){try{sessionStorage.setItem(SKEY,String(scrollY))}catch(e){}location.reload()}
+function keepVals(){var v={};Array.prototype.forEach.call(document.querySelectorAll('input[id],textarea[id]'),function(a){
+if(txt(a)&&!postForm(a)&&a.value)v[a.id]=a.value});try{sessionStorage.setItem(VKEY,JSON.stringify(v))}catch(e){}}
+function refresh(){try{sessionStorage.setItem(SKEY,String(scrollY));sessionStorage.setItem(RKEY,String(Date.now()))}catch(e){}keepVals();location.reload()}
+function soon(){var t=0;try{t=+(sessionStorage.getItem(RKEY)||0)}catch(e){}return Date.now()-t<4000}
+try{var kv=JSON.parse(sessionStorage.getItem(VKEY)||'null');sessionStorage.removeItem(VKEY);if(kv)addEventListener('load',function(){
+Object.keys(kv).forEach(function(id){var a=document.getElementById(id);if(a&&!a.value){a.value=kv[id];
+a.dispatchEvent(new Event('input',{bubbles:true}));a.dispatchEvent(new Event('change',{bubbles:true}))}})})}catch(e){}
 function uid(){try{return crypto.randomUUID()}catch(e){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}}
 Array.prototype.forEach.call(document.forms,function(f){if((f.getAttribute('method')||'').toLowerCase()!=='post')return;
 f.addEventListener('submit',function(e){if(f.getAttribute('data-sent')){e.preventDefault();return}
@@ -5644,21 +5655,26 @@ qb.style.display='block'})}
 function live(){if(!LV)return;if(online){LV.innerHTML=LV0+(prog?' · '+prog:'')}else LV.textContent='● آخر تحديث '+GEN}
 var prT=0,tries=0;
 setInterval(function(){if(prog&&online&&Date.now()-prT>20000){prT=Date.now();sw({t:'sync',k:K})}},5000);
-var lastSync=0,wait=1000,polling=false,first=true;
+var lastSync=0,wait=1000,polling=false,first=true,pc=null;
 async function poll(){if(polling)return;polling=true;
-while(true){var j=null,c=new AbortController(),t=setTimeout(function(){c.abort()},35000);
+while(true){var j=null,c=new AbortController(),t=setTimeout(function(){c.abort()},35000);pc=c;pAt=Date.now();
 try{var r=await fetch(B+'ver'+(first?'':'?w='+encodeURIComponent(last)),{cache:'no-store',signal:c.signal});
 if(r.headers.get('X-MW')&&r.ok)j=await r.json();else if(r.headers.get('X-MW-Gone')){sw({t:'wipe'})}}catch(e){}
 clearTimeout(t);
-if(!j){if(online){online=false;live()}await new Promise(function(z){setTimeout(z,wait)});wait=Math.min(5000,wait+1000);continue}
+if(!j&&kick){kick=false;continue}
+if(!j){if(online){online=false;live()}await new Promise(function(z){nap=z;setTimeout(z,wait)});nap=null;wait=Math.min(5000,wait+1000);continue}
 wait=1000;first=false;if(!online){online=true;live()}last=j.v;sw({t:'ver',k:K,v:j.v});
 sw({t:'flush'}).then(bar);
 if(j.a&&APP&&j.a!==APP){navigator.serviceWorker&&navigator.serviceWorker.getRegistration().then(function(g){if(g)g.update()});
 if(idle()){refresh();return}}
-if(j.v!==SIG&&idle()){refresh();return}
-if(j.v!==SIG)setTimeout(function x(){if(idle())refresh();else setTimeout(x,1000)},1000);
+if(j.v!==SIG&&idle()&&!soon()){refresh();return}
+if(j.v!==SIG&&!pend){pend=1;setTimeout(function x(){if(idle()&&!soon())refresh();else setTimeout(x,1000)},1000)}
 if(j.v!==lastSync||Date.now()-lastSync2>120000){lastSync=j.v;lastSync2=Date.now();sw({t:'sync',k:K,v:j.v})}}}
-var lastSync2=0;
+var lastSync2=0,pend=0;
+// (2.09.1) اللابتوب صحا من النوم أو عدت إلى التبويب أو رجع النت: يُسأل الجهاز فوراً (لا انتظار طلبٍ معلّقٍ قديم)
+var pAt=0,kick=false,nap=null;function now2(){wait=0;if(nap){nap();return}if(pc&&Date.now()-pAt>2000){kick=true;try{pc.abort()}catch(e){}}}
+var beat=Date.now();setInterval(function(){var n=Date.now();if(n-beat>15000)now2();beat=n},5000);
+addEventListener('focus',now2);
 // (2.09) «تحديث تلقائي»: الجوال يشترك في إشارة جهاز المصنع فيصحو وينزّل كل جديدٍ لحظتها ولو كان الرابط مغلقاً
 function b64u(s){s=String(s).replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var r=atob(s),a=new Uint8Array(r.length);
 for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a}
@@ -5684,8 +5700,9 @@ b.style.cssText='margin-inline-start:8px;font:inherit;font-size:12px;padding:3px
 b.onclick=function(){b.disabled=true;pushOn(true).then(function(){if(Notification.permission!=='default')b.remove();else b.disabled=false})};
 LV.parentNode.insertBefore(b,LV.nextSibling)}
 if(PUSH){if(Notification.permission==='granted')setTimeout(function(){pushOn(false)},1500);else pushChip()}
-addEventListener('online',function(){wait=0});
-document.addEventListener('visibilitychange',function(){if(!document.hidden){wait=0;bar()}});
+addEventListener('online',now2);
+addEventListener('offline',function(){if(pc)try{pc.abort()}catch(e){}});
+document.addEventListener('visibilitychange',function(){if(!document.hidden){now2();bar()}});
 addEventListener('pageshow',function(){bar()});
 setTimeout(poll,300);bar();
 if(q.get('qd')){var n=document.createElement('div');n.className='msg ok';

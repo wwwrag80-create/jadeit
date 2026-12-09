@@ -119,6 +119,7 @@ CHECKS = [
     ("رابط المدير الكامل: الأمان والأقفال والترحيل الذرّي والحارس — 2.07", [PY, "test_link_207.py", TARGET]),
     ("استبعاد صف المصنعين/المركبين والبحث بالحالة — 2.08", [PY, "test_row_exclusion_208.py", TARGET]),
     ("التحديث اللحظي للجوال بلا سحابة (إشارة الإيقاظ) — 2.09", [PY, "test_link_push_209.py", TARGET]),
+    ("الرابط المفتوح يتحدث وحده (اللابتوب) — 2.09.1", [PY, "test_link_live_2091.py", TARGET]),
     ("فتح الشاشات فوراً",        [PY, "test_instant_screens.py", TARGET]),
     ("زر تحديث البرنامج",        [PY, "test_app_update.py", TARGET]),
     ("التحديث السريع .jup",      [PY, "test_hot_update.py", TARGET]),
