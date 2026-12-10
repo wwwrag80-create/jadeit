@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.13.0"
+APP_VERSION = "2.13.1"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -2038,6 +2038,9 @@ def cloud_admin_published_update():
         return {"error": str(e)[:200]}
 
 
+_UPDATE_ERR_LOGGED = [-1e9]       # آخر تسجيلٍ لتعذّر فحص التحديث (monotonic)
+
+
 def cloud_update_latest(client_id):
     """(العميل) التحديث المنشور لحسابه برمز المزامنة: {version، runtime، size، sha256، sig، pub، notes} أو None"""
     sb = get_supabase_public_client()
@@ -2047,7 +2050,10 @@ def cloud_update_latest(client_id):
         rows = sb.rpc("app_update_latest", {"p_client_id": client_id, "p_sync_token": CURRENT_SYNC_TOKEN}) \
             .execute().data or []
     except Exception as e:
-        if not rpc_missing(e):
+        # الفحص كل دقيقة (2.13.1): بلا إنترنت يُسجَّل الخطأ مرةً كل نصف ساعة لا مع كل فحص
+        now = time.monotonic()
+        if not rpc_missing(e) and now - _UPDATE_ERR_LOGGED[0] >= 1800:
+            _UPDATE_ERR_LOGGED[0] = now
             log_cloud_error("تعذّر فحص التحديث المنشور", e)
         return None
     if not rows:
@@ -6631,7 +6637,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             if not self.is_admin_session:
                 self.schedule_permission_refresh()   # تحديث دوري لصلاحية التعديل (كل دقيقة)
             if not IS_ADMIN_BUILD:
-                self.after(8000, self.check_published_update)   # (2.10) تحديثٌ نشره المدير؟ (ثم كل نصف ساعة)
+                self.after(8000, self.check_published_update)   # (2.10) تحديثٌ نشره المدير؟ (2.13.1: ثم كل دقيقة)
         
         self.load_data_from_db()
         self.sync_working_period()
@@ -9212,20 +9218,27 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 pass
         self.update_bar = None
 
-    UPDATE_CHECK_MS = 30 * 60 * 1000
+    UPDATE_CHECK_MS = 30 * 60 * 1000          # المدير: حزمة العملاء التي وصلته مقابل المنشور
+    UPDATE_CHECK_CLIENT_MS = 60 * 1000        # (2.13.1) العميل: كل دقيقة — كان كل نصف ساعة فلا يظهر التحديث المنشور
+                                              # إلا بعد إغلاق البرنامج وفتحه. طلبٌ صغير (صفٌّ واحد بلا الحزمة نفسها)
 
     def check_published_update(self, reschedule=True):
-        """(العميل) كل نصف ساعة: تحديثٌ منشور أحدث من هذا الإصدار ← شريط «تحديث جديد» يبقى حتى يُثبَّت.
+        """(العميل) كل دقيقة: تحديثٌ منشور أحدث من هذا الإصدار ← شريط «تحديث جديد» يبقى حتى يُثبَّت.
         (المدير) حزمة العملاء التي وصلته أحدث من المنشور ← شريط «📢 نشر للعملاء»"""
         if reschedule:
             try:
-                self.after(self.UPDATE_CHECK_MS, self.check_published_update)
+                self.after(self.UPDATE_CHECK_MS if IS_ADMIN_BUILD else
+                           getattr(self, "UPDATE_CHECK_CLIENT_MS", 60_000), self.check_published_update)
             except Exception:
                 pass
         if getattr(self, "view_only", False):
             return
         if not IS_ADMIN_BUILD and not getattr(self, "client_id", None):
             return
+        # فحصٌ واحد في وقتٍ واحد (إنترنت بطيء لا يكدّس الطلبات)، ولا فحص أثناء تنزيل التحديث وتثبيته
+        if self.__dict__.get("_upd_checking") or getattr(self, "_published_busy", False):
+            return
+        self._upd_checking = True
         res = {}
 
         def work():
@@ -9246,6 +9259,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             if th.is_alive():
                 self.after(300, wait)
                 return
+            self._upd_checking = False
             self.apply_published_update_check(res)
         self.after(300, wait)
 
@@ -9259,8 +9273,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             else:
                 self.update_bar_hide()
             return
+        if getattr(self, "_published_busy", False):
+            return                      # التنزيل جارٍ: الشريط وزرّه كما هما
         meta = res.get("meta")
-        if not meta or version_tuple(meta.get("version")) <= version_tuple(APP_VERSION):
+        if not meta:
+            return                      # (2.13.1) لا ردّ (انقطع الإنترنت لحظة): الشريط كما هو — لا يختفي ويظهر
+        if version_tuple(meta.get("version")) <= version_tuple(APP_VERSION):
             self.update_bar_hide()
             return
         if int(meta.get("runtime") or 1) > embedded_runtime() and getattr(sys, "frozen", False):

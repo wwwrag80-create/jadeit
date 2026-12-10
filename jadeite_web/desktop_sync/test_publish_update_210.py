@@ -20,12 +20,12 @@ def module_src(name):
 LOGS = []
 env = {"os": os, "re": re, "json": json, "base64": base64, "hashlib": hashlib, "zipfile": zipfile,
        "datetime": __import__("datetime"), "IS_ADMIN_BUILD": True, "log_cloud_error": lambda *a: LOGS.append(a),
-       "CURRENT_SYNC_TOKEN": "tok-1"}
+       "CURRENT_SYNC_TOKEN": "tok-1", "time": __import__("time")}
 for name in ("_P256_P", "_P256_N", "_P256_G", "_P256_B", "_p256_double", "_p256_add", "p256_mul", "p256_sign",
              "p256_verify", "b64url", "version_tuple", "JUP_FORMAT", "_jup_safe_name", "read_jup_package", "rpc_missing",
              "UPDATE_SIGN_FILE", "UPDATE_PIN_PREF", "UPDATE_SQL_MISSING", "update_sign_message", "update_sign_key",
              "update_public_b64", "_b64url_bytes", "verify_published_update", "cloud_admin_publish_update",
-             "cloud_admin_published_update", "cloud_update_latest", "cloud_update_download"):
+             "cloud_admin_published_update", "_UPDATE_ERR_LOGGED", "cloud_update_latest", "cloud_update_download"):
     exec(module_src(name), env)
 verify, sign, mul, N = env["p256_verify"], env["p256_sign"], env["p256_mul"], env["_P256_N"]
 
@@ -178,6 +178,13 @@ assert env["cloud_update_download"]("cid-1", "0.0.1") is None
 env["CURRENT_SYNC_TOKEN"] = None
 assert env["cloud_update_latest"]("cid-1") is None and env["cloud_update_download"]("cid-1", ver) is None, "بلا رمز: لا شيء"
 env["CURRENT_SYNC_TOKEN"] = "tok-1"
+# (2.13.1) الفحص كل دقيقة: بلا إنترنت يُسجَّل الخطأ مرةً لا مع كل فحص
+n0 = len(LOGS)
+sb.fail = "connection refused"
+assert all(env["cloud_update_latest"]("cid-1") is None for _ in range(5))
+assert len(LOGS) == n0 + 1, LOGS[n0:]
+sb.fail = None
+assert env["cloud_update_latest"]("cid-1")["version"] == ver, "عاد الإنترنت: يعمل"
 vp = env["verify_published_update"]
 ok_, why, p1 = vp(got, meta, None)
 assert ok_ and p1 == row["pub"], "أول تحديث: يُقبل ويُعرف مفتاح الناشر"
@@ -207,7 +214,15 @@ def member(name, klass=cls):
 
 chk, apply_, inst, upd = (member("check_published_update"), member("apply_published_update_check"),
                           member("install_published_update"), member("open_app_update"))
-assert "self.after(self.UPDATE_CHECK_MS, self.check_published_update)" in chk and "cloud_update_latest(self.client_id)" in chk
+assert "self.after(self.UPDATE_CHECK_MS if IS_ADMIN_BUILD else" in chk and "cloud_update_latest(self.client_id)" in chk
+# (2.13.1) العميل يفحص كل دقيقة (كان كل نصف ساعة فلا يظهر المنشور إلا بعد إعادة فتح البرنامج)، والمدير كما كان
+assert "UPDATE_CHECK_CLIENT_MS = 60 * 1000" in src and "UPDATE_CHECK_MS = 30 * 60 * 1000" in src
+assert 'getattr(self, "UPDATE_CHECK_CLIENT_MS", 60_000)' in chk
+assert 'if self.__dict__.get("_upd_checking") or getattr(self, "_published_busy", False):' in chk, "فحصٌ واحد، ولا أثناء التنزيل"
+assert chk.index("self._upd_checking = False") < chk.index("self.apply_published_update_check(res)")
+assert apply_.index("if not meta:\n            return") < apply_.index('version_tuple(meta.get("version")) <= version_tuple(APP_VERSION)'), \
+    "انقطاعٌ لحظي لا يُخفي الشريط"
+assert apply_.index('if getattr(self, "_published_busy", False):') < apply_.index('"⬆️ تثبيت الآن", self.install_published_update'), "التنزيل جارٍ: الزرّ كما هو"
 assert 'if getattr(self, "view_only", False):' in chk, "مرآة المدير لا تفحص"
 assert "version_tuple(meta.get(\"version\")) <= version_tuple(APP_VERSION)" in apply_ and "self.update_bar_hide()" in apply_
 assert '"⬆️ تثبيت الآن", self.install_published_update' in apply_ and "embedded_runtime()" in apply_
@@ -225,7 +240,7 @@ assert 'if not IS_ADMIN_BUILD:\n                self.after(8000, self.check_publ
 adm = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AdminPanel")
 adm_src = "\n".join(lines[adm.lineno - 1:adm.end_lineno])
 assert "self.after(6000, self.check_published_update)" in adm_src and "build_publish_card = GoldSystemApp.build_publish_card" in adm_src
-print("✔ الواجهة: شريط «⬆️ تحديث جديد» عند العميل يبقى حتى يُثبَّت (كل نصف ساعة)، والتثبيت بنافذة التحديث المعتادة؛ "
+print("✔ الواجهة: شريط «⬆️ تحديث جديد» عند العميل يبقى حتى يُثبَّت (يظهر خلال دقيقة من النشر — 2.13.1)، والتثبيت بنافذة التحديث المعتادة؛ "
       "و«📢 نشر للعملاء» في برنامج المدير (لا للمدير المساعد)")
 shutil.rmtree(out, ignore_errors=True)
 print("\n✅ 2.10: نشر تحديث العملاء من برنامج المدير — موقّعٌ ومتحقَّقٌ منه، وصفٌّ واحد في السحابة")
