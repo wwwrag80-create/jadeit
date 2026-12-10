@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""(2.09) تجربة متصفحٍ حقيقي (Playwright/Chromium) لإشارة الإيقاظ على برنامج جهاز المصنع: الجوال يشترك، ثم يُغلق الرابط،
-ويتغيّر شيءٌ على الجهاز فيرسل الجهاز الإشارة (تُلتقط بدل خدمة الإشعارات)، وتصل الجوال (CDP deliverPushMessage) فيصحو
-«عامل الخدمة» وحده وينزّل الجديد ويرسل ما انتظر عليه — ثم يُطفأ الجهاز فيفتح الرابط بآخر ما فيه.
+"""(2.13.2) «ما أبغى إشعارات نهائياً» على متصفحٍ حقيقي (Playwright/Chromium) وبرنامج جهاز المصنع: لا جرس في الرابط ولا
+طلب إذن مهما لمس المستخدم، واشتراكٌ قديم (2.09–2.13.1) يُلغى وحده، و«عامل الخدمة» لا يعرض إشعاراً، والجهاز لا يرسل
+إشارةً مع التغيير، و/push/* لا توجد — والرابط المفتوح يتحدث وحده (test: link_live_e2e).
 التشغيل (من desktop_sync، ومعه node وplaywright):
-  xvfb-run -a python3.12 e2e/link_push_e2e.py $PWD /tmp/out rageh-CLIENT.py 1366x768+0+0 A 11111111-2222-3333-4444-555555555555
+  xvfb-run -a python3.12 e2e/link_nonotify_e2e.py $PWD /tmp/out rageh-CLIENT.py 1366x768+0+0 A 11111111-2222-3333-4444-555555555555
 """
 import importlib.util, os, sys, time, sqlite3, shutil, json
 DESK, OUT, BUILD = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -138,27 +138,13 @@ def start(port=0, key=None):
     return srv, p
 
 
-PUSHED = []
-
-
-def recorder(url, headers):
-    """بدل خدمة الإشعارات: يسجّل الإشارة (عنوانها ورؤوسها وجسمها الفارغ) ويخبر المتصفح"""
-    PUSHED.append({"url": url, "headers": dict(headers), "at": time.time()})
-    open(os.path.join(OUT, "pushed_%d" % len(PUSHED)), "w").write(url)
-    return 201
-
-
-PUSH_DIR = os.path.join(OUT, "push")
-shutil.rmtree(PUSH_DIR, ignore_errors=True)
-PUSH = mod.LivePush(PUSH_DIR, ready=lambda: True, post=recorder)
-PUSH.RETRY_AFTER = 6                                   # (للتجربة) بدل 90 ثانية
-PUSH.start()
+SENT = []
+mod.live_push_post = lambda url, headers, *a, **k: SENT.append(url) or 201    # لو أرسل الجهاز إشارةً لسُجّلت هنا
 
 
 def start(port=0):
     srv = mod.LiveViewServer(KEY, pending)
     srv.secret = SECRET
-    srv.push = PUSH
     p = srv.start(port)
     live = app.__dict__.get("_live") or {}
     live.update(server=srv, pending=pending, tick_at=time.time(), auto_check_at=time.time() + 1e9)
@@ -170,56 +156,29 @@ def start(port=0):
 srv, PORT = start(0)
 app.after(app.LIVE_TICK_MS, app._live_tick)
 ctl = os.path.join(OUT, "ctl")
-node = subprocess.Popen(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "link_push_e2e.js"), OUT, str(PORT), KEY],
+node = subprocess.Popen(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "link_nonotify_e2e.js"), OUT, str(PORT), KEY],
                         env=dict(os.environ, NODE_PATH=subprocess.run(["npm", "root", "-g"], capture_output=True,
                                                                        text=True).stdout.strip()))
-added_at = None
-end = time.time() + 900
+end = time.time() + 600
 while node.poll() is None and time.time() < end:
     pump(0.1)
     if os.path.exists(ctl):
         cmd = open(ctl).read().strip()
         os.remove(ctl)
-        if cmd == "stop":
-            srv.stop()
-        elif cmd == "start":
-            srv, _p = start(PORT)
-        elif cmd == "add":
+        if cmd == "add":
             add("أحمد الصائغ", "صرف ذهب", 7.0, "2", "صرف", "88002")
-            app.recalculate_all()
-            added_at = time.time()
-        elif cmd == "add2":
-            add("أحمد الصائغ", "صرف ذهب", 4.0, "3", "صرف", "88003")
             app.recalculate_all()
         open(os.path.join(OUT, "ack_" + cmd), "w").write("1")
 pump(1.0)
-PUSH.stop()
 res = JSON.load(open(os.path.join(OUT, "result.json"))) if os.path.exists(os.path.join(OUT, "result.json")) else {}
 print("DBG", JSON.dumps({k: (v if not isinstance(v, str) else v[:300]) for k, v in res.items()}, ensure_ascii=False), flush=True)
-print("DBG pushed", [(p["url"], round(p["at"] - (added_at or p["at"]), 1)) for p in PUSHED], flush=True)
-EP = "https://fcm.googleapis.com/fcm/send/e2e-phone"
-ok(res.get("chip"), f"جوالٌ لم يُفعّل بعد: زرّ «🔔 تحديث تلقائي» وحده في الرأس ({res.get('chip')})")
-ok(res.get("sub") == 200 and [d["ep"] for d in PUSH.subs] == [EP], f"الاشتراك وصل الجهاز ({res.get('sub')})")
-ok(json.load(open(os.path.join(PUSH_DIR, "link_push_subs.json")))[0]["ep"] == EP if os.path.exists(os.path.join(PUSH_DIR, "link_push_subs.json")) else False,
-   "في ملفٍ على الجهاز")
-after = [p for p in PUSHED if added_at and p["at"] >= added_at and p["url"] == EP]
-ok(after and after[0]["at"] - added_at <= 6, f"تغييرٌ على الجهاز ← إشارةٌ خلال {round(after[0]['at'] - added_at, 1) if after else '—'} ث")
-h = after[0]["headers"] if after else {}
-ok(h.get("Authorization", "").startswith("vapid t=") and h.get("Content-Length") == "0" and h.get("TTL"),
-   "الإشارة موقّعة (VAPID) وجسمها فارغ: لا بيانات تخرج من الجهاز")
-ok(res.get("closed"), "الرابط مغلق على الجوال حين وصلت")
-ok(res.get("before88002") is False, "قبلها: الجوال لا يعرف الطقم الجديد")
-ok(res.get("pushOk"), f"«عامل الخدمة» صحا وحده ونزّل الجديد: {res.get('pushAt')}")
-ok((res.get("note") or "").startswith("✅"), f"إشعارٌ صامتٌ واحد يُستبدل: «{res.get('note')}» ({res.get('notes')})")
-ok(res.get("queuedSent"), "وما انتظر على الجوال أُرسل مع الإشارة")
-rows = db("SELECT note FROM invoices WHERE note LIKE '%push-q%'")
-ok(len(rows) == 2, f"العملية المنتظرة سُجّلت مرةً واحدة (قيدٌ بطرفيه): {len(rows)}")
-ok(res.get("off88002"), f"الجهاز مطفأ والرابط يُفتح بآخر ما فيه (الطقم الجديد): {res.get('offPage')}")
-ok(res.get("offFrom") == "cache", f"من نسخة الجوال: {res.get('offFrom')}")
-ok(res.get("push2") and res.get("failOk") is False, "إشارةٌ وصلت والجهاز لا يصل: لم يكتمل")
-ok(res.get("resent"), f"الجوال لم يأخذ الجديد ← الجهاز أعاد الإشارة وحده بعد {res.get('resentSecs')} ث")
-ok(res.get("retryOk") and (res.get("retryNote") or [""])[-1].startswith("✅"),
-   f"ووصلت فنزّل الجوال وحده في الخلفية ({res.get('retryNote')})")
-ok(res.get("off88003") and res.get("off3From") == "cache", f"والجهاز مطفأ: الجديد على الجوال ({res.get('off3From')})")
+ok(not res.get("error"), f"التجربة اكتملت {res.get('error') or ''}")
+ok(res.get("bell") == "none" and res.get("permA") == "default", f"جوالٌ جديد: لا زرّ جرس، والإذن لم يُطلب ({res.get('bell')}, {res.get('permA')})")
+ok(res.get("asked") == 0 and res.get("subscribed") == 0, f"لمساتٌ في الصفحة وزيارتان: لا طلب إذن ولا اشتراك ({res.get('asked')}, {res.get('subscribed')})")
+ok(res.get("unsub") == 1 and res.get("askedB") == 0, f"جوالٌ مشترك من قبل: أُلغي اشتراكه وحده بلا سؤال ({res.get('unsub')})")
+ok(res.get("pushKey") == 404 and res.get("pushSub") in (403, 404), f"/push/key و/push/sub لا تقبل شيئاً ({res.get('pushKey')}, {res.get('pushSub')})")
+ok(res.get("notes") == 0, f"«عامل الخدمة» لم يعرض أي إشعار ({res.get('notes')})")
+ok(res.get("added") and res.get("before88002") is False and res.get("live88002"), "تغييرٌ على الجهاز: الرابط المفتوح أخذه وحده")
+ok(SENT == [] and srv.push is None, f"والجهاز لم يرسل أي إشارة ({len(SENT)})")
 print("PHASE", "OK" if all(results) else "FAIL", f"{sum(results)}/{len(results)}", flush=True)
 os._exit(0)

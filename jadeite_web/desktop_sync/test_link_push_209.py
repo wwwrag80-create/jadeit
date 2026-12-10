@@ -305,29 +305,34 @@ print("✔ الخادم: المفتاح العام ورمز النماذج بع�
 # ═══ ٨) البرنامج و«عامل الخدمة» والصفحة ═══
 app_src = src[src.index("class GoldSystemApp"):]
 start = app_src[app_src.index("def start_live_view"):app_src.index("def live_start_relay")]
-assert 'server.push = self._live["push"] = LivePush(ready=lambda: getattr(' in start and '"guard"), "ok", None)).start()' in start
+# (2.13.2) «ما أبغى إشعارات نهائياً»: الجهاز لا يرسل إشارة (LivePush لا يُشغَّل)، و/push/* ترجع 404
+assert "LINK_PUSH_ENABLED = False" in src
+assert '"guard"), "ok", None)).start() if LINK_PUSH_ENABLED else None)' in start
 assert 'for part in ("guard", "push", "relay", "server"):' in app_src and "new.allow_post, new.push = old.allow_post, old.push" in app_src
-assert '"/push/key", "/push/sub")' in module_src("LiveViewServer")
+lvs = module_src("LiveViewServer")
+assert '"/push/key", "/push/sub")' in lvs and "if self.push is None:\n                return 404" in lvs
 ns = {}
 for name in ("APP_VERSION", "LIVE_OFFLINE_LAYOUT", "LIVE_SW_JS", "LIVE_CLIENT_JS"):
     exec(module_src(name), ns)
 SWJ, CLJ = ns["LIVE_SW_JS"], ns["LIVE_CLIENT_JS"]
-for need in ("self.addEventListener('push',function(e){e.waitUntil(onPush())})", "await flush();",
-             "await bgSync(ts[i],true)", "(!force&&now-m.t<p.r*1000)",
-             "if(!sv||!sv.ok||sv.t<t0)ok=false", "for(var t in ts)await bgSync(t,true)", "showNotification('رابط المدير'", "tag:'jd-sync',silent:true", "vis?Promise.resolve()",
-             "self.addEventListener('notificationclick'", "self.addEventListener('pushsubscriptionchange'",
-             "\\/push\\/sub$/.test(u.pathname))return", "sub==='/push/key'", "kvSet('cs:'+t,L.cs)", "late((async function(){"):
+for bad in ("showNotification", "addEventListener('push'", "notificationclick", "pushsubscriptionchange", "'pushkey'",
+            "pushManager.subscribe"):
+    assert bad not in SWJ, ("عامل الخدمة بلا إشعار", bad)
+for bad in ("requestPermission", "pushManager.subscribe", "jd-push", "pushChip", "pushAuto", "🔔", "push/sub", "push/key"):
+    assert bad not in CLJ, ("الصفحة بلا جرسٍ ولا إذن", bad)
+assert ("navigator.serviceWorker.ready.then(function(r){return r.pushManager.getSubscription()})"
+        ".then(function(s){if(s)return s.unsubscribe()})") in CLJ, "اشتراكٌ قديم (2.09–2.13.1) يُلغى وحده"
+# ما بقي كما هو: المزامنة الدورية (بلا إشعار) والإرسال بعد عودة الجهاز
+for need in ("self.addEventListener('periodicsync'", "for(var t in ts)await bgSync(t,true)", "await flush();",
+             "self.addEventListener('sync'"):
     assert need in SWJ, need
-for need in ("reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(j.k)})",
-             "Notification.requestPermission()", "ub64(s.options.applicationServerKey)!==j.k", "b.set('_cs',j.cs)",
-             "'🔔 تحديث تلقائي'", "if(Notification.permission==='granted')setTimeout(function(){pushOn(false)},1500);else pushChip()"):
-    assert need in CLJ, need
+assert "reg.periodicSync.register('mw-pages'" in CLJ
 if shutil.which("node"):
     d = tempfile.mkdtemp()
     for n, js in (("sw.js", SWJ), ("cl.js", CLJ)):
         open(os.path.join(d, n), "w", encoding="utf-8").write(js)
         r = subprocess.run(["node", "--check", os.path.join(d, n)], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
-print("✔ «عامل الخدمة» يصحو بالإشارة: يرسل ما انتظر وينزّل ما تغيّر (والرابط مغلق) بإشعارٍ صامتٍ واحد يُستبدل، "
-      "والصفحة تشترك بلمسةٍ واحدة (🔔) ثم وحدها")
-print("\n✅ 2.09: نسخة الجوال تتحدث لحظةً بلحظة بإشارة إيقاظٍ فارغة — بلا سحابة")
+print("✔ (2.13.2) بلا إشعاراتٍ نهائياً: الجهاز لا يرسل إشارة، والصفحة بلا جرسٍ ولا طلب إذن وتلغي اشتراكها القديم، "
+      "و«عامل الخدمة» لا يعرض إشعاراً — والمزامنة الدورية والإرسال بعد عودة الجهاز كما هما")
+print("\n✅ 2.09/2.13.2: إشارة الإيقاظ (الصنف سليم) — وأُلغيت مع الإشعارات بطلب المستخدم")

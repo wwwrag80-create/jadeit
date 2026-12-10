@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.13.1"
+APP_VERSION = "2.13.2"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -4411,37 +4411,11 @@ else if(d.t==='drop')job=qDel(d.seq).then(function(){return {ok:1}});
 else if(d.t==='sync')job=(d.v?needSync(d.k,d.v):Promise.resolve(true)).then(function(go){return go?bgSync(d.k):null}).then(function(){return {ok:1}});
 else if(d.t==='ver'){cur[d.k]=cur[d.k]||{};if(cur[d.k].v!==d.v)cur[d.k].f=null;cur[d.k].v=d.v;job=Promise.resolve({ok:1})}
 else if(d.t==='wipe')job=wipe().then(function(){return {ok:1}});
-else if(d.t==='pushkey')job=Promise.all([kvSet('push_key',d.key),kvSet('push_tok',d.k)]).then(function(){return {ok:1}});
 else if(d.t==='sv')job=Promise.all([kvGet('sv:'+d.k),caches.open(PC).then(function(c){return c.keys()})]).then(function(a){
 return {sv:a[0]||null,n:a[1].length}});
 else job=Promise.resolve(null);
 e.waitUntil(job.then(function(x){if(port)port.postMessage(x)},function(){if(port)port.postMessage(null)}))});
-// (2.09) «إشارة الإيقاظ» من جهاز المصنع (فارغة): يُرسل ما انتظر على الجوال، وينزّل ما تغيّر — والرابط مغلق
-function hm(){var d=new Date();return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)}
-async function toks(){var ks=await caches.open(PC).then(function(c){return c.keys()}),ts={};
-ks.forEach(function(q){var t=tokOf(q.url);if(t)ts[t]=1});var p=await kvGet('push_tok');if(p)ts[p]=1;return Object.keys(ts)}
-async function onPush(){var cs=await self.clients.matchAll({type:'window',includeUncontrolled:true}),
-vis=cs.some(function(c){return c.visibilityState==='visible'&&new URL(c.url).pathname.indexOf(PRE+'/m/')===0}),ts=await toks(),
-u=ts.length?base(ts[0]):PRE+'/';
-function show(b){return vis?Promise.resolve():self.registration.showNotification('رابط المدير',{body:b,tag:'jd-sync',silent:true,
-renotify:false,data:{u:u},icon:u+'icon-192.png'}).catch(function(){})}
-await show('🔄 '+hm());var ok=await pullAll(ts);await show((ok?'✅ ':'⏳ ')+hm())}
-async function pullAll(ts){ts=ts||await toks();var ok=ts.length>0,t0=Date.now();
-try{await late((async function(){await flush();for(var i=0;i<ts.length;i++){await bgSync(ts[i],true);var sv=await kvGet('sv:'+ts[i]);
-if(!sv||!sv.ok||sv.t<t0)ok=false}})(),240000)}catch(e){ok=false}
-await kvSet('push_at',{t:Date.now(),ok:ok});tell({t:'pushed',ok:ok});return ok}
-self.addEventListener('push',function(e){e.waitUntil(onPush())});
-self.addEventListener('notificationclick',function(e){e.notification.close();var u=(e.notification.data||{}).u||PRE+'/';
-e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(function(cs){
-for(var i=0;i<cs.length;i++)if(cs[i].url.indexOf(new URL(u,self.location.origin).href)===0&&cs[i].focus)return cs[i].focus();
-return self.clients.openWindow(u)}))});
-function b64u(s){s=String(s).replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var r=atob(s),a=new Uint8Array(r.length);
-for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a}
-self.addEventListener('pushsubscriptionchange',function(e){e.waitUntil((async function(){var k=await kvGet('push_key'),
-t=await kvGet('push_tok'),cs=t&&await kvGet('cs:'+t);if(!k||!t||!cs)return;
-var s=await self.registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(k)}),b=new URLSearchParams();
-b.set('_cs',cs);b.set('ep',s.endpoint);await fetch(base(t)+'push/sub',{method:'POST',body:b,credentials:'same-origin',
-headers:{'Content-Type':'application/x-www-form-urlencoded'}})})().catch(function(){}))});
+// (2.13.2) بلا إشعاراتٍ نهائياً: لا «إشارة إيقاظ» ولا إشعار — الرابط يتحدث وهو مفتوح، ويُنزَّل في الخلفية بالمزامنة الدورية
 self.addEventListener('fetch',function(e){var req=e.request,u=new URL(req.url);
 if(u.origin!==self.location.origin||/\/sw\.js$/.test(u.pathname)||u.pathname.indexOf(PRE+'/m/')!==0&&!u.searchParams.get('k'))return;
 if(req.method==='POST'){if(/\/offline\/pack$|\/login$|\/unlock$|\/push\/sub$/.test(u.pathname))return;e.respondWith(post(req));return}
@@ -4533,31 +4507,8 @@ var lastSync2=0,pend=0;
 var pAt=0,kick=false,nap=null;function now2(){wait=0;if(nap){nap();return}if(pc&&Date.now()-pAt>2000){kick=true;try{pc.abort()}catch(e){}}}
 var beat=Date.now();setInterval(function(){var n=Date.now();if(n-beat>15000)now2();beat=n},5000);
 addEventListener('focus',now2);
-// (2.09) «تحديث تلقائي»: الجوال يشترك في إشارة جهاز المصنع فيصحو وينزّل كل جديدٍ لحظتها ولو كان الرابط مغلقاً
-function b64u(s){s=String(s).replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var r=atob(s),a=new Uint8Array(r.length);
-for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a}
-function ub64(b){var a=new Uint8Array(b),s='';for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);
-return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
-var PUSH=SW&&('PushManager' in window)&&('Notification' in window);
-async function pushOn(ask){try{if(!PUSH)return false;var reg=await navigator.serviceWorker.ready,
-r=await fetch(B+'push/key',{cache:'no-store',credentials:'same-origin'});if(!r.ok||!r.headers.get('X-MW'))return false;
-var j=await r.json();if(!j.k)return false;
-if(Notification.permission!=='granted'){if(!ask||await Notification.requestPermission()!=='granted')return false}
-var s=await reg.pushManager.getSubscription();
-if(s&&s.options&&s.options.applicationServerKey&&ub64(s.options.applicationServerKey)!==j.k){await s.unsubscribe();s=null}
-if(!s)s=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(j.k)});
-var mark=s.endpoint+'|'+j.k,at=0;try{at=+(localStorage.getItem('jd_push_t')||0);if(localStorage.getItem('jd_push')!==mark)at=0}catch(e){}
-if(Date.now()-at>864e5){var b=new URLSearchParams();b.set('_cs',j.cs);b.set('ep',s.endpoint);
-var x=await fetch(B+'push/sub',{method:'POST',body:b,credentials:'same-origin'});if(!x.ok)return false;
-try{localStorage.setItem('jd_push',mark);localStorage.setItem('jd_push_t',String(Date.now()))}catch(e){}}
-await sw({t:'pushkey',k:K,key:j.k});return true}catch(e){return false}}
-function pushChip(){if(!PUSH||Notification.permission!=='default'||!LV||document.getElementById('jd-push'))return;
-var b=document.createElement('button');b.id='jd-push';b.type='button';b.textContent='🔔 تحديث تلقائي';
-b.style.cssText='margin-inline-start:8px;font:inherit;font-size:12px;padding:3px 10px;border-radius:14px;border:1px solid #C9A227;'
-+'background:#FFF8E1;color:#13213F;cursor:pointer';
-b.onclick=function(){b.disabled=true;pushOn(true).then(function(){if(Notification.permission!=='default')b.remove();else b.disabled=false})};
-LV.parentNode.insertBefore(b,LV.nextSibling)}
-if(PUSH){if(Notification.permission==='granted')setTimeout(function(){pushOn(false)},1500);else pushChip()}
+// (2.13.2) بلا إشعاراتٍ نهائياً: لا جرس ولا طلب إذن؛ والرابط المفتوح يتحدث وحده. اشتراكٌ قديم (2.09–2.13.1) يُلغى وحده
+if(SW&&('PushManager' in window))navigator.serviceWorker.ready.then(function(r){return r.pushManager.getSubscription()}).then(function(s){if(s)return s.unsubscribe()}).catch(function(){});
 addEventListener('online',now2);
 addEventListener('offline',function(){if(pc)try{pc.abort()}catch(e){}});
 document.addEventListener('visibilitychange',function(){if(!document.hidden){now2();bar()}});
@@ -4786,6 +4737,9 @@ def live_push_post(url, headers, timeout=15):
         return int(e.code)
     except Exception:
         return 0
+
+
+LINK_PUSH_ENABLED = False      # (2.13.2) بلا إشعارات: لا اشتراك ولا إشارة إيقاظ (الصنف باقٍ إن طُلبت يوماً)
 
 
 class LivePush:
@@ -28302,9 +28256,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self.live_awake_apply(None)                       # (2.06) الجهاز طبيعي: لا طلب طاقة ولا منع نوم
         self._live["guard"] = LiveGuard(lambda: getattr((self.__dict__.get("_live") or {}).get("server"), "port", None),
                                         lambda: (self.__dict__.get("_live") or {}).get("relay")).start()
-        # (2.09) إشارة إيقاظ الجوال: أول مرة حين يصل الرابط من الإنترنت، ثم مع كل تغيير
-        server.push = self._live["push"] = LivePush(ready=lambda: getattr(
-            (self.__dict__.get("_live") or {}).get("guard"), "ok", None)).start()
+        # (2.09) إشارة إيقاظ الجوال — (2.13.2) أُلغيت بطلب المستخدم: «ما أبغى إشعارات نهائياً» (إشارة الإيقاظ لا تصل
+        # المتصفح إلا مع إشعار). الجهاز لا يرسل شيئاً، و/push/* ترجع 404، والرابط المفتوح يتحدث وحده كما كان
+        server.push = self._live["push"] = (LivePush(ready=lambda: getattr(
+            (self.__dict__.get("_live") or {}).get("guard"), "ok", None)).start() if LINK_PUSH_ENABLED else None)
         self.live_start_relay()
         save_ui_pref(LIVE_ENABLED_PREF, True)
         self.live_sync_async()
