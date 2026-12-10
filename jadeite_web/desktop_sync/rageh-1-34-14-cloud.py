@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.13.2"
+APP_VERSION = "2.13.3"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -6162,11 +6162,12 @@ class _LiveWriter:
     العملية) في النسخة، وكل ما سواها البرنامج الحقيقي — بياناته وحفظه وتراجعه. دوال البرنامج مربوطة بالنسخة فتقرأ
     قيم النموذج، إلا دوال تحديث الشاشات (REAL) فتعمل على البرنامج نفسه فتُظهر الحركة على الجهاز كما هي، ودوال
     المسودّات والطباعة (NOOP) لا تعمل (مسودة الجهاز لا تُمسح، ولا تُفتح معاينة)"""
-    REAL = ("refresh_", "recalculate", "update_", "mark_", "sb_refresh", "toast", "_close_undo", "rebuild_")
+    REAL = ("refresh_", "recalculate", "update_", "mark_", "sb_refresh", "_close_undo", "rebuild_")
     WRITE = frozenset({"update_set_move", "update_inbound_move", "update_journal_entry"})   # تعديلٌ لا تحديث شاشة
     NOOP = frozenset({"discard_draft", "schedule_draft_save", "save_draft", "flush_all_drafts", "write_drafts",
                       "remember_discount_pct", "show_assembler_source", "set_current_suspended",
-                      "fill_next_sale_invoice_number", "delete_suspended_sale", "navigate_to_screen"})
+                      "fill_next_sale_invoice_number", "delete_suspended_sale", "navigate_to_screen",
+                      "toast"})                          # (2.13.3) لا رسالة عابرة على الجهاز من عمليةٍ من الرابط
     NOOP_PREFIXES = ("print_", "preview_", "show_selected_", "open_")
 
     def __init__(self, app, **overrides):
@@ -13782,7 +13783,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         btn_search_all.pack(side="right", padx=(0, 6))
         HoverTip(btn_search_all, "بحث شامل (Ctrl+F): حساب، رقم تشغيل، فاتورة مبيعات، رقم حركة")
         # الرابط المباشر (1.94، ثابتٌ منذ 1.95): رابط المدير الخاص إلى هذا الجهاز — 🟢 حين يكون الرابط جاهزاً
-        if not getattr(self, "view_only", False):
+        if not getattr(self, "view_only", False) and not self.live_hidden():   # (2.13.3) مخفيٌّ على جهاز المصنع
             self.btn_live_view = ctk.CTkButton(
                 tools_row, text="🌐 مباشر", width=86, height=32, corner_radius=10,
                 font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"), fg_color="transparent",
@@ -14068,6 +14069,11 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if (getattr(event, "keysym", "") in ("f", "F")
                 or (sys.platform.startswith("win") and getattr(event, "keycode", 0) == 70)):
             self.open_global_search()            # Ctrl+F: بحث شامل
+            return "break"
+        if ((getattr(event, "keysym", "") in ("l", "L")
+                or (sys.platform.startswith("win") and getattr(event, "keycode", 0) == 76))
+                and int(getattr(event, "state", 0) or 0) & 0x0001 and not getattr(self, "view_only", False)):
+            self.open_live_view_dialog()         # (2.13.3) Ctrl+Shift+L: نافذة الرابط — زرّها مخفيٌّ على جهاز المصنع
             return "break"
         idx = self._SHORTCUT_DIGITS.get(getattr(event, "char", "") or "")
         if idx is None:
@@ -28081,6 +28087,11 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 self.toast("▶️ أعاد المدير تشغيل البرنامج على هذا الجهاز", "success")
         self.update_live_button()
 
+    def live_hidden(self):
+        """(2.13.3) جهاز المصنع لا يرى شيئاً عن الرابط: لا زرّ «مباشر» ولا رسالة ولا نافذة تُفتح وحدها — يعمل في الخلفية
+        كما هو، ونتيجة فحصه تصل المدير. صاحب البرنامج يفتح نافذته على الجهاز بـCtrl+Shift+L"""
+        return self.live_always_on()
+
     def live_always_on(self):
         """(2.00) حساب عميل على جهاز المصنع: الرابط يعمل وحده دائماً — مع البرنامج وبعد كل تحديث، بلا زرٍّ ولا فحصٍ يدوي،
         ولا يُوقف من الجهاز؛ ويفحص نفسه ويُصلح ما يُصلح وحده (live_auto_tick)"""
@@ -28553,6 +28564,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             self.live_sync_async(self.live_state()["url"])
         elif action == "power":
             self.live_power_auto()
+        elif action in ("install", "login") and self.live_hidden():
+            return None                # (2.13.3) لا مُثبِّت ولا صفحة دخول تُفتح وحدها على جهاز المصنع — الفحص يبلّغ المدير
         elif action == "install" and not auto.get("installing") and not auto.get("installed_once"):
             auto["installing"] = auto["installed_once"] = True
 
@@ -29880,7 +29893,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         (1.99) وما فعله المدير ثابتٌ على الجهاز: الحركات التي مسّها (أضافها أو عدّلها أو حذفها) تُعرف من خطوة التراجع
         نفسها، فلا يتراجع عنها زر التراجع على الجهاز، ولا تحفظ فوقها نافذةُ تعديلٍ كانت مفتوحة قبلها (guard_stale_write)"""
         over = dict(overrides or {})
-        over.setdefault("_delete_via", "من الرابط المباشر")
+        if not self.live_hidden():                         # (2.13.3) جهاز المصنع: لا ذكر للرابط في المحذوفات
+            over.setdefault("_delete_via", "من الرابط المباشر")
         if period:
             over["current_display_month"] = period
         before = set(self.invoices)
@@ -30003,10 +30017,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             self.update_undo_buttons()
         except Exception as e:
             log_cloud_error("تعذّر تحديث الشاشات بعد إلغاء حفظ نافذةٍ قديمة", e)
-        messagebox.showwarning(
-            "تغيّرت من رابط المدير",
-            "رابط المدير عدّل هذه العملية (أو حذفها) بعد أن فُتحت هذه النافذة.\n\n"
-            "لم يُحفظ شيءٌ منها — حتى لا يُكتب فوق ما فعله المدير. أُغلقت النافذة: افتحها من جديد لترى آخر البيانات.")
+        messagebox.showwarning(                    # (2.13.3) بلا ذكر الرابط
+            "تغيّرت هذه العملية",
+            "عُدّلت هذه العملية (أو حُذفت) بعد أن فُتحت هذه النافذة.\n\n"
+            "لم يُحفظ شيءٌ منها — حتى لا يُكتب فوق آخر تعديل. أُغلقت النافذة: افتحها من جديد لترى آخر البيانات.")
 
     def report_callback_exception(self, exc, val, tb):
         if isinstance(val, LiveStaleEdit):
@@ -30102,6 +30116,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     def live_device_notice(self, result):
         """(1.99) ما فعله المدير من رابطه يظهر على الجهاز فوراً: الشاشات تُحدَّث (recalculate_all في دوال الحفظ نفسها)،
         وإشعارٌ أسفل البرنامج بما حدث"""
+        if self.live_hidden():
+            return                     # (2.13.3) جهاز المصنع لا يرى شيئاً عن الرابط — الشاشات تُحدَّث وحدها كأي حفظ
         head = str((result.get("lines") or [""])[0]).lstrip("✔ ").strip()
         try:
             self.toast(f"📡 من رابط المدير: {head}"[:160], "info", ms=7000)

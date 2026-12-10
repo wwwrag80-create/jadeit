@@ -125,6 +125,7 @@ CHECKS = [
     ("البرنامج يُترجَم على كل إصدارات بايثون المثبّتة — 2.11", [PY, "test_py_compat.py", TARGET]),
     ("النسخ التلقائي للفلاشة والاستعادة على جهازٍ آخر — 2.12", [PY, "test_usb_backup_212.py", TARGET]),
     ("حذف صندوق خياس: حركاته وحده بلا بوليش 1، والأساسي يُخفى — 2.13", [PY, "test_box_delete_213.py", TARGET]),
+    ("الرابط خفيٌّ على جهاز المصنع: لا زرّ ولا رسالة ولا نافذة — 2.13.3", [PY, "test_link_silent_2133.py", TARGET]),
     ("فتح الشاشات فوراً",        [PY, "test_instant_screens.py", TARGET]),
     ("زر تحديث البرنامج",        [PY, "test_app_update.py", TARGET]),
     ("التحديث السريع .jup",      [PY, "test_hot_update.py", TARGET]),

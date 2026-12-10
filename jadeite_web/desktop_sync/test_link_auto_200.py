@@ -136,6 +136,9 @@ def install_live_tool(self, provider, done=None):
 
 def live_tailscale_login(self, done=None):
     self.calls.append("login")
+
+def live_hidden(self):
+    return self.__dict__.get("hidden", False)
 ''', env=dict(env, find_tailscale=lambda: "ts.exe", find_cloudflared=lambda: None,
               tk_background=lambda host, work, done: done(work())))
 c = C()
@@ -154,7 +157,14 @@ for action in ("start", "sync", "power", "install", "install", "login", "login",
     c.live_auto_fix(action)
 assert c.calls == ["start", "sync", "power", "install", "relay", "login"], \
     f"التثبيت مرة، وصفحة الدخول مرة كل ٦ ساعات، وتفعيل Funnel للمدير: {c.calls}"
-print("✔ الفحص في الخلفية بلا نافذة: نتيجته للمدير، ويُصلح وحده (الوسيط، الإرسال، الطاقة، التثبيت مرة، صفحة الدخول)")
+# (2.13.3) جهاز المصنع (الرابط خفي): لا مُثبِّت ولا صفحة دخول تُفتح وحدها — والباقي يُصلح وحده كما هو
+h = C()
+h.__dict__.update(calls=[], _live={"server": object(), "relay": None}, hidden=True)
+for action in ("start", "sync", "power", "install", "login", "relay"):
+    h.live_auto_fix(action)
+assert h.calls == ["start", "sync", "power", "relay"], h.calls
+print("✔ الفحص في الخلفية بلا نافذة: نتيجته للمدير، ويُصلح وحده (الوسيط، الإرسال، الطاقة، التثبيت مرة، صفحة الدخول) — "
+      "وعلى جهاز المصنع (2.13.3) لا مُثبِّت ولا صفحة دخول تُفتح")
 
 # ═══ ٤) الطاقة ═══
 pw = src[src.index("_PWR_DC_SETTINGS = "):][:300]

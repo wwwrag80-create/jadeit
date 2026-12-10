@@ -69,6 +69,9 @@ env.update(tk=type("tk", (), {"TclError": Exception, "END": "end"}), re=__import
 UNDO = ("UNDO_LIMIT", "push_undo", "_close_undo_step", "_undo_note_row", "update_undo_buttons", "can_undo",
         "undo_step_label")
 App, ns = make(("live_run", "live_mark_touched") + UNDO, extra='''
+def live_hidden(self):
+    return False
+
 def after_idle(self, fn):
     self._idle.append(fn)
 
@@ -154,7 +157,8 @@ for name in ("save_invoice_to_db", "delete_invoice_from_db"):
     assert "self.guard_stale_write(inv_id)" in body and body.index("self.guard_stale_write(inv_id)") < body.index(
         "sqlite3.connect"), f"{name}: الحارس قبل أي كتابة"
 stopped = member("_stale_write_stopped")
-assert "win.destroy()" in stopped and "self.recalculate_all()" in stopped and "تغيّرت من رابط المدير" in stopped
+assert "win.destroy()" in stopped and "self.recalculate_all()" in stopped and "تغيّرت هذه العملية" in stopped \
+    and "رابط المدير" not in stopped[stopped.index("messagebox.showwarning("):], "(2.13.3) الرسالة بلا ذكر الرابط"
 origin = member("_write_origin")
 assert origin.index("self.grab_current") < origin.index("self._pointer_widget") < origin.index("self.focus_get")
 print("✔ نافذةٌ قديمة لا تكتب فوق ما فعله المدير ولا تعيد محذوفاً: يُلغى حفظها كاملاً وتُغلق برسالة — وغيرها يحفظ عادياً")
