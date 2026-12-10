@@ -41,7 +41,7 @@ def module_src(name):
 REAL = ["inv_period", "inv_in_period", "invoices_by_name", "invoices_by_name_period", "invoices_by_period", "period_invoices", "get_treasury_type_sets", "treasury_bucket",
         "treasury_effect", "get_workers_khayas", "treasury_period_components",
         "get_treasury_ledger", "get_opening_treasury_balance", "get_monthly_report_rows",
-        "calculate_single_ledger", "allowance_rate_history", "allowance_rates", "get_actual_section_khayas", "get_all_stage_categories",
+        "calculate_single_ledger", "allowance_rate_history", "allowance_worker_history", "allowance_worker_entry", "allowance_rates", "get_actual_section_khayas", "get_all_stage_categories",
         "get_stage_config", "get_display_label", "get_account_label", "get_box_account_name", "get_box_closed_total",
         "period_closing_datetime", "get_account_ledger_rows", "_account_ledger_rows_all",
         "_post_closing_entry", "treasury_ledger", "recalculate_all", "get_khayas_box_categories", "get_box_loss_account",

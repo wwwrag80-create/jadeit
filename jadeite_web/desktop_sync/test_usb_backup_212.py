@@ -74,4 +74,16 @@ assert "self.build_usb_indicator()" in src and '"open_usb_backup_window"' in src
 assert "not IS_ADMIN_BUILD" in member("usb_enabled") and 'getattr(self, "view_only", False)' in member("usb_enabled")
 print("✔ البرنامج: نسخٌ سليم في الخلفية لما تغيّر وحده (وعند الإغلاق)، وآخر 30 يوماً بوصفها، والاستعادة من أي ملف "
       "بتحذيرٍ إن كانت لحسابٍ آخر، وجهازٌ جديد يعرضها وحده")
+# (2.13) المستخدم لم يجد زرّ الفلاشة: كان آخر نافذةٍ ثابتة الحجم (يُقصّ)، والمؤشر السفلي يختفي قبل الإعداد
+st = member("usb_status_text")
+assert "اضغط للإعداد" in st, "المؤشر السفلي ظاهرٌ قبل الإعداد"
+bm = member("open_backup_manager")
+assert "self.fit_dialog_to_screen(win, 660, 660)" in bm and 'win.geometry("640x520")' not in bm
+assert bm.index("النسخ التلقائي للفلاشة") < bm.index("مجلد ملفات النظام:"), "زر الفلاشة أول النافذة"
+assert bm.count("النسخ التلقائي للفلاشة") == 1
+assert 'text="💾 الفلاشة"' in src and "command=self.open_usb_backup_window" in src, "زرٌّ مباشر بجانب النسخ الاحتياطي"
+ow = member("open_usb_backup_window")
+assert ow.index("if not self.usb_enabled():") < ow.index("ctk.CTkToplevel(self)"), "نسخة المدير: تشرح أين تعمل الفلاشة"
+print("✔ (2.13) زر «💾 الفلاشة» ظاهرٌ في الشريط العلوي وأول نافذة النسخ، والمؤشر السفلي «اضغط للإعداد» قبل اختيارها")
+
 print("\n✅ 2.12: النسخ التلقائي للفلاشة والاستعادة على جهازٍ آخر سليمان")

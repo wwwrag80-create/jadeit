@@ -102,7 +102,7 @@ ns = {"ALLOWANCE_8": 0.008, "ALLOWANCE_4": 0.004, "hashlib": hashlib, "json": js
       "new_live_token": lambda: hashlib.sha1(os.urandom(8)).hexdigest(), "contextlib": __import__("contextlib"),
       "threading": __import__("threading"), "os": os}
 exec(module_src_205("_LiveTxnConn"), ns)
-MEMBERS = ("live_json", "live_data_sig", "live_period_fps", "allowance_rate_history", "allowance_rates", "live_detail_pages", "live_add_pages", "live_manifest",
+MEMBERS = ("live_json", "live_data_sig", "live_period_fps", "allowance_rate_history", "allowance_worker_history", "allowance_worker_entry", "allowance_rates", "allowance_rates_sig", "live_detail_pages", "live_add_pages", "live_manifest",
            "LIVE_PREFETCH_DETAIL", "LIVE_OPS_SQL", "LIVE_OPS_KEEP_DAYS", "_LIVE_UID", "live_op_result", "live_op_save",
            "live_post", "live_ledger_cache", "live_data_bundle", "inv_period", "WEB_NONCES_SQL", "LIVE_USER",
            "live_txn", "_LIVE_BAD_NUM", "live_bad_numbers")

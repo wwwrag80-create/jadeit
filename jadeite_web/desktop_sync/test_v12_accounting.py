@@ -29,7 +29,7 @@ print(f"✔ الصافي = (الفصوص + الأحجار بعد الخصم) −
 # ---------- ٢) خياس المركب من مراحل التصنيع ----------
 chunks = []
 NEEDED = ("_SET_DIGITS", "ASSEMBLER_KHAYAS_STATUSES", "normalize_set_number", "get_assembler_khayas_for_set",
-          "get_assembler_khayas_details", "assembler_khayas_index", "allowance_rate_history", "allowance_rates", "inv_period", "inv_in_period")
+          "get_assembler_khayas_details", "assembler_khayas_index", "allowance_rate_history", "allowance_worker_history", "allowance_worker_entry", "allowance_rates", "inv_period", "inv_in_period")
 for x in cls.body:
     name = x.name if isinstance(x, ast.FunctionDef) else (
         x.targets[0].id if isinstance(x, ast.Assign) and isinstance(x.targets[0], ast.Name) else None)

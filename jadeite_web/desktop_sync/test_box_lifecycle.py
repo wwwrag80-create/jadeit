@@ -7,7 +7,7 @@ cls = next(n for n in ast.parse(src).body if isinstance(n, ast.ClassDef) and n.n
 
 WANT = ["get_box_recovery_name", "get_box_recovered_total", "invoices_by_name", "invoices_by_period", "period_invoices", "get_stage_config", "get_box_account_name", "get_all_stage_categories",
         "get_display_label", "get_account_label", "get_box_khayas_cumulative", "count_box_transactions",
-        "get_deletable_khayas_boxes", "get_all_mustarja_names"]
+        "get_deletable_khayas_boxes", "get_all_mustarja_names", "box_related_invoices", "box_hidden", "hidden_boxes"]
 chunks = []
 for m in cls.body:
     if isinstance(m, ast.FunctionDef) and m.name in WANT:

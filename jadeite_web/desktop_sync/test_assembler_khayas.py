@@ -15,7 +15,7 @@ tree = ast.parse(src)
 cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "GoldSystemApp")
 
 NEEDED = ("_SET_DIGITS", "ASSEMBLER_KHAYAS_STATUSES", "normalize_set_number", "get_assembler_khayas_for_set",
-          "get_assembler_khayas_details", "assembler_khayas_index", "allowance_rate_history", "allowance_rates", "describe_assembler_khayas",
+          "get_assembler_khayas_details", "assembler_khayas_index", "allowance_rate_history", "allowance_worker_history", "allowance_worker_entry", "allowance_rates", "describe_assembler_khayas",
           "audit_sale_assembler_khayas", "autofill_assembler_khayas", "inv_period", "inv_in_period",
           "SALE_TYPES", "sale_records_to_rows", "sale_row_order", "SALE_KIND_GOLD", "SALE_KIND_DIAMOND", "SALE_KINDS",
           "SALE_DIAMOND_TYPES", "sale_kind_inferred", "sale_key_of", "SALE_NOTE_SEP", "sale_note_of")

@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.12.0"
+APP_VERSION = "2.13.0"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -7374,7 +7374,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     # ═══ برنامج المدير: حساب العميل للعرض فقط ═══
     # الإجراءات التي تغيّر البيانات: تُستبدل في وضع العرض برسالة «للعرض فقط» قبل أن تبدأ
     VIEW_ONLY_ACTIONS = (
-        "open_allowance_rates", "open_usb_backup_window",
+        "open_allowance_rates", "open_usb_backup_window", "show_hidden_box_dialog",
         "submit_generic_stage_op", "submit_casting_op", "submit_casting_loss_op", "submit_casting_recovery_op",
         "submit_polish_op", "submit_polish_buff_op", "submit_unified_op", "submit_inbound", "submit_journal_entry",
         "commit_sale_invoice", "suspend_sale_invoice", "stage_sale_row", "set_opening_balance",
@@ -8382,7 +8382,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     def usb_status_text(self):
         pref = self.usb_pref()
         if not pref:
-            return "", ""
+            return "💾 الفلاشة: اضغط للإعداد", "#C9D6E8"      # (2.13) ظاهرٌ قبل الإعداد: كان يختفي فلا يُعرف مكانه
         last = pref.get("last") or ""
         if self.__dict__.get("_usb_found"):
             return f"💾 الفلاشة ✔ {last[11:16] if last[:10] == datetime.date.today().isoformat() else last}", "#9FE6B8"
@@ -8406,7 +8406,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             pass
 
     def build_usb_indicator(self):
-        """مؤشر الفلاشة في الشريط السفلي (يظهر بعد اختيارها) — والضغط عليه يفتح نافذتها"""
+        """مؤشر الفلاشة في الشريط السفلي (ظاهرٌ دائماً: «اضغط للإعداد» قبل اختيارها) — والضغط عليه يفتح نافذتها"""
         bar = getattr(self, "gold_bar", None)
         if bar is None or not self.usb_enabled():
             return
@@ -8421,6 +8421,14 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
     def open_usb_backup_window(self):
         """«💾 النسخ التلقائي للفلاشة»: اختيارها، والنسخ الآن، والاستعادة منها"""
+        if not self.usb_enabled():
+            messagebox.showinfo(
+                "النسخ للفلاشة",
+                "النسخ التلقائي للفلاشة يعمل في برنامج المصنع (العميل) على الجهاز الذي فيه البيانات.\n\n"
+                + ("هذه نسخة المدير تعرض بيانات العميل للاطلاع فقط، فلا تُنسخ منها."
+                   if IS_ADMIN_BUILD or getattr(self, "view_only", False) else "تعذّر تحديد ملف البيانات على هذا الجهاز."),
+                parent=self)
+            return
         win = ctk.CTkToplevel(self)
         win.title("النسخ التلقائي للفلاشة")
         self.fit_dialog_to_screen(win, 560, 430)
@@ -8583,12 +8591,17 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         """نافذة إدارة النسخ الاحتياطية والسحابة: رفع فوري، استرجاع، وعرض مسارات الملفات"""
         win = ctk.CTkToplevel(self)
         win.title("النسخ الاحتياطي والسحابة")
-        win.geometry("640x520")
+        self.fit_dialog_to_screen(win, 660, 660)      # (2.13) كانت 640x520 ثابتة فيُقصّ آخرها (زر الفلاشة)
         win.transient(self)
         win.grab_set()
         win.focus_force()
 
         ctk.CTkLabel(win, text="☁️ النسخ الاحتياطي واسترجاع البيانات", font=(UI_FONT, 18, "bold"), text_color="#d4af37").pack(pady=(14, 6))
+        if self.usb_enabled():
+            # (2.13) زر الفلاشة أولاً وبارزاً — كان آخر النافذة فيُقصّ ولا يُرى
+            ctk.CTkButton(win, text="💾 النسخ التلقائي للفلاشة", font=(UI_FONT, 15, "bold"), width=320, height=44,
+                          command=lambda: (win.destroy(), self.open_usb_backup_window()),
+                          **BUTTON_STYLES["primary"]).pack(pady=(2, 6))
 
         info = ctk.CTkFrame(win)
         info.pack(fill="x", padx=18, pady=8)
@@ -8704,10 +8717,6 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             ctk.CTkButton(win, text="⬇️ استرجاع آخر نسخة من السحابة", font=(UI_FONT, 14, "bold"), width=300, height=44,
                           fg_color="#b8860b", hover_color="#daa520", command=do_cloud_restore).pack(pady=8)
 
-        if self.usb_enabled():
-            ctk.CTkButton(win, text="💾 النسخ التلقائي للفلاشة", font=(UI_FONT, 14, "bold"), width=300, height=42,
-                          command=lambda: (win.destroy(), self.open_usb_backup_window()),
-                          **BUTTON_STYLES["primary"]).pack(pady=(2, 6))
         ctk.CTkButton(win, text="📂 فتح مجلد ملفات النظام", font=(UI_FONT, 13, "bold"), width=240, height=38,
                       fg_color="#555555", hover_color="#333333", command=self.open_app_data_folder).pack(pady=(4, 14))
 
@@ -9606,9 +9615,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
     def load_data_from_db(self):
         self._allow_hist = None                 # (2.11) نسب الخياس تُقرأ من القاعدة من جديد
+        self._allow_whist = None                # (2.13) ونسب العمال الخاصة
+        self._allow_unit = None                 # (2.13) ووحدة عرضها (بالألف/بالمئة)
         # بيانات أُعيد تحميلها (استعادة نسخة مثلاً): خطوات التراجع السابقة لم تعد تخصّها
         self._undo_stack, self._undo_open = [], None
         self._deleted_accounts = None          # قائمة الحسابات المحذوفة من القاعدة المحمّلة
+        self._hidden_boxes = None              # (2.13) الصناديق الأساسية المخفية
         self._polish_before_cache = None       # «قبل البوليش» في تتبع رقم التشغيل
         self._locked_periods_cache = None      # الفترات المقفلة (إعداد في القاعدة المحمّلة)
         self._sb_all_cache = None              # قوالب أرقام التشغيل (إعدادات في القاعدة المحمّلة — 1.91)
@@ -10746,6 +10758,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 self.invoices[inv_id] = self.invoice_from_row(row)
         if step.get("settings"):
             self._deleted_accounts = None
+            self._hidden_boxes = None
             self._polish_before_cache = None
             self._sb_all_cache = None                    # قوالب أرقام التشغيل
         for cat in step["cats"]:
@@ -11643,7 +11656,13 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             import json as _json
             saved = _json.loads(self.get_setting(f"{self.COLUMN_LABEL_KEY}_{table_key}", "") or "{}")
             if column_id not in saved and column_id in self.ALLOWANCE_COLUMNS:
-                return self.allowance_label(self.ALLOWANCE_COLUMNS[column_id])     # (2.11) بنسبة الفترة المعروضة
+                # (2.11) بنسبة الفترة المعروضة — (2.13) كشف العامل («مسموح/٨») بنسبته، وصناديق الخياس بالعامة
+                if "/" in column_id:
+                    combo = self.__dict__.get("combo_op_name")
+                    w = self.clean_name(combo.get()) if combo is not None else ""
+                    return self.allowance_label(self.ALLOWANCE_COLUMNS[column_id], worker=w or None)
+                return self.allowance_label(self.ALLOWANCE_COLUMNS[column_id],
+                                            cat=self.__dict__.get("current_view_cat"))
             return saved.get(column_id, column_id)
         except Exception:
             return column_id
@@ -13930,6 +13949,11 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             # المدير يستبدله بـ«تحديث من العميل» (نسخه الاحتياطية نسخ لمرآة مؤقتة لا أكثر)
             ctk.CTkButton(status_btns, text="☁️ النسخ الاحتياطي", font=(UI_FONT, 12, "bold"), width=125, height=28,
                           fg_color="#555555", hover_color="#333333", command=self.open_backup_manager).pack(side="left", padx=3)
+        if self.usb_enabled():
+            # (2.13) زرٌّ مباشر للفلاشة بجانب النسخ الاحتياطي — المستخدم لم يجده داخل نافذة النسخ
+            ctk.CTkButton(status_btns, text="💾 الفلاشة", font=(UI_FONT, 12, "bold"), width=90, height=28,
+                          fg_color="#555555", hover_color="#333333",
+                          command=self.open_usb_backup_window).pack(side="left", padx=3)
 
         # (2.04) الشريط العلوي يلتفّ: الرصيدان ثم الأدوات ثم التراجع ثم الفترة (السنة والشهر وإقفالها) ثم خانة الحالة —
         # وما لا يتسع ينزل لسطرٍ ثانٍ بدل أن يُقصّ خارج الشاشة (كانت الفترة وخانة الحالة تختفيان على اللابتوب)
@@ -15785,9 +15809,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         ctk.CTkButton(ledger_header, text="🚫 استبعاد", font=(UI_FONT, 13, "bold"), width=96, height=30,
                       command=self.op_ledger_toggle_exclusion, **BUTTON_STYLES["secondary"]).pack(side="left", padx=3)
         btn_rates = ctk.CTkButton(ledger_header, text="⚙️ نسبة ٨/٤", font=(UI_FONT, 13, "bold"), width=96, height=30,
-                                  command=self.open_allowance_rates, **BUTTON_STYLES["secondary"])
+                                  command=lambda: self.open_allowance_rates(
+                                      worker=self.clean_name(self.combo_op_name.get())),
+                                  **BUTTON_STYLES["secondary"])
         btn_rates.pack(side="left", padx=3)
-        HoverTip(btn_rates, "نسبة المسموح (الخياس) ٨ و٤ بالألف — تتغيّر من الفترة المعروضة وما بعدها")
+        HoverTip(btn_rates, "نسبة المسموح (الخياس) لهذا العامل أو لكل العمال، بالألف أو بالمئة — "
+                            "تتغيّر من الفترة المعروضة وما بعدها")
 
         # سطر الإجماليات يُحجز أسفل الشاشة قبل الجدول، فيأخذ الجدول كل ما بينهما
         self.lbl_op_ledger_totals = ctk.CTkLabel(self.mfg_inst_container, text="", font=(UI_FONT, 14, "bold"), text_color=UI_TITLE)
@@ -16309,6 +16336,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         ]
         for stage_name in self.categories.get("أقسام_خياس_إضافية", []):
             stage_defs.append((stage_name, f"➕ {stage_name}"))
+        stage_defs = [d for d in stage_defs if not self.box_hidden(d[0])]      # (2.13) صندوقٌ أساسي أخفاه المستخدم
         # لوحة التتبع (للعرض والربط فقط — ليست قسم خياس)
         stage_defs.append((self.SET_TRACK_KEY, f"🔎 {self.SET_TRACK_LABEL}"))
 
@@ -18420,8 +18448,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             self.op_ledger_tree.heading("سلاسل", text="قبض/سلاسل")
         if "مسموح/٨" in cols:
             # (2.11) العنوان يحمل نسبة الفترة المعروضة (وتُطبع به)
-            self.op_ledger_tree.heading("مسموح/٨", text=self.allowance_label(8))
-            self.op_ledger_tree.heading("مسموح/٤", text=self.allowance_label(4))
+            self.op_ledger_tree.heading("مسموح/٨", text=self.allowance_label(8, worker=worker_name))
+            self.op_ledger_tree.heading("مسموح/٤", text=self.allowance_label(4, worker=worker_name))
 
         for c in cols:
             # البيان مُقلَّص عمداً: الأرقام هي الأهم في هذا الكشف،
@@ -18508,7 +18536,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         # عيار للعامل في الفترة إن لم يُسجَّل للصف عيار) — فيتطابق الكشف والصناديق دائماً
         raji_rows, last_purity = self.worker_rows_raji(worker_invs) if group_by_row else ({}, 0.0)
         excl_raji, _p = self.worker_rows_raji(excluded_invs) if excluded_invs else ({}, 0.0)
-        r8, r4 = self.allowance_rates(self.current_display_month)     # (2.11) نسبة الفترة المعروضة
+        r8, r4 = self.allowance_rates(self.current_display_month, worker_name)  # (2.11/2.13) نسبة الفترة والعامل
         reasons = self.excluded_row_reasons() if excluded_invs else {}
 
         for gkey, data in ordered:
@@ -19408,7 +19436,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         btn_rates = ctk.CTkButton(header_bar, text="⚙️ نسبة الخياس ٨/٤", font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
                                   width=140, height=36, command=self.open_allowance_rates, **BUTTON_STYLES["secondary"])
         btn_rates.pack(side="left", padx=5, pady=6)
-        HoverTip(btn_rates, "نسبة المسموح (الخياس) ٨ و٤ بالألف — تتغيّر من الفترة المعروضة وما بعدها، والفترات السابقة تبقى بنسبتها")
+        HoverTip(btn_rates, "نسبة المسموح (الخياس) لكل العمال أو لعاملٍ بعينه، بالألف أو بالمئة — تتغيّر من الفترة "
+                            "المعروضة وما بعدها، والفترات السابقة تبقى بنسبتها")
         # (2.04) أزرار الشريط تلتفّ لسطرٍ ثانٍ إن ضاق العرض — لا زرّ يُقصّ («📊 أداء العمال» كان يُقصّ على اللابتوب)
         self.flow_wrap(header_bar, list(header_bar.winfo_children()), side="left", padx=5, pady=4)
         HoverTip(btn_close_khayas, "يُرحّل الخياس الفعلي للقسم المعروض إلى حساب فاقده بقيد يومي (قابل للتراجع)")
@@ -19699,6 +19728,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         ]
         for stage_name in self.categories.get("أقسام_خياس_إضافية", []):
             cat_defs.append((stage_name, f"➕ {stage_name}"))
+        cat_defs = [d for d in cat_defs if not self.box_hidden(d[0])]          # (2.13) صندوقٌ أساسي أخفاه المستخدم
 
         # أزرار مدمجة تلتفّ على أكثر من سطر: أي عدد من الأقسام يظهر كاملاً بلا
         # تمدّد للواجهة ولا أزرار مختفية خارج الشاشة (كانت كبيرة في سطر واحد)
@@ -19873,7 +19903,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             raji_rows, _last = self.worker_rows_raji(mine)
             ledger["المرجع 750"] = round(sum(raji_rows.values()), 2)
 
-        r8, r4 = self.allowance_rates(m_check)          # (2.11) نسبة هذه الفترة
+        r8, r4 = self.allowance_rates(m_check, name)    # (2.11) نسبة هذه الفترة — (2.13) ونسبة العامل الخاصة إن وُجدت
         if category == "المركبين":
             ledger["ذهب/باقي"] = round(ledger["الصرف"] - ledger["القبض"] + ledger["الليز"], 2)
             ledger["مسموح 8"] = round(ledger["القبض"] * r8, 2)
@@ -19897,8 +19927,14 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     # ── (2.11) نسبة المسموح (الخياس) ٨ و٤ بالألف قابلةٌ للتغيير ──
     #   سجلٌّ من «تطبَّق من فترة …»: كل فترةٍ تُحسب بآخر نسبةٍ بدأت قبلها أو فيها، فتغيير النسبة من فترةٍ لا يغيّر
     #   أرقام ما قبلها أبداً؛ ولا تُغيَّر نسبةٌ تمسّ فترةً مقفلة. محفوظٌ في إعدادات قاعدة المصنع (ومعها في النسخ ومرآة المدير)
+    # ── (2.13) ولكل عاملٍ نسبتُه الخاصة (سجلٌّ مثله لكل عامل، في مفتاحٍ مستقل لا يقرؤه 2.11 فلا يخلطه بالعامة)،
+    #   ووحدة العرض والإدخال: بالألف ‰ أو بالمئة % (تُخزَّن كسراً عشرياً دائماً). النسبة نفسها تُقرأ من مراحل التصنيع
+    #   وصناديق الخياس ورابط الجوال — مصدرٌ واحد، فتغييرها من أي شاشةٍ يغيّرها في الكل
     ALLOWANCE_RATES_SETTING = "allowance_rates_v1"
-    ALLOWANCE_MAX = 0.1                     # ١٠٠ بالألف — حدٌّ أعلى يمنع خطأ الكتابة (8 بدل 0.008 تُفهم بالألف)
+    ALLOWANCE_WORKER_SETTING = "allowance_rates_workers_v1"
+    ALLOWANCE_UNIT_SETTING = "allowance_unit_v1"
+    ALLOWANCE_MAX = 0.1                     # ١٠٪ (١٠٠ بالألف) — حدٌّ أعلى يمنع خطأ الكتابة
+    ALLOWANCE_ALL = "كل العمال (النسبة العامة)"
 
     def allowance_rate_history(self):
         """[{from: "YYYY-MM"، r8، r4}] مرتّبة — تُقرأ مرة وتُخزَّن حتى تتغيّر أو تُعاد قراءة القاعدة"""
@@ -19922,9 +19958,50 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self._allow_hist = hist
         return hist
 
-    def allowance_rates(self, period=None):
-        """(نسبة ٨، نسبة ٤) للفترة — الافتراضي 0.008 و0.004 ما لم تُغيَّر"""
+    def allowance_worker_history(self):
+        """(2.13) {العامل: [{from، r8، r4، reset}] مرتّبة} — reset: يعود من فترته للنسبة العامة"""
+        whist = self.__dict__.get("_allow_whist")
+        if whist is not None:
+            return whist
+        whist, top = {}, getattr(self, "ALLOWANCE_MAX", 0.1)
+        getter = getattr(self, "get_setting", None)
+        try:
+            raw = json.loads(getter("allowance_rates_workers_v1", "") or "[]") if getter else []
+        except Exception:
+            raw = []
+        for it in raw if isinstance(raw, list) else []:
+            try:
+                p, w = str(it["from"])[:7], str(it["worker"]).strip()
+                r8, r4, reset = float(it.get("r8", 0)), float(it.get("r4", 0)), bool(it.get("reset"))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            if not (w and len(p) == 7 and p[4] == "-" and p[:4].isdigit() and p[5:].isdigit()):
+                continue
+            if reset or (0 <= r8 <= top and 0 <= r4 <= top):
+                whist.setdefault(w, []).append({"from": p, "r8": r8, "r4": r4, "reset": reset})
+        for lst in whist.values():
+            lst.sort(key=lambda x: x["from"])
+        self._allow_whist = whist
+        return whist
+
+    def allowance_worker_entry(self, worker, period=None):
+        """النسبة الخاصة بالعامل السارية في الفترة (من آخر تغييرٍ له قبلها أو فيها) أو None إن كان على العامة"""
+        if not worker:
+            return None
         p = str(period or self.__dict__.get("current_display_month") or "")[:7]
+        own = None
+        for it in self.allowance_worker_history().get(str(worker).strip(), ()):
+            if it["from"] > p:
+                break
+            own = None if it["reset"] else it
+        return own
+
+    def allowance_rates(self, period=None, worker=None):
+        """(نسبة ٨، نسبة ٤) للفترة — للعامل نسبتُه الخاصة إن غُيّرت له، وإلا العامة (الافتراضي 0.008 و0.004)"""
+        p = str(period or self.__dict__.get("current_display_month") or "")[:7]
+        own = self.allowance_worker_entry(worker, p) if worker else None
+        if own is not None:
+            return own["r8"], own["r4"]
         r8, r4 = ALLOWANCE_8, ALLOWANCE_4
         for it in self.allowance_rate_history():
             if it["from"] > p:
@@ -19932,14 +20009,57 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             r8, r4 = it["r8"], it["r4"]
         return r8, r4
 
+    def allowance_rates_sig(self, period):
+        """بصمة النسب السارية في الفترة (العامة والخاصة) — () إن كانت كلها الافتراضية"""
+        rates = self.allowance_rates(period)
+        own = tuple(sorted((w, e["r8"], e["r4"]) for w in self.allowance_worker_history()
+                           for e in [self.allowance_worker_entry(w, period)] if e is not None))
+        if rates == (ALLOWANCE_8, ALLOWANCE_4) and not own:
+            return ()
+        return (rates, own)
+
+    def allowance_unit(self):
+        """وحدة عرض النسبة وإدخالها: «permille» (بالألف ‰) أو «percent» (بالمئة %)"""
+        unit = self.__dict__.get("_allow_unit")
+        if unit is None:
+            try:
+                unit = self.get_setting(self.ALLOWANCE_UNIT_SETTING, "") or "permille"
+            except Exception:
+                unit = "permille"
+            unit = unit if unit in ("permille", "percent") else "permille"
+            self._allow_unit = unit
+        return unit
+
+    def set_allowance_unit(self, unit):
+        if unit in ("permille", "percent") and unit != self.allowance_unit():
+            self.set_setting(self.ALLOWANCE_UNIT_SETTING, unit)
+            self._allow_unit = unit
+            self._allow_ver = self.__dict__.get("_allow_ver", 0) + 1
+
     @staticmethod
     def per_mille_text(rate):
         """0.008 ← «8»، و0.0075 ← «7.5»"""
         return f"{round(float(rate) * 1000, 4):g}"
 
-    def allowance_label(self, which, period=None):
-        r8, r4 = self.allowance_rates(period)
-        return f"مسموح {self.per_mille_text(r8 if which == 8 else r4)}‰"
+    @staticmethod
+    def rate_number(rate, unit):
+        """الكسر ← رقمه بالوحدة: 0.008 ← 8 (بالألف) أو 0.8 (بالمئة)"""
+        return f"{round(float(rate) * (100 if unit == 'percent' else 1000), 5):g}"
+
+    def rate_text(self, rate, unit=None):
+        """0.008 ← «8‰» أو «0.8%» بحسب الوحدة المختارة"""
+        unit = unit or self.allowance_unit()
+        return self.rate_number(rate, unit) + ("%" if unit == "percent" else "‰")
+
+    def allowance_label(self, which, period=None, worker=None, cat=None):
+        """عنوان عمود المسموح بالنسبة: للعامل نسبتُه، وللقسم العامة ومعها «*» إن كان لبعض عمّاله نسبةٌ خاصة"""
+        r8, r4 = self.allowance_rates(period, worker)
+        label = f"مسموح {self.rate_text(r8 if which == 8 else r4)}"
+        if not worker and cat:
+            p = str(period or self.__dict__.get("current_display_month") or "")[:7]
+            if any(self.allowance_worker_entry(w, p) is not None for w in self.categories.get(cat, ())):
+                label += "*"
+        return label
 
     @classmethod
     def parse_per_mille(cls, text):
@@ -19954,83 +20074,196 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         rate = v if v < 0.1 else v / 1000.0          # أقل من 0.1 كسرٌ مكتوب (0.008)، وغيره بالألف (8)
         return round(rate, 7) if rate <= cls.ALLOWANCE_MAX else None
 
-    def set_allowance_rates(self, period, r8, r4):
-        """تُطبَّق من الفترة period وما بعدها ← (نجح؟، رسالة). لا تمسّ فترةً مقفلة، ولا ما قبل period"""
+    @classmethod
+    def parse_rate(cls, text, unit):
+        """(2.13) الرقم بالوحدة المختارة ← كسرٌ عشري: «8» بالألف = 0.008، و«0.8» بالمئة = 0.008 — أو None"""
+        t = (str(text or "").strip().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩٫،٪", "0123456789..%"))
+             .replace("‰", "").replace("%", "").strip())
+        try:
+            v = float(t)
+        except ValueError:
+            return None
+        if v < 0 or v != v:
+            return None
+        rate = v / (100.0 if unit == "percent" else 1000.0)
+        return round(rate, 8) if rate <= cls.ALLOWANCE_MAX else None
+
+    def allowance_workers(self):
+        """العمال الذين لهم مسموح: المصنعون والمركبون (بلا تكرار)"""
+        out = []
+        for cat in ("المصنعين", "المركبين"):
+            for w in self.categories.get(cat, []):
+                if w not in out:
+                    out.append(w)
+        return out
+
+    def set_allowance_rates(self, period, r8, r4, worker="", reset=False):
+        """تُطبَّق من الفترة period وما بعدها ← (نجح؟، رسالة). لا تمسّ فترةً مقفلة، ولا ما قبل period.
+        worker فارغ: النسبة العامة (لا تمسّ من له نسبةٌ خاصة)؛ وعاملٌ: نسبتُه وحده، وreset يعيده للعامة"""
         if getattr(self, "view_only", False):
             return False, "هذه النسخة للعرض فقط."
         p = str(period or "")[:7]
         if not re.fullmatch(r"\d{4}-\d{2}", p):
             return False, "الفترة غير صالحة."
+        worker = str(worker or "").strip()
         try:
             r8, r4 = float(r8), float(r4)
         except (TypeError, ValueError):
             return False, "النسبة غير صالحة."
-        if not (0 <= r8 <= self.ALLOWANCE_MAX and 0 <= r4 <= self.ALLOWANCE_MAX):
-            return False, "النسبة بين 0 و100 بالألف."
+        if not reset and not (0 <= r8 <= self.ALLOWANCE_MAX and 0 <= r4 <= self.ALLOWANCE_MAX):
+            return False, "النسبة بين 0 و100 بالألف (0 و10 بالمئة)."
         locked = sorted(lp for lp in self.locked_periods() if str(lp)[:7] >= p)
         if locked:
             return False, (f"الفترة {', '.join(locked[:3])} مقفلة — النسبة الجديدة كانت ستغيّر أرقامها.\n"
                            "افتح قفلها أولاً أو غيّر النسبة من فترةٍ بعدها.")
-        old = self.allowance_rates(p)
-        hist = [dict(h) for h in self.allowance_rate_history() if h["from"] < p]
-        hist.append({"from": p, "r8": r8, "r4": r4})
-        self.set_setting(self.ALLOWANCE_RATES_SETTING, json.dumps(hist))
-        self._allow_hist = None
+        old = self.allowance_rates(p, worker or None)
+        if worker:
+            entries = [dict(e, worker=w) for w, lst in self.allowance_worker_history().items() for e in lst
+                       if not (w == worker and e["from"] >= p)]
+            entries.append({"from": p, "worker": worker, "r8": r8, "r4": r4, "reset": bool(reset)})
+            entries.sort(key=lambda e: (e["worker"], e["from"]))
+            self.set_setting(self.ALLOWANCE_WORKER_SETTING, json.dumps(entries, ensure_ascii=False))
+            self._allow_whist = None
+        else:
+            hist = [dict(h) for h in self.allowance_rate_history() if h["from"] < p]
+            hist.append({"from": p, "r8": r8, "r4": r4})
+            self.set_setting(self.ALLOWANCE_RATES_SETTING, json.dumps(hist))
+            self._allow_hist = None
         self._allow_ver = self.__dict__.get("_allow_ver", 0) + 1
+        new = self.allowance_rates(p, worker or None)
+        who = f"العامل {worker}" if worker else "النسبة العامة"
         try:
             with sqlite3.connect(self.db_path) as conn:          # في سجل التغييرات كأي تعديل
                 self._log_change(conn.cursor(), "نسبة الخياس", period=p, detail=(
-                    f"٨ بالألف من {self.per_mille_text(old[0])} إلى {self.per_mille_text(r8)}، "
-                    f"٤ بالألف من {self.per_mille_text(old[1])} إلى {self.per_mille_text(r4)} — من {p} وما بعدها"))
+                    f"{who}: ٨ من {self.rate_text(old[0])} إلى {self.rate_text(new[0])}، "
+                    f"٤ من {self.rate_text(old[1])} إلى {self.rate_text(new[1])}"
+                    + (" (عاد للنسبة العامة)" if reset else "") + f" — من {p} وما بعدها"))
                 conn.commit()
         except sqlite3.Error:
             pass
         return True, ""
 
-    def open_allowance_rates(self):
-        """نافذة «⚙️ نسبة الخياس ٨/٤»: نسبة الفترة المعروضة، وتغييرها منها وما بعدها"""
+    def open_allowance_rates(self, worker=""):
+        """نافذة «⚙️ نسبة الخياس ٨/٤»: النسبة العامة أو نسبة عاملٍ بعينه، من الفترة المعروضة وما بعدها،
+        بالألف أو بالمئة. من كشف العامل تُفتح على العامل نفسه (worker)"""
         period = str(self.current_display_month or "")[:7]
-        r8, r4 = self.allowance_rates(period)
+        workers = self.allowance_workers()
+        assemblers_only = set(self.categories.get("المركبين", [])) - set(self.categories.get("المصنعين", []))
         win = ctk.CTkToplevel(self)
         win.title("نسبة الخياس ٨/٤")
-        self.fit_dialog_to_screen(win, 460, 400)
+        self.fit_dialog_to_screen(win, 520, 560)
         win.transient(self)
         win.grab_set()
-        ctk.CTkLabel(win, text="⚙️ نسبة المسموح (الخياس)", font=(UI_FONT, 19, "bold"), text_color=UI_TITLE).pack(pady=(16, 4))
-        ctk.CTkLabel(win, text=f"تُطبَّق من فترة {period} وما بعدها — الفترات السابقة تبقى بنسبتها",
-                     font=(UI_FONT, 12), text_color=UI["muted"], wraplength=420).pack(pady=(0, 10))
+        ctk.CTkLabel(win, text="⚙️ نسبة المسموح (الخياس)", font=(UI_FONT, 19, "bold"), text_color=UI_TITLE).pack(pady=(14, 2))
+        ctk.CTkLabel(win, text=f"تُطبَّق من فترة {period} وما بعدها — الفترات السابقة تبقى بنسبتها.\n"
+                               "النسبة واحدة في مراحل التصنيع وصناديق الخياس ورابط الجوال.",
+                     font=(UI_FONT, 12), text_color=UI["muted"], wraplength=480).pack(pady=(0, 8))
         form = ctk.CTkFrame(win, fg_color="transparent")
-        form.pack(pady=4)
-        entries = {}
-        for row, (key, label, val) in enumerate((("r8", "المسموح على شغل ٨ (قبض/٨ والسلاسل، وقبض المركبين)", r8),
-                                                   ("r4", "المسموح على شغل ٤ (قبض/٤)", r4))):
-            ctk.CTkLabel(form, text=label, font=(UI_FONT, 13), wraplength=240, justify="right").grid(
-                row=row, column=2, sticky="e", padx=8, pady=8)
-            e = ctk.CTkEntry(form, width=90, justify="center", font=(UI_FONT, 15, "bold"))
-            e.insert(0, self.per_mille_text(val))
-            e.grid(row=row, column=1, padx=4, pady=8)
-            ctk.CTkLabel(form, text="بالألف", font=(UI_FONT, 12), text_color=UI["muted"]).grid(row=row, column=0, padx=4)
-            entries[key] = e
-        lbl_err = ctk.CTkLabel(win, text="", font=(UI_FONT, 12, "bold"), text_color=UI["danger"], wraplength=420)
-        lbl_err.pack(pady=(6, 0))
+        form.pack(pady=2)
+        ctk.CTkLabel(form, text="العامل", font=(UI_FONT, 13, "bold")).grid(row=0, column=2, sticky="e", padx=8, pady=6)
+        combo_w = ctk.CTkComboBox(form, values=[self.ALLOWANCE_ALL] + workers, width=250, justify="right",
+                                  font=(UI_FONT, 13), state="readonly")
+        combo_w.set(worker if worker in workers else self.ALLOWANCE_ALL)
+        combo_w.grid(row=0, column=0, columnspan=2, padx=4, pady=6)
+        ctk.CTkLabel(form, text="الوحدة", font=(UI_FONT, 13, "bold")).grid(row=1, column=2, sticky="e", padx=8, pady=6)
+        unit_names = {"permille": "بالألف ‰", "percent": "بالمئة %"}
+        seg_unit = ctk.CTkSegmentedButton(form, values=list(unit_names.values()), font=(UI_FONT, 13, "bold"))
+        seg_unit.set(unit_names[self.allowance_unit()])
+        seg_unit.grid(row=1, column=0, columnspan=2, padx=4, pady=6)
+        entries, unit_lbls = {}, []
+        for row, (key, label) in enumerate((("r8", "المسموح على شغل ٨ (قبض/٨ والسلاسل، وقبض المركبين)"),
+                                            ("r4", "المسموح على شغل ٤ (قبض/٤)")), start=2):
+            ctk.CTkLabel(form, text=label, font=(UI_FONT, 13), wraplength=230, justify="right").grid(
+                row=row, column=2, sticky="e", padx=8, pady=6)
+            e = ctk.CTkEntry(form, width=100, justify="center", font=(UI_FONT, 15, "bold"))
+            e.grid(row=row, column=1, padx=4, pady=6)
+            u = ctk.CTkLabel(form, text="", font=(UI_FONT, 13, "bold"), text_color=UI["muted"], width=24)
+            u.grid(row=row, column=0, padx=4)
+            entries[key], unit_lbls = e, unit_lbls + [u]
+        lbl_state = ctk.CTkLabel(win, text="", font=(UI_FONT, 12), text_color=UI["muted"], wraplength=480, justify="center")
+        lbl_state.pack(pady=(6, 0))
+        lbl_preview = ctk.CTkLabel(win, text="", font=(UI_FONT, 12, "bold"), text_color=UI_TITLE, wraplength=480)
+        lbl_preview.pack(pady=(4, 0))
+        lbl_err = ctk.CTkLabel(win, text="", font=(UI_FONT, 12, "bold"), text_color=UI["danger"], wraplength=480)
+        lbl_err.pack(pady=(4, 0))
+        state = {"unit": self.allowance_unit()}
 
-        def save(_e=None):
-            if not self.check_edit_permission():
-                return
-            n8, n4 = self.parse_per_mille(entries["r8"].get()), self.parse_per_mille(entries["r4"].get())
+        def chosen_worker():
+            w = combo_w.get()
+            return "" if w == self.ALLOWANCE_ALL else w
+
+        def current():
+            return self.allowance_rates(period, chosen_worker() or None)
+
+        def fill(_=None):
+            w = chosen_worker()
+            r8, r4 = current()
+            for key, val in (("r8", r8), ("r4", r4)):
+                entries[key].configure(state="normal")
+                entries[key].delete(0, "end")
+                entries[key].insert(0, self.rate_number(val, state["unit"]))
+            entries["r4"].configure(state="disabled" if w and w in assemblers_only else "normal")
+            for u in unit_lbls:
+                u.configure(text="%" if state["unit"] == "percent" else "‰")
+            if w:
+                own = self.allowance_worker_entry(w, period)
+                lbl_state.configure(text=(f"نسبته الآن خاصةٌ به (من {own['from']})" if own else
+                                          "نسبته الآن النسبة العامة") +
+                                         (" — المركّب يُحسب له ٨ وحدها" if w in assemblers_only else ""))
+                btn_reset.configure(state="normal" if own else "disabled")
+            else:
+                special = [x for x in workers if self.allowance_worker_entry(x, period) is not None]
+                lbl_state.configure(text=("تغيير العامة لا يمسّ من له نسبةٌ خاصة: " + "، ".join(
+                    f"{x} ({self.rate_text(self.allowance_rates(period, x)[0])})" for x in special[:6])
+                    + ("…" if len(special) > 6 else "")) if special else "كل العمال على النسبة العامة")
+                btn_reset.configure(state="disabled")
+            preview()
+
+        def parsed():
+            n8 = self.parse_rate(entries["r8"].get(), state["unit"])
+            r4_text = entries["r4"].get()
+            n4 = self.parse_rate(r4_text, state["unit"])
+            return n8, n4
+
+        def preview(_=None):
+            n8, n4 = parsed()
             if n8 is None or n4 is None:
-                lbl_err.configure(text="اكتب النسبة بالألف (مثل 8 أو 7.5) أو كسراً (مثل 0.008) — بين 0 و100 بالألف")
+                lbl_preview.configure(text="")
                 return
-            if (n8, n4) == (r8, r4):
-                win.destroy()
+            lbl_preview.configure(text=f"٨: {self.rate_text(n8, 'permille')} = {self.rate_text(n8, 'percent')}"
+                                       f"   ·   ٤: {self.rate_text(n4, 'permille')} = {self.rate_text(n4, 'percent')}")
+
+        def on_unit(value):
+            # الرقم المكتوب يُحوَّل للوحدة الجديدة (8 بالألف ← 0.8 بالمئة) فلا تتغيّر النسبة نفسها
+            vals = parsed()
+            state["unit"] = "percent" if value == unit_names["percent"] else "permille"
+            for key, val in zip(("r8", "r4"), vals):
+                if val is not None:
+                    st = entries[key].cget("state")
+                    entries[key].configure(state="normal")
+                    entries[key].delete(0, "end")
+                    entries[key].insert(0, self.rate_number(val, state["unit"]))
+                    entries[key].configure(state=st)
+            for u in unit_lbls:
+                u.configure(text="%" if state["unit"] == "percent" else "‰")
+            preview()
+
+        def apply(n8, n4, reset=False):
+            w = chosen_worker()
+            r8, r4 = current()
+            who = f"العامل ({w})" if w else "النسبة العامة لكل العمال"
+            if reset:
+                d8, d4 = self.allowance_rates(period)
+                text = (f"إرجاع {who} للنسبة العامة من فترة {period} وما بعدها:\n"
+                        f"٨: {self.rate_text(r8)} ← {self.rate_text(d8)}\n٤: {self.rate_text(r4)} ← {self.rate_text(d4)}")
+            else:
+                text = (f"تغيير {who} من فترة {period} وما بعدها:\n"
+                        f"٨: {self.rate_text(r8)} ← {self.rate_text(n8, state['unit'])}\n"
+                        f"٤: {self.rate_text(r4)} ← {self.rate_text(n4, state['unit'])}")
+            if not messagebox.askyesno("نسبة الخياس", text + "\n\nتتغيّر بها أرقام المسموح وذهب/صافي والخياس في هذه "
+                                                            "الفترات — في مراحل التصنيع وصناديق الخياس معاً.", parent=win):
                 return
-            if not messagebox.askyesno("نسبة الخياس", f"تغيير النسبة من فترة {period} وما بعدها:\n"
-                                                      f"٨: {self.per_mille_text(r8)} ← {self.per_mille_text(n8)} بالألف\n"
-                                                      f"٤: {self.per_mille_text(r4)} ← {self.per_mille_text(n4)} بالألف\n\n"
-                                                      "تتغيّر بها أرقام المسموح وذهب/صافي والخياس في هذه الفترات.",
-                                       parent=win):
-                return
-            ok_, msg = self.set_allowance_rates(period, n8, n4)
+            ok_, msg = self.set_allowance_rates(period, n8, n4, worker=w, reset=reset)
             if not ok_:
                 lbl_err.configure(text=msg)
                 return
@@ -20042,15 +20275,55 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 except Exception:
                     pass
 
+        def save(_e=None):
+            if not self.check_edit_permission():
+                return
+            n8, n4 = parsed()
+            w = chosen_worker()
+            if w and w in assemblers_only and n4 is None:
+                n4 = current()[1]
+            if n8 is None or n4 is None:
+                lbl_err.configure(text=("اكتب النسبة بالمئة (مثل 0.8)" if state["unit"] == "percent"
+                                        else "اكتب النسبة بالألف (مثل 8 أو 7.5)") + " — بين 0 و10 بالمئة")
+                return
+            self.set_allowance_unit(state["unit"])
+            if (n8, n4) == current():
+                win.destroy()
+                self.refresh_allowance_headers()
+                return
+            apply(n8, n4)
+
+        def reset_worker():
+            if not self.check_edit_permission():
+                return
+            d8, d4 = self.allowance_rates(period)
+            apply(d8, d4, reset=True)
+
         btns = ctk.CTkFrame(win, fg_color="transparent")
-        btns.pack(side="bottom", pady=14)
+        btns.pack(side="bottom", pady=12)
         ctk.CTkButton(btns, text="💾 حفظ", width=120, height=38, font=(UI_FONT, 14, "bold"), command=save,
                       **BUTTON_STYLES["primary"]).pack(side="right", padx=6)
+        btn_reset = ctk.CTkButton(btns, text="↩ للنسبة العامة", width=130, height=38, font=(UI_FONT, 13, "bold"),
+                                  command=reset_worker, **BUTTON_STYLES["secondary"])
+        btn_reset.pack(side="right", padx=6)
         ctk.CTkButton(btns, text="إلغاء", width=100, height=38, font=(UI_FONT, 13, "bold"), command=win.destroy,
                       **BUTTON_STYLES["secondary"]).pack(side="right", padx=6)
+        combo_w.configure(command=fill)
+        seg_unit.configure(command=on_unit)
+        for e in entries.values():
+            e.bind("<KeyRelease>", preview)
         win.bind("<Return>", save)
+        fill()
         entries["r8"].focus_set()
         return win
+
+    def refresh_allowance_headers(self):
+        """وحدة العرض تغيّرت: عناوين أعمدة المسموح تُعاد بالوحدة الجديدة"""
+        for fn in ("refresh_op_ledger_table", "refresh_inquiry_table"):
+            try:
+                getattr(self, fn)()
+            except Exception:
+                pass
 
     @staticmethod
     def worker_rows_raji(invs):
@@ -22129,7 +22402,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 self.tree.heading("مفنش 4", text="قبض/٤")
         for col, which in (("مسموح 8", 8), ("مسموح 4", 4)):
             if col in columns:
-                self.tree.heading(col, text=self.allowance_label(which))     # (2.11) بنسبة الفترة
+                self.tree.heading(col, text=self.allowance_label(which, cat=self.current_view_cat))  # (2.11) بنسبة الفترة
 
         self.tree.configure(xscrollcommand=hsb.set)
         hsb.configure(command=self.tree.xview)
@@ -26517,7 +26790,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             if not g["set_number"]:
                 continue
             m = {"name": name, "period": period, "row": row, "qabd": round(g["قبض"], 2),
-                 "allow8": round(g["قبض"] * self.allowance_rates(period)[0], 2)}
+                 "allow8": round(g["قبض"] * self.allowance_rates(period, name)[0], 2)}
             total, matches = index.get(g["set_number"], (0.0, []))
             index[g["set_number"]] = (round(total + m["allow8"], 2), matches + [m])
         return index
@@ -28952,9 +29225,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         for period in sorted(set(per) | set(self.live_periods())):
             if period in per:
                 acc.update(per[period].digest())
-            rates = self.allowance_rates(period)
-            if rates != (ALLOWANCE_8, ALLOWANCE_4):
-                acc.update(repr(rates).encode("ascii"))    # (2.11) نسبة الخياس تغيّر صفحات فترتها وما بعدها
+            rates = self.allowance_rates_sig(period)
+            if rates:
+                acc.update(repr(rates).encode("utf-8"))    # (2.11/2.13) نسب الخياس (والعمال) تغيّر صفحات فترتها وما بعدها
             out[period] = acc.hexdigest()[:12]
         self._live_pfp = (sig, out)
         return out
@@ -38457,7 +38730,8 @@ margin-left:4px}
 
         icons = {"الكاستنج": "🏗️", "المصنعين": "👨‍🏭", "المركبين": "🔧", "التلميع": "✨",
                  "التلميع/البف": "🪄", "خياس الطقوم": "💍"}
-        box_defs = [(cat, icons.get(cat, "➕")) for cat in self.get_khayas_box_categories()]
+        box_defs = [(cat, icons.get(cat, "➕")) for cat in self.get_khayas_box_categories()
+                    if not self.box_hidden(cat)]                                 # (2.13) صندوقٌ أخفاه المستخدم
 
         n_cols = 3
         for c in range(n_cols):
@@ -39018,19 +39292,125 @@ margin-left:4px}
         وإجمالي الفواقد، ويُخفي شاشته من مراحل التصنيع. نافذة الحذف تعرض
         عدد حركاته وتطلب تأكيدين قبل التنفيذ.
         """
-        return list(self.get_all_stage_categories())
+        return [c for c in self.get_all_stage_categories() if not self.box_hidden(c)]
 
-    def count_box_transactions(self, stage_name):
-        """عدد الحركات المرتبطة بالصندوق (صرف/قبض/مسترجع/قيود حسابه)"""
+    # ═══ (2.13) إخفاء صندوقٍ أساسي: الصناديق الأساسية مبنيّة في النظام فلا تُزال، فحذفها يحذف حركاتها ويُخفيها ═══
+    HIDDEN_BOXES_SETTING = "hidden_boxes_v1"
+
+    def hidden_boxes(self):
+        """الصناديق الأساسية التي أخفاها المستخدم (أسماؤها الداخلية)"""
+        cached = getattr(self, "_hidden_boxes", None)
+        if cached is not None:
+            return cached
+        try:
+            data = json.loads(self.get_setting(self.HIDDEN_BOXES_SETTING, "") or "[]")
+        except Exception:
+            data = []
+        cached = frozenset(x for x in data if isinstance(x, str) and x) if isinstance(data, list) else frozenset()
+        self._hidden_boxes = cached
+        return cached
+
+    def box_hidden(self, cat):
+        """مخفيٌّ من أزرار الشاشات — ما دام بلا حركات: أي حركة عليه (قيد يومي على حسابه مثلاً) تُظهره من جديد
+        فلا يغيب رصيدٌ عن نظر المستخدم. الإخفاء عرضٌ فقط: لا يمسّ أي حساب ولا معادلة"""
+        if cat not in self.hidden_boxes():
+            return False
+        return not self.box_related_invoices(cat)
+
+    def set_box_hidden(self, cat, hidden, step=None):
+        names = set(self.hidden_boxes())
+        if hidden:
+            names.add(cat)
+        else:
+            names.discard(cat)
+        key = self.HIDDEN_BOXES_SETTING
+        if step is not None:
+            step.setdefault("settings", {}).setdefault(key, self.get_setting(key, None))
+        self.set_setting(key, json.dumps(sorted(names), ensure_ascii=False))
+        self._hidden_boxes = None
+
+    def show_hidden_box_dialog(self, parent=None):
+        """إظهار صندوقٍ أساسي أُخفي (يعود فارغاً بشاشاته كما كان)"""
+        hidden = [c for c in self.get_all_stage_categories() if self.box_hidden(c)]
+        if not hidden:
+            messagebox.showinfo("لا يوجد", "لا توجد صناديق مخفية.", parent=parent or self)
+            return
+        win = ctk.CTkToplevel(parent or self)
+        win.title("إظهار صندوق مخفي")
+        win.geometry("400x230")
+        win.transient(parent or self)
+        win.grab_set()
+        ctk.CTkLabel(win, text="👁 إظهار صندوق مخفي", font=(UI_FONT, 17, "bold")).pack(pady=(16, 8))
+        by_label = {self.get_display_label(c): c for c in hidden}
+        combo = ctk.CTkComboBox(win, values=list(by_label), font=(UI_FONT, 15), justify="right",
+                                width=260, height=38, state="readonly")
+        combo.set(list(by_label)[0])
+        combo.pack(pady=8)
+
+        def do_show():
+            cat = by_label.get(combo.get())
+            if not cat:
+                return
+            self.set_box_hidden(cat, False)
+            self.refresh_box_screens()
+            win.destroy()
+            messagebox.showinfo("تم", f"ظهر صندوق ({self.get_display_label(cat)}) من جديد.", parent=parent or self)
+
+        ctk.CTkButton(win, text="👁 إظهار", font=(UI_FONT, 14, "bold"), width=150, height=38,
+                      command=do_show, **BUTTON_STYLES["primary"]).pack(pady=8)
+
+    def refresh_box_screens(self):
+        for fn in ("refresh_stage_buttons", "refresh_khayas_category_buttons",
+                   "refresh_losses_cards", "refresh_chart_of_accounts"):
+            if hasattr(self, fn):
+                try:
+                    getattr(self, fn)()
+                except Exception as e:
+                    log_cloud_error(f"تعذّر تحديث {fn} بعد تغيير الصناديق", e)
+
+    def box_related_invoices(self, stage_name):
+        """حركات الصندوق نفسه فقط: صرفه وقبضه، وكل ما على حساب مسترجعه، وما على حسابه أو اسمه
+        مما ليس عمليةً لصندوقٍ آخر (2.13). حساب «التلميع» الداخلي (المعروض «التلميع/البف») اسمه
+        «التلميع/البف» — وهو الاسم الذي تُسجَّل به عمليات «بوليش 1» — فكانت تُعدّ عليه وتُحذف معه"""
         madin, qabd, mustarja = self.get_stage_config(stage_name)
         box_account = self.get_box_account_name(stage_name)
-        n = 0
+        own = {t for t in (madin, qabd) if t}
+        others = set()
+        for cat in self.get_all_stage_categories():
+            if cat != stage_name:
+                others.update(t for t in self.get_stage_config(cat)[:2] if t)
+        others -= own
+        names = {n for n in (box_account, stage_name) if n}
+        related = []
         for inv in self.invoices.values():
             t = inv.get("النوع")
             name = inv.get("الاسم")
-            if t in (madin, qabd) or name == mustarja or name == box_account or name == stage_name:
-                n += 1
-        return n
+            if t in own or (mustarja and name == mustarja) or (name in names and t not in others):
+                related.append(inv)
+        return related
+
+    def count_box_transactions(self, stage_name):
+        """عدد الحركات المرتبطة بالصندوق (صرف/قبض/مسترجع/قيود حسابه)"""
+        return len(self.box_related_invoices(stage_name))
+
+    def box_related_summary(self, stage_name):
+        """تفصيل حركات الصندوق بأنواعها — تُعرض في نافذة الحذف ليعرف المستخدم ما الذي سيُحذف"""
+        madin, qabd, mustarja = self.get_stage_config(stage_name)
+        counts = {}
+        for inv in self.box_related_invoices(stage_name):
+            t = inv.get("النوع")
+            if t == madin:
+                key = "صرف"
+            elif t == qabd:
+                key = "قبض"
+            elif inv.get("الاسم") == mustarja:
+                key = "مسترجع"
+            elif t in self.JOURNAL_TYPES:
+                key = "قيود يومية"
+            else:
+                key = str(t or "أخرى")
+            counts[key] = counts.get(key, 0) + 1
+        return "، ".join(f"{k}: {v}" for k, v in counts.items())
 
     def delete_khayas_box_dialog(self):
         """حذف صندوق خياس مضاف، مع كل ما يخصه: حركاته ومسترجعه وحسابه وعمّاله"""
@@ -39055,34 +39435,48 @@ margin-left:4px}
         ctk.CTkLabel(win, text="سيُحذف الصندوق وكل ما يخصه نهائياً", font=(UI_FONT, 12),
                      text_color="#8b8f95").pack(pady=(0, 12))
 
-        combo = ctk.CTkComboBox(win, values=boxes, font=(UI_FONT, 15), justify="right",
+        # القائمة بأسماء العرض نفسها التي في الشاشات (2.13): «التلميع» الداخلي يظهر «التلميع/البف»
+        # و«التلميع/البف» الداخلي يظهر «بوليش 1» — كانت تُعرض بالأسماء الداخلية فيُختار صندوقٌ غير المقصود
+        by_label = {}
+        for b in boxes:
+            label = self.get_display_label(b)
+            by_label[label if label not in by_label else f"{label} ({b})"] = b
+        labels = list(by_label)
+
+        combo = ctk.CTkComboBox(win, values=labels, font=(UI_FONT, 15), justify="right",
                                 width=280, height=40, state="readonly")
-        combo.set(boxes[0])
+        combo.set(labels[0])
         combo.pack(pady=6)
 
         lbl_info = ctk.CTkLabel(win, text="", font=(UI_FONT, 12, "bold"), text_color="#e67e22",
                                 wraplength=400, justify="center")
         lbl_info.pack(pady=10)
 
+        def chosen():
+            return by_label.get(combo.get(), combo.get())
+
         def refresh_info(_=None):
-            box = combo.get()
+            box = chosen()
             n = self.count_box_transactions(box)
             lbl_info.configure(
-                text=f"الحركات المرتبطة بهذا الصندوق: {n}" if n
+                text=f"الحركات المرتبطة بهذا الصندوق: {n}\n({self.box_related_summary(box)})" if n
                 else "لا توجد حركات مرتبطة — الحذف آمن تماماً")
 
         combo.configure(command=refresh_info)
         refresh_info()
 
         def do_delete():
-            box = combo.get()
+            box = chosen()
             n = self.count_box_transactions(box)
             if not messagebox.askyesno(
                     "تأكيد الحذف النهائي",
-                    f"سيتم حذف صندوق ({box}) نهائياً، ومعه:\n\n"
+                    f"سيتم حذف صندوق ({self.get_display_label(box)}) نهائياً، ومعه:\n\n"
                     f"• {n} حركة مسجّلة (صرف/قبض/مسترجع/قيود)\n"
                     f"• حساب المسترجع الخاص به\n"
-                    f"• شاشته في مراحل التصنيع وصناديق الخياس وشاشة الخسائر\n\n"
+                    f"• شاشته في مراحل التصنيع وصناديق الخياس وشاشة الخسائر"
+                    + ("\n\n(صندوقٌ أساسي في النظام: يُخفى من الشاشات، ويمكن إظهاره فارغاً متى شئت)"
+                       if box not in self.categories.get("أقسام_خياس_إضافية", []) else "")
+                    + "\n\n"
                     "لا يمكن التراجع عن هذه العملية. هل أنت متأكد؟", parent=win):
                 return
 
@@ -39099,21 +39493,25 @@ margin-left:4px}
 
         ctk.CTkButton(win, text="🗑️ حذف نهائياً", font=(UI_FONT, 15, "bold"), fg_color="#8b0000",
                       hover_color="#a52a2a", width=180, height=42, command=do_delete).pack(pady=8)
-        ctk.CTkButton(win, text="إلغاء", font=(UI_FONT, 13), fg_color="#555555",
-                      hover_color="#333333", width=120, height=34, command=win.destroy).pack()
+        row = ctk.CTkFrame(win, fg_color="transparent")
+        row.pack()
+        ctk.CTkButton(row, text="إلغاء", font=(UI_FONT, 13), fg_color="#555555",
+                      hover_color="#333333", width=120, height=34, command=win.destroy).pack(side="right", padx=4)
+        if any(self.box_hidden(c) for c in self.get_all_stage_categories()):
+            ctk.CTkButton(row, text="👁 إظهار صندوق مخفي", font=(UI_FONT, 13), width=150, height=34,
+                          command=lambda: (win.destroy(), self.show_hidden_box_dialog()),
+                          **BUTTON_STYLES["secondary"]).pack(side="right", padx=4)
 
     def perform_khayas_box_deletion(self, stage_name):
         """التنفيذ الفعلي للحذف: الحركات ثم الحسابات ثم إعادة بناء الشاشات"""
-        madin, qabd, mustarja = self.get_stage_config(stage_name)
-        box_account = self.get_box_account_name(stage_name)
-        related = [inv for inv in self.invoices.values()
-                   if inv.get("النوع") in (madin, qabd)
-                   or inv.get("الاسم") in (mustarja, box_account, stage_name)]
+        related = self.box_related_invoices(stage_name)
         # حركة له في فترة مقفلة: لا يُحذف شيء (كان سيُحذف بعضه ويبقى بعضه)
         if self.period_lock_blocked({self.inv_period(inv) for inv in related}):
             return False
         # خطوة تراجع واحدة تضمّ الحركات والعمّال والقسم معاً
-        step = self.push_undo(f"حذف صندوق ({stage_name})")
+        label = self.get_display_label(stage_name)
+        base = stage_name not in self.categories.get("أقسام_خياس_إضافية", [])
+        step = self.push_undo(f"حذف صندوق ({label})")
         if step is not None and stage_name in self.categories:
             step["cats"].append(stage_name)
 
@@ -39128,7 +39526,22 @@ margin-left:4px}
         for worker in list(self.categories.get(stage_name, [])):
             # هنا الحذف الكامل مقصود: المستخدم أكّد على عدد حركات الصندوق
             self.delete_worker_from_db(worker, stage_name, keep_transactions=False)
-        self.categories.pop(stage_name, None)
+        if base:
+            # قسمٌ أساسي مبنيّ في النظام: مفتاحه يبقى (شاشاته تقرؤه) والصندوق يُخفى من أزرار الشاشات (2.13)
+            self.categories[stage_name] = []
+            self.set_box_hidden(stage_name, True, step)
+            if getattr(self, "current_op_stage", None) == stage_name and hasattr(self, "switch_op_stage"):
+                try:
+                    self.switch_op_stage("الكاستنج")
+                except Exception:
+                    pass
+            if getattr(self, "current_view_cat", None) == stage_name and hasattr(self, "switch_category_view"):
+                try:
+                    self.switch_category_view("المصنعين")
+                except Exception:
+                    pass
+        else:
+            self.categories.pop(stage_name, None)
 
         # ٣) حذف القسم نفسه
         if stage_name in self.categories.get("أقسام_خياس_إضافية", []):
@@ -39156,7 +39569,10 @@ margin-left:4px}
         self.update_period_selector()
         self.recalculate_all()
 
-        msg = f"تم حذف صندوق ({stage_name}) وكل ما يخصه."
+        msg = f"تم حذف صندوق ({label}) وكل ما يخصه."
+        if base:
+            msg += ("\n\nهو صندوقٌ أساسي في النظام فأُخفي من الشاشات — ويعود فارغاً من "
+                    "«حذف صندوق خياس ← إظهار صندوق مخفي»، أو تلقائياً إن سُجّلت عليه حركة.")
         if fixed_back:
             msg += f"\n\n({stage_name}) صندوقٌ ثابت في النظام — أُعيد فارغاً."
         if blocked:

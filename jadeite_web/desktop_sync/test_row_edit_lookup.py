@@ -7,7 +7,7 @@ tree = ast.parse(src)
 cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "GoldSystemApp")
 # البحث وكل ما يعتمد عليه (توحيد رقم التشغيل، الفهرس، الفترة) من البرنامج نفسه
 NEEDED = ("_SET_DIGITS", "ASSEMBLER_KHAYAS_STATUSES", "normalize_set_number", "get_assembler_khayas_for_set",
-          "get_assembler_khayas_details", "assembler_khayas_index", "allowance_rate_history", "allowance_rates", "inv_period", "inv_in_period")
+          "get_assembler_khayas_details", "assembler_khayas_index", "allowance_rate_history", "allowance_worker_history", "allowance_worker_entry", "allowance_rates", "inv_period", "inv_in_period")
 chunks = []
 for x in cls.body:
     name = x.name if isinstance(x, ast.FunctionDef) else (

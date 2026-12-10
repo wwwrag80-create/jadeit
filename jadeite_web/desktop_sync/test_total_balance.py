@@ -9,7 +9,7 @@ WANT = ["get_box_recovery_name", "get_box_recovered_total", "invoices_by_name", 
         "get_all_stage_categories", "get_stage_config", "get_box_account_name", "get_display_label", "get_account_label", "sale_note_of",
         "sale_key_of", "sale_kind_inferred",
         "get_gold_at_section", "get_section_excess_loss", "get_current_unclosed_khayas",
-        "get_box_closed_total", "calculate_single_ledger", "allowance_rate_history", "allowance_rates", "get_actual_section_khayas", "get_section_khayas_split"]
+        "get_box_closed_total", "calculate_single_ledger", "allowance_rate_history", "allowance_worker_history", "allowance_worker_entry", "allowance_rates", "get_actual_section_khayas", "get_section_khayas_split"]
 chunks = []
 for m in cls.body:
     if isinstance(m, ast.FunctionDef) and m.name in WANT:

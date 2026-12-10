@@ -226,7 +226,7 @@ SALE_TYPES = ("مبيعات ذهب", "مبيعات فصوص وأحجار", "قي
 WORKER_TYPES = ("صرف ذهب", "قبض ذهب", "الليز", "البوليش", "المفنش ٨ بالالف", "المفنش ٤ بالالف",
                 "السلك الراجع", "العيار بعد الفحص", "خياس الاله/المكائن")
 I = build(["inv_period", "inv_in_period", "mark_backup_dirty", "invoices_by_period", "period_invoices",
-           "invoices_by_name", "invoices_by_name_period", "calculate_single_ledger", "allowance_rate_history", "allowance_rates", "worker_rows_raji",
+           "invoices_by_name", "invoices_by_name_period", "calculate_single_ledger", "allowance_rate_history", "allowance_worker_history", "allowance_worker_entry", "allowance_rates", "worker_rows_raji",
            "get_recorded_periods", "get_supplier_totals", "get_set_khayas_breakdown", "get_sets_gems_stones",
            "get_treasury_type_sets", "treasury_bucket", "get_workers_khayas", "treasury_period_components",
            "get_actual_section_khayas", "get_treasury_ledger"])
