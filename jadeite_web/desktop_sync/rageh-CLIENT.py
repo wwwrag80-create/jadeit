@@ -33504,13 +33504,16 @@ margin-left:4px}
     SB_STAGE_MOVES_MAX = 12                  # عمليات كل شريط المعروضة (الأحدث آخراً) — والباقي يُذكر عدده
     POLISH_MOVE_TYPES = {"صرف تلميع بف": "قبل البوليش (صرف)", "قبض تلميع بف": "بعد البوليش (قبض)"}
 
-    def set_worker_groups(self, cat, set_number):
-        """صفوف عمال القسم (المصنعين/المركبين) التي لرقم التشغيل — كما يجمعها كشفهم: (العامل، الفترة، الصف)، ورقم
-        الصف أول رقم تشغيل في حركاته؛ وحركةٌ برقمها بلا صف صفٌّ وحدها. [{name, period, row, moves}] بترتيب الفترات"""
-        key = self.normalize_set_number(set_number)
+    def set_worker_index(self, cat):
+        """(2.12) صفوف عمال القسم مفهرسةً برقم التشغيل: {الرقم: [صفوفه]} — تُبنى مرةً لكل تغييرٍ في البيانات
+        (كانت كل الحركات تُمسح عند كل فتحٍ للقالب ولكل رقم: بطءٌ يكبر مع البيانات)"""
         workers = set(self.categories.get(cat, []))
-        if not key or not workers:
-            return []
+        sig = (id(self.invoices), len(self.invoices), getattr(self, "invoice_counter", 0),
+               getattr(self, "_inv_version", 0), getattr(self, "_inv_edits", 0), tuple(sorted(workers)))
+        cache = self.__dict__.setdefault("_set_worker_idx", {})
+        hit = cache.get(cat)
+        if hit and hit[0] == sig:
+            return hit[1]
         moves = sorted((inv for inv in self.invoices.values()
                         if inv.get("settled_status") in self.ASSEMBLER_KHAYAS_STATUSES and inv.get("الاسم") in workers),
                        key=lambda x: (str(x.get("التاريخ", "")), x.get("رقم الفاتورة", 0) or 0))
@@ -33526,8 +33529,23 @@ margin-left:4px}
             if sn:
                 g["sets"].add(sn)
             g["moves"].append(inv)
-        # (2.02) الصف الذي في أيٍّ من حركاته هذا الرقم (لا أول حركةٍ وحدها): العامل الذي اشتغل عليه يظهر دائماً
-        return sorted((g for g in groups.values() if key in g["sets"]), key=lambda g: (g["period"], g["name"], g["row"]))
+        idx = {}
+        for g in groups.values():
+            for sn in g["sets"]:
+                idx.setdefault(sn, []).append(g)
+        for lst in idx.values():
+            lst.sort(key=lambda g: (g["period"], g["name"], g["row"]))
+        cache[cat] = (sig, idx)
+        return idx
+
+    def set_worker_groups(self, cat, set_number):
+        """صفوف عمال القسم (المصنعين/المركبين) التي لرقم التشغيل — كما يجمعها كشفهم: (العامل، الفترة، الصف)، ورقم
+        الصف أول رقم تشغيل في حركاته؛ وحركةٌ برقمها بلا صف صفٌّ وحدها. [{name, period, row, moves}] بترتيب الفترات.
+        (2.02) الصف الذي في أيٍّ من حركاته هذا الرقم (لا أول حركةٍ وحدها): العامل الذي اشتغل عليه يظهر دائماً"""
+        key = self.normalize_set_number(set_number)
+        if not key or not self.categories.get(cat):
+            return []
+        return [dict(g) for g in self.set_worker_index(cat).get(key, ())]      # نسخٌ: لا يُغيَّر المفهرس
 
     def set_manufacturer_names(self, set_number):
         """(2.02) المصنّعون الذين اشتغلوا على رقم التشغيل (من كشف المصنعين) — نصاً «أ، ب» أو «»"""

@@ -83,7 +83,7 @@ MEMBERS = ("_SET_DIGITS", "ASSEMBLER_KHAYAS_STATUSES", "SALE_TYPES", "POLISH_BEF
            "ASSEMBLED", "PARTS", "READY_SETS", "SB_PART_FIELDS", "SB_KIND_FIELDS", "TREASURY_KINDS", "invoices_by_period",
            "treasury_kind_of", "treasury_kind_breakdown", "sub_balance_lines", "POLISH1_SADAYA",
            "treasury_set_context", "sb_kind_mark", "sb_split_exit", "treasury_kind_moves", "sb_set_kind_mark",
-           "sb_p2_after_split", "ROW_EDIT_FIELDS", "POLISH_MOVE_TYPES", "set_worker_groups", "set_stage_history", "worker_row_remaining", "worker_rows_raji", "set_manufacturer_names", "pct_text", "SALE_KIND_DERIVED",
+           "sb_p2_after_split", "ROW_EDIT_FIELDS", "POLISH_MOVE_TYPES", "set_worker_groups", "set_worker_index", "set_stage_history", "worker_row_remaining", "worker_rows_raji", "set_manufacturer_names", "pct_text", "SALE_KIND_DERIVED",
            "sale_kind_derived", "current_sale_kind",
            "get_operation_datetime",
            "SB_DISMISSED_KEY", "sb_dismissed", "sb_set_dismissed", "_sb_undo_setting")

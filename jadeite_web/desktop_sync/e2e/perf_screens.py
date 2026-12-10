@@ -161,7 +161,8 @@ for name in slow + ["__home__"]:
         pr.enable(); app.navigate_to_screen(name); app.update_idletasks(); app.update(); pr.disable()
         app.show_home_screen(); app.update()
     s = _io.StringIO(); pstats.Stats(pr, stream=s).sort_stats("cumulative").print_stats(28)
-    open(os.path.join(OUT, f"prof_{name.replace('/', '_')}.txt"), "w").write(s.getvalue())
+    open(os.path.join(OUT, f"prof_{name.replace('/', '_')}.txt"), "w", encoding="utf-8").write(s.getvalue())
+    print(f"PROFILE {name}:\n" + "\n".join(s.getvalue().splitlines()[8:22]), flush=True)
 import json as _json
 _json.dump(res, open(os.path.join(OUT, "screens.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 print("PHASE OK", flush=True)
