@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.11.0"
+APP_VERSION = "2.12.0"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -3549,6 +3549,109 @@ def save_ui_pref(key, value):
             json.dump(prefs, f, ensure_ascii=False)
     except Exception as e:
         log_cloud_error("تعذّر حفظ تفضيلات الواجهة", e)
+
+
+# ── (2.12) النسخ التلقائي للفلاشة: إن تعطّل جهاز المصنع فكل بياناته على الفلاشة، وتُستعاد على جهازٍ آخر بضغطة ──
+#   الفلاشة تُختار مرة؛ في مجلدها «Factory-Backups» علامةٌ برقمٍ عشوائي تُعرف بها ولو تغيّر حرفها (E: ← F:).
+#   كل تغييرٍ في البيانات يُنسخ إليها ما دامت موصولة (بواجهة sqlite للنسخ: سليمةٌ ولو أثناء العمل، ثم فحص سلامتها)،
+#   ملفٌّ لكل يوم يُحدَّث خلاله وآخر 30 يوماً، ومع كل ملفٍ وصفه (الحساب والوقت وعدد الحركات) للاستعادة.
+USB_BACKUP_PREF = "usb_backup_v1"
+USB_FOLDER = "Factory-Backups"
+USB_MARKER = ".factory_backup_target"
+USB_KEEP_DAYS = 30
+
+
+def usb_drive_roots():
+    """جذور الأقراص الموصولة الآن (ويندوز) — والأنظمة الأخرى بالمسار المحفوظ وحده"""
+    if os.name != "nt":
+        return []
+    try:
+        import ctypes
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        return [f"{chr(65 + i)}:\\" for i in range(26) if mask >> i & 1 and i >= 2]   # لا A: ولا B:
+    except Exception:
+        return [f"{c}:\\" for c in "CDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.exists(f"{c}:\\")]
+
+
+def usb_split_root(path, roots=None):
+    """(الجذر، المسار داخله): E:\\a\\b ← (E:\\، a\\b) — الجذر من الأقراص الموصولة، وإلا حرف القرص نفسه"""
+    path = os.path.abspath(path)
+    for root in (usb_drive_roots() if roots is None else roots):
+        base = os.path.abspath(root).rstrip("\\/") + os.sep
+        if os.path.normcase(path + os.sep).startswith(os.path.normcase(base)):
+            return root, os.path.relpath(path, base)
+    drive, rest = os.path.splitdrive(path)
+    return (drive + os.sep if drive else os.sep), rest.lstrip("\\/")
+
+
+def usb_read_marker(folder):
+    try:
+        with open(os.path.join(folder, USB_MARKER), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def usb_find_target(pref, roots=None):
+    """مجلد النسخ على الفلاشة المختارة إن كانت موصولة (بعلامتها، ولو تغيّر حرفها) — أو None"""
+    if not pref or not pref.get("id"):
+        return None
+    cands = [pref.get("path")]
+    rel = str(pref.get("rel") or "")
+    for root in (usb_drive_roots() if roots is None else roots):
+        cands.append(os.path.join(root, rel))
+    seen = set()
+    for c in cands:
+        if not c or c in seen:
+            continue
+        seen.add(c)
+        m = usb_read_marker(c)
+        if m and m.get("id") == pref["id"]:
+            return c
+    return None
+
+
+def usb_scan_backups(client_id=None, roots=None, extra=()):
+    """كل نسخ الفلاشات الموصولة («Factory-Backups» في جذر القرص أو داخل مجلدٍ واحد منه) — لجهازٍ جديد يبحث عن بياناته:
+    [(المسار، الوصف)] الأحدث أولاً، ولحسابه وحده إن أُعطي"""
+    folders = list(extra)
+    for root in (usb_drive_roots() if roots is None else roots):
+        folders.append(os.path.join(root, USB_FOLDER))
+        try:
+            for name in os.listdir(root)[:200]:
+                folders.append(os.path.join(root, name, USB_FOLDER))
+        except OSError:
+            pass
+    out, seen = [], set()
+    for folder in folders:
+        if folder in seen or not usb_read_marker(folder):
+            continue
+        seen.add(folder)
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for n in names:
+            if not n.endswith(".db"):
+                continue
+            path = os.path.join(folder, n)
+            meta = usb_backup_meta(path)
+            if client_id and meta.get("client_id") and meta.get("client_id") != client_id:
+                continue
+            out.append((path, meta))
+    out.sort(key=lambda x: str(x[1].get("time") or ""), reverse=True)
+    return out
+
+
+def usb_backup_meta(path):
+    """وصف النسخة (ملف ‎.json بجانبها): الحساب والوقت والإصدار وعدد الحركات — {} إن غاب"""
+    try:
+        with open(os.path.splitext(path)[0] + ".json", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 try:
@@ -7271,7 +7374,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     # ═══ برنامج المدير: حساب العميل للعرض فقط ═══
     # الإجراءات التي تغيّر البيانات: تُستبدل في وضع العرض برسالة «للعرض فقط» قبل أن تبدأ
     VIEW_ONLY_ACTIONS = (
-        "open_allowance_rates",
+        "open_allowance_rates", "open_usb_backup_window",
         "submit_generic_stage_op", "submit_casting_op", "submit_casting_loss_op", "submit_casting_recovery_op",
         "submit_polish_op", "submit_polish_buff_op", "submit_unified_op", "submit_inbound", "submit_journal_entry",
         "commit_sale_invoice", "suspend_sale_invoice", "stage_sale_row", "set_opening_balance",
@@ -7851,6 +7954,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         except Exception:
             pass
         try:
+            self.usb_backup_now_blocking()  # (2.12) آخر تغييرٍ إلى الفلاشة إن كانت موصولة
+        except Exception:
+            pass
+        try:
             if (self.__dict__.get("_live") or {}).get("server") is not None:
                 self.live_report_state("البرنامج مغلق على جهاز المصنع")
             self.stop_live_view(user=False)   # الخادم والوسيط لا يبقيان بعد الإغلاق (والرابط الثابت يعود مع البرنامج)
@@ -7936,9 +8043,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         """
         backups = self.list_local_backups()
         if not backups:
-            messagebox.showinfo(
-                "لا توجد نسخ",
-                f"لم يُعثر على نسخ احتياطية في:\n{self.backup_dir}")
+            # (2.12) جهازٌ جديد بلا نسخ عليه: الاستعادة من الفلاشة أو أي ملف
+            if messagebox.askyesno("لا توجد نسخ على هذا الجهاز",
+                                   "لا نسخ احتياطية على هذا الجهاز.\n\nاستعادة من الفلاشة أو من ملف نسخة؟"):
+                self.restore_from_file_dialog()
             return
 
         win = ctk.CTkToplevel(self)
@@ -8012,6 +8120,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         ctk.CTkButton(btns, text="📂 فتح مجلد النسخ", font=(UI_FONT, 13),
                       fg_color="#555555", hover_color="#333333", width=160, height=44,
                       command=lambda: self.open_folder(self.backup_dir)).pack(side="left", padx=6)
+        ctk.CTkButton(btns, text="💾 من الفلاشة أو ملف", font=(UI_FONT, 13, "bold"), width=170, height=44,
+                      command=lambda: (win.destroy(), self.restore_from_file_dialog()),
+                      **BUTTON_STYLES["secondary"]).pack(side="left", padx=6)
         ctk.CTkButton(btns, text="إغلاق", font=(UI_FONT, 13), fg_color="#555555",
                       hover_color="#333333", width=120, height=44,
                       command=win.destroy).pack(side="left", padx=6)
@@ -8132,6 +8243,341 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             self.after(600, lambda: messagebox.showwarning("استرجاع قاعدة البيانات", msg))
         except Exception:
             pass
+
+    # ══ (2.12) النسخ التلقائي للفلاشة ══
+    USB_TICK_MS = 60 * 1000
+
+    def usb_enabled(self):
+        return not IS_ADMIN_BUILD and not getattr(self, "view_only", False) and bool(getattr(self, "db_path", None))
+
+    def usb_pref(self):
+        pref = load_ui_prefs().get(USB_BACKUP_PREF)
+        return pref if isinstance(pref, dict) and pref.get("id") else None
+
+    def usb_account_label(self):
+        return re.sub(r'[\\/:*?"<>|\s]+', "_", str(getattr(self, "client_name", "") or "نسخة")).strip("_") or "نسخة"
+
+    def usb_set_target(self, chosen):
+        """يجعل مجلداً على الفلاشة مكان النسخ: «Factory-Backups» فيه وعلامته ← (نجح؟، المسار أو السبب)"""
+        folder = chosen if os.path.basename(os.path.normpath(chosen)) == USB_FOLDER else os.path.join(chosen, USB_FOLDER)
+        try:
+            os.makedirs(folder, exist_ok=True)
+            marker = usb_read_marker(folder)
+            if not marker:
+                marker = {"id": os.urandom(12).hex(), "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
+                with open(os.path.join(folder, USB_MARKER), "w", encoding="utf-8") as f:
+                    json.dump(marker, f)
+        except OSError as e:
+            return False, f"تعذّر الكتابة على الفلاشة ({e}) — تأكد أنها موصولة وغير محميّة من الكتابة"
+        _root, rel = usb_split_root(folder)
+        save_ui_pref(USB_BACKUP_PREF, {"id": marker["id"], "rel": rel, "path": os.path.abspath(folder)})
+        self._usb_sig = None                    # تُنسخ فوراً
+        return True, folder
+
+    def usb_data_sig(self):
+        """بصمة تغيّر البيانات: وقت آخر كتابة في القاعدة وملف WAL معها"""
+        out = []
+        for path in (self.db_path, self.db_path + "-wal"):
+            try:
+                st = os.stat(path)
+                out.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append(None)
+        return tuple(out)
+
+    def usb_backup_to(self, folder, now=None):
+        """نسخةٌ كاملة سليمة إلى مجلد الفلاشة: ملف اليوم (يُحدَّث خلاله) ووصفه، وتُحذف ما فوق 30 يوماً ← (نجح؟، المسار أو السبب)"""
+        now = now or datetime.datetime.now()
+        label = self.usb_account_label()
+        path = os.path.join(folder, f"{label}_{now:%Y-%m-%d}.db")
+        tmp = path + ".partial"
+        try:
+            src, dst = sqlite3.connect(self.db_path), sqlite3.connect(tmp)
+            try:
+                src.backup(dst)
+                dst.execute("PRAGMA journal_mode=DELETE")
+                healthy = dst.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+                rows = dst.execute("SELECT COUNT(*) FROM invoices").fetchone()[0]
+            finally:
+                dst.close()
+                src.close()
+            if not healthy:
+                os.remove(tmp)
+                return False, "النسخة لم تكتمل سليمة — تُعاد في الدورة التالية"
+            replace_db_file(tmp, path)
+            meta = {"account": str(getattr(self, "client_name", "") or ""), "client_id": str(self.client_id or ""),
+                    "time": now.strftime("%Y-%m-%d %H:%M:%S"), "version": APP_VERSION, "rows": rows,
+                    "size": os.path.getsize(path)}
+            with open(os.path.splitext(path)[0] + ".json", "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False)
+            mine = sorted(n for n in os.listdir(folder) if n.startswith(label + "_") and n.endswith(".db"))
+            for old in mine[:-USB_KEEP_DAYS]:
+                for ext in (".db", ".json"):
+                    try:
+                        os.remove(os.path.join(folder, os.path.splitext(old)[0] + ext))
+                    except OSError:
+                        pass
+            return True, path
+        except (OSError, sqlite3.Error) as e:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return False, f"تعذّر النسخ للفلاشة ({e})"
+
+    def usb_tick(self, reschedule=True):
+        """كل دقيقة (في الخلفية: لا تجميد): الفلاشة موصولة وتغيّرت البيانات منذ آخر نسخة ← تُنسخ"""
+        if reschedule:
+            try:
+                self.after(self.USB_TICK_MS, self.usb_tick)
+            except Exception:
+                pass
+        pref = self.usb_pref()
+        if not pref or not self.usb_enabled() or getattr(self, "_usb_busy", False):
+            self.usb_show_status()
+            return
+        self._usb_busy = True
+        sig = self.usb_data_sig()
+        res = {}
+
+        def work():
+            try:
+                folder = usb_find_target(pref)
+                res["folder"] = folder
+                if folder and sig != self.__dict__.get("_usb_sig"):
+                    res["ok"], res["msg"] = self.usb_backup_to(folder)
+            except Exception as e:
+                res["ok"], res["msg"] = False, str(e)
+
+        th = threading.Thread(target=work, name="JadeiteUsbBackup", daemon=True)
+        th.start()
+
+        def done():
+            if th.is_alive():
+                self.after(300, done)
+                return
+            self._usb_busy = False
+            self._usb_found = bool(res.get("folder"))
+            if res.get("ok"):
+                self._usb_sig = sig
+                self._usb_last = (datetime.datetime.now(), res["msg"])
+                prefs = dict(pref, last=datetime.datetime.now().strftime("%Y-%m-%d %H:%M"))
+                save_ui_pref(USB_BACKUP_PREF, prefs)
+            elif res.get("msg"):
+                log_cloud_error("النسخ للفلاشة", res["msg"])
+            self.usb_show_status()
+        try:
+            self.after(300, done)
+        except Exception:
+            pass
+
+    def usb_backup_now_blocking(self):
+        """عند إغلاق البرنامج: آخر نسخةٍ للفلاشة إن كانت موصولة وتغيّر شيء (ثوانٍ)"""
+        pref = self.usb_pref()
+        if not pref or not self.usb_enabled() or self.usb_data_sig() == self.__dict__.get("_usb_sig"):
+            return None
+        folder = usb_find_target(pref)
+        return self.usb_backup_to(folder) if folder else None
+
+    def usb_status_text(self):
+        pref = self.usb_pref()
+        if not pref:
+            return "", ""
+        last = pref.get("last") or ""
+        if self.__dict__.get("_usb_found"):
+            return f"💾 الفلاشة ✔ {last[11:16] if last[:10] == datetime.date.today().isoformat() else last}", "#9FE6B8"
+        if self.__dict__.get("_usb_found") is None:
+            return "💾 الفلاشة…", "#C9D6E8"
+        return f"💾 الفلاشة غير موصولة — آخر نسخة {last or 'لا شيء'}", "#F5C26B"
+
+    def usb_show_status(self):
+        lbl = getattr(self, "lbl_usb", None)
+        if lbl is None:
+            return
+        text, color = self.usb_status_text()
+        try:
+            if text:
+                lbl.configure(text=text, text_color=color)
+                if not lbl.winfo_ismapped():
+                    lbl.pack(side="left", padx=(6, 8))
+            else:
+                lbl.pack_forget()
+        except Exception:
+            pass
+
+    def build_usb_indicator(self):
+        """مؤشر الفلاشة في الشريط السفلي (يظهر بعد اختيارها) — والضغط عليه يفتح نافذتها"""
+        bar = getattr(self, "gold_bar", None)
+        if bar is None or not self.usb_enabled():
+            return
+        self.lbl_usb = ctk.CTkLabel(bar, text="", cursor="hand2", font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
+                                    text_color="#C9D6E8")
+        self.lbl_usb.bind("<Button-1>", lambda e: self.open_usb_backup_window())
+        HoverTip(self.lbl_usb, "النسخ التلقائي للفلاشة: كل تغييرٍ يُنسخ إليها ما دامت موصولة — اضغط للإعداد أو الاستعادة")
+        self._usb_found = None
+        self.usb_show_status()
+        self.after(5000, self.usb_tick)
+        self.after(4000, self.offer_usb_restore_if_new)     # جهازٌ جديد وفلاشةٌ عليها بياناته ← استعادتها
+
+    def open_usb_backup_window(self):
+        """«💾 النسخ التلقائي للفلاشة»: اختيارها، والنسخ الآن، والاستعادة منها"""
+        win = ctk.CTkToplevel(self)
+        win.title("النسخ التلقائي للفلاشة")
+        self.fit_dialog_to_screen(win, 560, 430)
+        win.transient(self)
+        win.grab_set()
+        ctk.CTkLabel(win, text="💾 النسخ التلقائي للفلاشة", font=(UI_FONT, 19, "bold"), text_color=UI_TITLE).pack(pady=(16, 4))
+        ctk.CTkLabel(win, text="ما دامت الفلاشة موصولة يُنسخ إليها كل تغييرٍ وحده (نسخةٌ لكل يوم وآخر 30 يوماً).\n"
+                               "إن تعطّل الجهاز: ثبّت البرنامج على جهازٍ آخر، ادخل بحسابك، وصِل الفلاشة ← استعادة.",
+                     font=(UI_FONT, 12), text_color=UI["muted"], justify="center").pack(pady=(0, 10))
+        lbl = ctk.CTkLabel(win, text="", font=(UI_FONT, 13, "bold"), wraplength=500, justify="center")
+        lbl.pack(pady=6)
+
+        def refresh():
+            pref = self.usb_pref()
+            folder = usb_find_target(pref) if pref else None
+            if not pref:
+                lbl.configure(text="لم تُختر فلاشة بعد", text_color=UI["muted"])
+            elif folder:
+                n = len([x for x in os.listdir(folder) if x.endswith(".db")])
+                lbl.configure(text=f"✔ موصولة: {folder}\nآخر نسخة: {pref.get('last') or '—'} · النسخ عليها: {n}",
+                              text_color=UI["success"])
+            else:
+                lbl.configure(text=f"الفلاشة المختارة غير موصولة الآن — آخر نسخة: {pref.get('last') or '—'}",
+                              text_color=UI["danger"])
+
+        def choose():
+            path = filedialog.askdirectory(parent=win, title="اختر الفلاشة (أو مجلداً عليها)")
+            if not path:
+                return
+            ok_, msg = self.usb_set_target(path)
+            if not ok_:
+                messagebox.showerror("الفلاشة", msg, parent=win)
+                return
+            self.usb_tick(reschedule=False)
+            win.after(1500, refresh)
+
+        def now():
+            pref = self.usb_pref()
+            folder = usb_find_target(pref) if pref else None
+            if not folder:
+                messagebox.showwarning("الفلاشة", "صِل الفلاشة المختارة أولاً (أو اختر فلاشة).", parent=win)
+                return
+            ok_, msg = self.usb_backup_to(folder)
+            if ok_:
+                self._usb_sig, self._usb_found = self.usb_data_sig(), True
+                save_ui_pref(USB_BACKUP_PREF, dict(pref, last=datetime.datetime.now().strftime("%Y-%m-%d %H:%M")))
+                self.usb_show_status()
+            (messagebox.showinfo if ok_ else messagebox.showerror)("الفلاشة", f"✅ نُسخت كل البيانات إلى:\n{msg}"
+                                                                   if ok_ else msg, parent=win)
+            refresh()
+
+        def stop():
+            if messagebox.askyesno("الفلاشة", "إيقاف النسخ التلقائي للفلاشة؟ (النسخ الموجودة عليها تبقى)", parent=win):
+                save_ui_pref(USB_BACKUP_PREF, None)
+                self.usb_show_status()
+                refresh()
+
+        row = ctk.CTkFrame(win, fg_color="transparent")
+        row.pack(pady=8)
+        ctk.CTkButton(row, text="📀 اختيار الفلاشة", width=150, height=40, font=(UI_FONT, 14, "bold"), command=choose,
+                      **BUTTON_STYLES["primary"]).pack(side="right", padx=5)
+        ctk.CTkButton(row, text="💾 نسخ الآن", width=120, height=40, font=(UI_FONT, 14, "bold"), command=now,
+                      **BUTTON_STYLES["secondary"]).pack(side="right", padx=5)
+        ctk.CTkButton(row, text="⛔ إيقاف", width=90, height=40, font=(UI_FONT, 13, "bold"), command=stop,
+                      **BUTTON_STYLES["secondary"]).pack(side="right", padx=5)
+        ctk.CTkButton(win, text="↩️ استعادة من الفلاشة أو ملف", width=260, height=44, font=(UI_FONT, 15, "bold"),
+                      command=lambda: (win.destroy(), self.restore_from_file_dialog()),
+                      **BUTTON_STYLES["primary"]).pack(pady=(14, 6))
+        ctk.CTkButton(win, text="إغلاق", width=110, height=36, font=(UI_FONT, 13), command=win.destroy,
+                      **BUTTON_STYLES["secondary"]).pack(pady=(4, 12))
+        refresh()
+        return win
+
+    def restore_file_summary(self, path):
+        """وصف ملف نسخة قبل استعادته: (صالح؟، نص الوصف، الوصف المحفوظ معه)"""
+        meta = usb_backup_meta(path)
+        info = self.describe_backup(path) or {}
+        try:
+            probe = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                if probe.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                    return False, "الملف تالف — اختر نسخةً أخرى.", meta
+                probe.execute("SELECT COUNT(*) FROM invoices").fetchone()
+            finally:
+                probe.close()
+        except sqlite3.Error:
+            return False, "هذا الملف ليس نسخة بيانات البرنامج.", meta
+        lines = [f"النسخة: {meta.get('time') or info.get('when', '')}",
+                 f"عدد الحركات: {info.get('rows', meta.get('rows', '?'))} · الفترات: {info.get('periods', '?')}"]
+        if meta.get("account"):
+            lines.insert(0, f"الحساب: {meta['account']}")
+        return True, "\n".join(lines), meta
+
+    def restore_from_file_dialog(self, path=None, parent=None):
+        """(2.12) استعادة من الفلاشة أو أي ملف نسخة: يعرض وصفها ويحذّر إن كانت لحسابٍ آخر، ثم الاستعادة المعتادة"""
+        if getattr(self, "view_only", False):
+            self.view_only_blocked()
+            return False
+        if not path:
+            found = usb_scan_backups(self.client_id or None)
+            start = os.path.dirname(found[0][0]) if found else None
+            path = filedialog.askopenfilename(parent=parent or self, title="اختر ملف النسخة (من الفلاشة غالباً)",
+                                              initialdir=start or None,
+                                              filetypes=[("نسخة بيانات البرنامج", "*.db"), ("كل الملفات", "*.*")])
+            if not path:
+                return False
+        ok_, text, meta = self.restore_file_summary(path)
+        if not ok_:
+            messagebox.showerror("الاستعادة", text, parent=parent or self)
+            return False
+        other = meta.get("client_id") and self.client_id and meta["client_id"] != str(self.client_id)
+        warn = (f"\n\n⚠️ هذه النسخة لحسابٍ آخر ({meta.get('account') or meta['client_id']}) — بياناتها ستحلّ محلّ بيانات "
+                f"هذا الحساب ({getattr(self, 'client_name', '')})." if other else "")
+        if not messagebox.askyesno("استعادة البيانات", f"{text}{warn}\n\nتُحفظ نسخة من وضعك الحالي أولاً، ثم تُستعاد هذه "
+                                                       "النسخة كاملةً ويُعاد فتح البرنامج.\nهل تريد المتابعة؟",
+                                   parent=parent or self, default=messagebox.NO if other else messagebox.YES):
+            return False
+        ok_, msg = self.restore_from_backup(path)
+        if not ok_:
+            messagebox.showerror("تعذّرت الاستعادة", msg, parent=parent or self)
+            return False
+        self._usb_sig = None
+        messagebox.showinfo("تمت الاستعادة", "✅ تمت استعادة بياناتك كاملة — يُعاد فتح البرنامج الآن.", parent=parent or self)
+        try:
+            self._relaunch()
+        except Exception:
+            self.destroy()
+        return True
+
+    def offer_usb_restore_if_new(self):
+        """(2.12) جهازٌ جديد (لا حركات) وفلاشةٌ موصولة عليها نسخ هذا الحساب ← عرض استعادتها"""
+        if not self.usb_enabled() or any(True for _ in self.invoices):
+            return
+        res = {}
+
+        def work():
+            try:
+                res["found"] = usb_scan_backups(self.client_id or None)
+            except Exception:
+                res["found"] = []
+
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+
+        def done():
+            if th.is_alive():
+                self.after(300, done)
+                return
+            found = [f for f in res.get("found") or () if f[1].get("client_id") == str(self.client_id or "")]
+            if not found or any(True for _ in self.invoices):
+                return
+            path, meta = found[0]
+            if messagebox.askyesno("وُجدت بياناتك على الفلاشة",
+                                   f"هذا الجهاز بلا بيانات، ووُجدت على الفلاشة نسخةٌ لحسابك:\n{meta.get('time', '')} · "
+                                   f"{meta.get('rows', '?')} حركة\n\nاستعادتها الآن؟"):
+                self.restore_from_file_dialog(path)
+        self.after(300, done)
 
     def open_backup_manager(self):
         """نافذة إدارة النسخ الاحتياطية والسحابة: رفع فوري، استرجاع، وعرض مسارات الملفات"""
@@ -8258,6 +8704,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             ctk.CTkButton(win, text="⬇️ استرجاع آخر نسخة من السحابة", font=(UI_FONT, 14, "bold"), width=300, height=44,
                           fg_color="#b8860b", hover_color="#daa520", command=do_cloud_restore).pack(pady=8)
 
+        if self.usb_enabled():
+            ctk.CTkButton(win, text="💾 النسخ التلقائي للفلاشة", font=(UI_FONT, 14, "bold"), width=300, height=42,
+                          command=lambda: (win.destroy(), self.open_usb_backup_window()),
+                          **BUTTON_STYLES["primary"]).pack(pady=(2, 6))
         ctk.CTkButton(win, text="📂 فتح مجلد ملفات النظام", font=(UI_FONT, 13, "bold"), width=240, height=38,
                       fg_color="#555555", hover_color="#333333", command=self.open_app_data_folder).pack(pady=(4, 14))
 
@@ -13577,6 +14027,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self.build_gold_price_bar()
         if not IS_ADMIN_BUILD:
             self.build_scale_indicator()
+            self.build_usb_indicator()            # (2.12) النسخ التلقائي للفلاشة
         self.build_home_screen()
         self.show_home_screen()
         self.update_edit_status_ui()

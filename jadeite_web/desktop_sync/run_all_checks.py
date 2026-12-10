@@ -123,6 +123,7 @@ CHECKS = [
     ("نشر تحديث العملاء من برنامج المدير — 2.10", [PY, "test_publish_update_210.py", TARGET]),
     ("نسبة الخياس ٨ و٤ بالألف لكل فترة — 2.11", [PY, "test_allowance_rates_211.py", TARGET]),
     ("البرنامج يُترجَم على كل إصدارات بايثون المثبّتة — 2.11", [PY, "test_py_compat.py", TARGET]),
+    ("النسخ التلقائي للفلاشة والاستعادة على جهازٍ آخر — 2.12", [PY, "test_usb_backup_212.py", TARGET]),
     ("فتح الشاشات فوراً",        [PY, "test_instant_screens.py", TARGET]),
     ("زر تحديث البرنامج",        [PY, "test_app_update.py", TARGET]),
     ("التحديث السريع .jup",      [PY, "test_hot_update.py", TARGET]),

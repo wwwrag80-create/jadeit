@@ -48,7 +48,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install pillow pyflakes
+      - run: pip install pillow pyflakes customtkinter
+      # (2.12) فحص «العرض المباشر للمدير» يفتح نافذة: شاشةٌ وهمية (كان CI أحمر لغيابها وغياب customtkinter)
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb python3-tk
       - name: أخطاء صامتة (متغيّرات غير معرّفة، كود لا يُنفَّذ)
         run: >-
           python -m pyflakes desktop_sync/gold_price.py desktop_sync/scale_reader.py
@@ -59,7 +61,7 @@ jobs:
           git diff --exit-code rageh-CLIENT.py
       - name: فحوص نسخة المدير
         working-directory: jadeite_web/desktop_sync
-        run: python run_all_checks.py
+        run: xvfb-run -a python run_all_checks.py
       - name: فحوص نسخة العميل
         working-directory: jadeite_web/desktop_sync
-        run: python run_all_checks.py rageh-CLIENT.py
+        run: xvfb-run -a python run_all_checks.py rageh-CLIENT.py

@@ -107,6 +107,10 @@ def main():
     parser.add_argument("--skip-install", action="store_true")
     parser.add_argument("--skip-checks", action="store_true")
     parser.add_argument("--console", action="store_true")
+    # (2.12) مجلدٌ بدل ملفٍ واحد: لا يُفكّ البرنامج في مجلدٍ مؤقت مع كل تشغيل (ولا يفحصه مضاد الفيروسات كل مرة) فيفتح أسرع
+    parser.add_argument("--onedir", action="store_true")
+    # ومعه ملف تثبيتٍ واحد (Inno Setup): يثبّت المجلد مع اختصارٍ على سطح المكتب، والترقية تستبدله كاملاً
+    parser.add_argument("--installer", action="store_true")
     args = parser.parse_args()
 
     t = TARGETS[args.target]
@@ -183,7 +187,9 @@ def main():
     name = f"{t['name']}-{version}"
     step(5, f"بناء {name}")
     exe_path = os.path.join("dist", name + (".exe" if os.name == "nt" else ""))
-    for path in (os.path.join("build", name), os.path.join("dist", name), exe_path, f"{name}.spec"):
+    # ملف exe الواحد وصيغة المجلد يتجاوران في dist: كلٌّ يحذف ما يخصّه وحده قبل بنائه
+    stale = (os.path.join("dist", name),) if args.onedir else (exe_path,)
+    for path in (os.path.join("build", name), f"{name}.spec") + stale:
         if os.path.isdir(path):
             shutil.rmtree(path, ignore_errors=True)
         elif os.path.exists(path):
@@ -192,7 +198,7 @@ def main():
             except PermissionError:
                 fail(f"الملف {path} مفتوح الآن (البرنامج نفسه يعمل؟) — أغلقه ثم أعد البناء")
 
-    cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile",
+    cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir" if args.onedir else "--onefile",
            "--console" if args.console else "--noconsole",
            "--name", name, "--icon", "jadeite.ico", "--paths", HERE,
            # ثيمات customtkinter (ملفات json) — بدونها لا يفتح البرنامج أصلاً
@@ -211,18 +217,39 @@ def main():
 
     # ---------- ٦) التحقق من الناتج ----------
     step(6, "التحقق من الناتج")
-    exe = os.path.join(HERE, "dist", name + (".exe" if os.name == "nt" else ""))
+    folder = os.path.join(HERE, "dist", name) if args.onedir else None
+    exe = os.path.join(folder or os.path.join(HERE, "dist"), name + (".exe" if os.name == "nt" else ""))
     if not os.path.exists(exe):
         fail(f"لم يُنشأ الملف {exe}")
-    size_mb = os.path.getsize(exe) / 1024 / 1024
+    files = [os.path.join(r, f) for r, _d, fs in os.walk(folder) for f in fs] if folder else [exe]
+    size_mb = sum(os.path.getsize(f) for f in files) / 1024 / 1024
     if size_mb < 5:
         fail(f"حجم الملف صغير بشكل غير طبيعي ({size_mb:.1f} ميجا) — البناء ناقص")
-    assert_no_secret_in(exe, "ملف exe")
+    for f in files:
+        assert_no_secret_in(f, os.path.relpath(f, HERE))
     with open(exe, "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
     ok(f"{os.path.relpath(exe, HERE)}  ({size_mb:.1f} ميجا)")
     ok(f"SHA-256: {digest}")
     ok("لا مفتاح سري داخل الملف")
+
+    # ---------- (2.12) ملف التثبيت ----------
+    if args.installer:
+        if not args.onedir:
+            fail("--installer مع --onedir وحده")
+        iscc = os.environ.get("INNO_ISCC") or next((p for p in (
+            r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe", r"C:\Program Files\Inno Setup 6\ISCC.exe")
+            if os.path.exists(p)), None)
+        if not iscc:
+            fail("أداة Inno Setup 6 غير مثبّتة (ISCC.exe) — ثبّتها من jrsoftware.org أو ابنِ بلا --installer")
+        setup_name = f"Factory-{'Client' if args.target == 'client' else 'Admin'}-Setup-{version}"
+        run([iscc, f"/DAppVersion={version}", f"/DAppSrc={folder}", f"/DAppExe={name}.exe",
+             f"/DOutDir={os.path.join(HERE, 'dist')}", f"/DOutName={setup_name}", "installer.iss"], "ملف التثبيت")
+        setup = os.path.join(HERE, "dist", setup_name + ".exe")
+        if not os.path.exists(setup):
+            fail(f"لم يُنشأ ملف التثبيت {setup}")
+        assert_no_secret_in(setup, "ملف التثبيت")
+        ok(f"{os.path.relpath(setup, HERE)}  ({os.path.getsize(setup) / 1024 / 1024:.1f} ميجا)")
 
     # ---------- ٧) حزمة التحديث السريع ----------
     # الملف نفسه بلا بايثون ولا مكتبات (أقل من ميجا): برنامج exe من 1.67.0 فما بعد يثبّته من زر «⬆️ تحديث»
