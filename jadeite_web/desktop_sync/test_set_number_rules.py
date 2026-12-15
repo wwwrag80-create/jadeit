@@ -66,11 +66,14 @@ print("✔ عامل آخر بنفس رقم التشغيل → مرفوض")
 assert 'مسجّل في الصف ({owner_row}) وليس ({row_typed})' in sub
 print("✔ رقم صف مخالف لصف رقم التشغيل → مرفوض مع توضيح الصف الصحيح")
 
-assert "row_entry.insert(0, owner_row)" in sub
-print("✔ رقم التشغيل الموجود → يُملأ رقم الصف تلقائياً وتُضاف العملية لصفه")
+assert "row_resolved = owner_row" in sub
+print("✔ رقم التشغيل الموجود → تُضاف العملية لصفه تلقائياً")
 
-assert "رقم التشغيل غير مسجّل من قبل، فلازم تكتب رقم الصف" in sub
-print("✔ رقم تشغيل جديد → رقم الصف إلزامي لإنشاء صف جديد")
+# (2.13.4) لا خانة «رقم الصف» في الإدخال: رقم تشغيل جديد أو بلا رقم → صفٌّ جديد تلقائياً برقمه التالي
+assert "row_typed = self.next_row_number(lambda i, n=name: i.get(\"الاسم\") == n)" in sub and "row_new = True" in sub
+assert "رقم التشغيل غير مسجّل من قبل، فلازم تكتب رقم الصف" not in sub
+assert "row_num = row_resolved" in sub and "row_now = row_resolved" in sub, "الصف نفسه في التأكيد والحفظ"
+print("✔ رقم تشغيل جديد أو بلا رقم → صفٌّ جديد تلقائياً (أكبر صفٍّ للعامل في الفترة + ١)")
 
 assert "dup_owner and dup_row != row_typed" in sub
 print("✔ ولا يُقبل رقم تشغيل مستخدم في صف آخر")

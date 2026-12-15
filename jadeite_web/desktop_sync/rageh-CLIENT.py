@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.13.3"
+APP_VERSION = "2.13.4"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -17830,8 +17830,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 fields = [("before", "قبل "), ("after", "بعد ")]
             self.current_win_labels = dict(fields)
         else:
-            # خانات المصنعين أو المركبين — من مصدرٍ واحد مع نماذج الرابط المباشر (unified_op_fields)
-            fields = self.unified_op_fields(cat if cat == "المركبين" else "المصنعين")
+            # خانات المصنعين أو المركبين — من مصدرٍ واحد مع نماذج الرابط المباشر (unified_op_fields)؛
+            # (2.13.4) بلا خانة «رقم الصف»: الصف تلقائي (صفّ رقم التشغيل، أو صفٌّ جديد) — وعموده في الجدول كما هو
+            fields = [f for f in self.unified_op_fields(cat if cat == "المركبين" else "المصنعين") if f[0] != "رقم الصف"]
             self.current_win_labels = self.unified_op_labels(cat)
         # عرض كل حقول العملية في صف أفقي واحد مضغوط (تسمية أعلى وخانة أصغر أسفلها)،
         # بأعمدة متساوية تتمدّد مع عرض الشاشة. تُصفَّر أعمدة القسم السابق أولاً
@@ -18161,11 +18162,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         # ══════════════════════════════════════════════════════════════
         #  المصنعون والمركبون: رقم التشغيل يُعرّف الصف
         #
-        #  • رقم تشغيل جديد  → يلزم رقم صف، ويُنشأ صف جديد.
+        #  • رقم تشغيل جديد (أو بلا رقم) → صفٌّ جديد تلقائياً برقمه التالي (2.13.4: لا خانة صف في الإدخال).
         #  • رقم تشغيل موجود → تُضاف العملية إلى **نفس صفه** تلقائياً،
         #    فلا حاجة لكتابة رقم الصف (مثلاً: سجّلنا الصرف، ثم نكمل القبض).
         #  • ولا يجوز تكرار رقم التشغيل في صف آخر أو لعامل آخر.
         # ══════════════════════════════════════════════════════════════
+        row_resolved, row_new = "", False      # (2.13.4) الصف الذي تُرحَّل إليه العملية
         if cat in ("المصنعين", "المركبين"):
             set_entry = self.current_win_entries.get("رقم التشغيل")
             row_entry = self.current_win_entries.get("رقم الصف")
@@ -18188,18 +18190,15 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                         f"رقم التشغيل ({set_typed}) مسجّل في الصف ({owner_row}) وليس ({row_typed}).\n\n"
                         "اترك خانة رقم الصف فارغة لتُضاف العملية إلى صفه تلقائياً.")
                     return
-                # نملأ رقم الصف نيابةً عن المستخدم
-                if row_entry is not None and not row_typed:
-                    row_entry.delete(0, 'end')
-                    row_entry.insert(0, owner_row)
+                row_resolved = owner_row
 
             else:
-                # رقم تشغيل جديد: رقم الصف إلزامي
+                # (2.13.4) رقم تشغيل جديد أو بلا رقم: صفٌّ جديد تلقائياً (أكبر صفٍّ للعامل في الفترة + ١) — خانة
+                # «رقم الصف» لم تعد في الإدخال؛ وعمليةٌ حُفظت على الجوال قبلها برقم صفٍّ مكتوب تُرحَّل إليه كما كانت
                 if not row_typed:
-                    messagebox.showwarning(
-                        "رقم الصف مطلوب",
-                        "رقم التشغيل غير مسجّل من قبل، فلازم تكتب رقم الصف لإنشاء صف جديد.")
-                    return
+                    row_typed = self.next_row_number(lambda i, n=name: i.get("الاسم") == n)
+                    row_new = True
+                row_resolved = row_typed
                 # ولا يجوز أن يحمل الصف الجديد رقم تشغيل صفٍّ آخر
                 if set_typed:
                     dup_owner, dup_row = self.find_row_by_set_number(cat, set_typed)
@@ -18219,8 +18218,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
             # قاعدة الصف والخانة: كل خانة تُسجَّل مرة واحدة في الصف. نفحص قبل
             # التأكيد، فيرى المستخدم بالضبط ما سيُسجَّل وما هو موجود أصلاً
-            row_now = (self.current_win_entries.get("رقم الصف").get().strip()
-                       if self.current_win_entries.get("رقم الصف") is not None else "")
+            row_now = row_resolved
             plan, skipped = self.plan_unified_values(name, row_now)
             labels = getattr(self, "current_win_labels", {})
             if not plan:
@@ -18233,7 +18231,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 else:
                     messagebox.showwarning("تنبيه", "الرجاء إدخال قيمة واحدة على الأقل.")
                 return
-            msg = (f"ترحيل إلى الصف ({row_now}) — {name}:\n"
+            msg = (f"ترحيل إلى الصف ({row_now}){' — صفٌّ جديد' if row_new else ''} — {name}:\n"
                    + "\n".join(f"• {labels.get(t, t)}: {v:g}" for t, v in plan))
             # السدايا (شغل 4/8 ينقص منها صرف المركبين) والسلاسل والواير واللحام: رصيدها قبل الترحيل وبعده
             balance_lines = self.sub_balance_lines(self.slot_kind_deltas(cat, plan))
@@ -18294,10 +18292,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             if "رقم التشغيل" in self.current_win_entries:
                 set_num = self.normalize_set_number(self.current_win_entries["رقم التشغيل"].get())
 
-            row_num = ""
-            if "رقم الصف" in self.current_win_entries:
-                row_num = self.current_win_entries["رقم الصف"].get().strip()
-                
+            row_num = row_resolved          # (2.13.4) الصف المحدَّد تلقائياً (المعروض في التأكيد نفسه)
+
             # الترحيل من خطة قاعدة الصف والخانة نفسها التي عُرضت في التأكيد
             plan, _skipped = self.plan_unified_values(name, row_num)
             for slot, val in plan:
@@ -18328,8 +18324,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             self.recalculate_all()
             if cat == "المصنعين":
                 # الشغل برقم تشغيل (المكتوب أو رقم الصف) = ولادة الطقم: يُحفظ للرقم قالبه (1.87)
-                row_key = (self.current_win_entries["رقم الصف"].get().strip()
-                           if "رقم الصف" in self.current_win_entries else "")
+                row_key = row_resolved
                 typed = (self.normalize_set_number(self.current_win_entries["رقم التشغيل"].get())
                          if "رقم التشغيل" in self.current_win_entries else "")
                 self.sb_ensure_born({typed} if typed else self.row_set_numbers(name, row_key), revive=bool(typed))
@@ -29714,8 +29709,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             cat = "المصنعين" if key == "mfg" else "المركبين"
             ufields = self.unified_op_fields(cat)
             fields = [("name", "الاسم", "select", list(self.categories.get(cat, [])), "")]
-            fields += [(f"f{i}", label, "text" if slot in ("رقم الصف", "رقم التشغيل") else "num", None, "")
-                       for i, (slot, label) in enumerate(ufields)]
+            # (2.13.4) «رقم الصف» مخفيّة: الصف تلقائي (يملؤه الجهاز من رقم التشغيل أو صفٌّ جديد)، وترقيم الخانات
+            # (f0، f1…) كما هو فعمليةٌ حُفظت على الجوال قبل التحديث تُقرأ خاناتها صحيحة
+            fields += [(f"f{i}", label, "hidden" if slot == "رقم الصف" else "text" if slot == "رقم التشغيل" else "num",
+                        None, "") for i, (slot, label) in enumerate(ufields)]
             if cat == "المصنعين":
                 fields.append(("sarf_kind", "نوع الصرف", "select", list(self.MFG_SARF_KINDS), "ذهب"))
             fields.append(("qabd_kind", "نوع القبض", "select", list(self.LIVE_QABD_TYPES), "عام"))
@@ -31239,6 +31236,9 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         out.append('<div class="grid">')
         for name, label, kind, options, default in fields:
             value = str(values.get(name, default) if values else default or "")
+            if kind == "hidden":             # (2.13.4) خانةٌ يملؤها الجهاز (رقم الصف) — لا تظهر
+                out.append(f'<input type="hidden" name="{esc(name)}" value="{esc(value)}">')
+                continue
             if kind == "select":
                 opts = "".join(f'<option value="{esc(o)}"{" selected" if str(o) == value else ""}>{esc(o or "—")}</option>'
                                for o in options)
