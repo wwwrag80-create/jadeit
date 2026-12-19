@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.13.6"
+APP_VERSION = "2.13.7"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -12386,23 +12386,38 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         return card
 
     def update_bar_show(self, text, button, command):
-        """شريطٌ أعلى النافذة يبقى حتى يُثبَّت التحديث (بلا زرّ إغلاق)"""
+        """شريطٌ أعلى النافذة يبقى حتى يُثبَّت التحديث (بلا زرّ إغلاق).
+        (2.13.7) فوق كل الشاشات في أعلى الوسط (place + lift): كان يُرصف بـpack بين إطاراتٍ مرصوفة بغيره فيُحشر في زاويةٍ
+        صغيرة فوق الشريط الجانبي ويُقصّ زرّه «تثبيت الآن» فلا يُضغط — والشريط كله يُضغط أيضاً"""
+        self._update_bar_cmd = command
         bar = getattr(self, "update_bar", None)
         if bar is None or not bar.winfo_exists():
-            bar = ctk.CTkFrame(self, height=40, corner_radius=0, fg_color=(UI["success"], UI["success"]))
-            anchor = getattr(self, "sidebar", None) or getattr(self, "list_frame", None)
-            while anchor is not None and getattr(anchor, "master", None) is not self:
-                anchor = getattr(anchor, "master", None)        # القائمة القابلة للتمرير داخل إطار: الإطار هو المرصوف
-            kw = {"before": anchor} if anchor is not None and anchor.winfo_manager() == "pack" else {}
-            bar.pack(side="top", fill="x", **kw)
+            bar = ctk.CTkFrame(self, corner_radius=12, fg_color=(UI["success"], UI["success"]),
+                               border_width=2, border_color="#C9A227")
             self.update_bar = bar
-            self.update_bar_label = ctk.CTkLabel(bar, text="", font=(UI_FONT, 14, "bold"), text_color="#FFFFFF")
-            self.update_bar_label.pack(side="right", padx=14, pady=6)
-            self.update_bar_btn = ctk.CTkButton(bar, text="", width=150, height=28, font=(UI_FONT, 13, "bold"),
+            self.update_bar_label = ctk.CTkLabel(bar, text="", font=(UI_FONT, 15, "bold"), text_color="#FFFFFF",
+                                                 cursor="hand2")
+            self.update_bar_label.pack(side="right", padx=(16, 10), pady=8)
+            self.update_bar_btn = ctk.CTkButton(bar, text="", width=160, height=34, font=(UI_FONT, 14, "bold"),
                                                 **BUTTON_STYLES["secondary"])
-            self.update_bar_btn.pack(side="left", padx=12)
+            self.update_bar_btn.pack(side="left", padx=(12, 6), pady=8)
+            self.update_bar_label.bind("<Button-1>", lambda e: (getattr(self, "_update_bar_cmd", None) or (lambda: None))())
         self.update_bar_label.configure(text=text)
         self.update_bar_btn.configure(text=button, command=command, state="normal")
+        try:
+            bar.place(relx=0.5, y=6, anchor="n")
+            bar.lift()
+        except Exception:
+            pass
+
+    def app_update_clicked(self):
+        """«⬆️ تحديث»: إن كان هناك تحديثٌ منشورٌ أحدث يُنزَّل ويُثبَّت منه مباشرة (2.13.7 — بديلٌ دائم لشريط التحديث)،
+        وإلا نافذة التحديث من ملف كما كانت"""
+        meta = getattr(self, "_published_meta", None)
+        if (not IS_ADMIN_BUILD and meta and not getattr(self, "view_only", False)
+                and version_tuple(meta.get("version")) > version_tuple(APP_VERSION)):
+            return self.install_published_update()
+        return self.open_app_update()
 
     def update_bar_hide(self):
         bar = getattr(self, "update_bar", None)
@@ -17160,7 +17175,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
             fg_color=(UI["gold_soft"], "#2a2318"), border_width=1, border_color=(UI["gold_line"], "#6B5A22"),
             text_color=(UI["ink"], "#F0CF6A"), hover_color=(UI["surface_alt"], "#232A33"),
-            command=self.open_app_update)
+            command=self.app_update_clicked)                 # (2.13.7) المنشور أولاً إن وُجد، وإلا من ملف
         self.btn_app_update.pack(fill="x", pady=(0, 4))
         HoverTip(self.btn_app_update, f"تحديث البرنامج كاملاً إلى آخر إصدار من الحزمة المرسلة — الحالي {APP_VERSION}")
         tools_row = ctk.CTkFrame(tools_col, fg_color="transparent")
