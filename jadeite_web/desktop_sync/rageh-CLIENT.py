@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.13.5"
+APP_VERSION = "2.13.6"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -15741,6 +15741,159 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             pass
         return getattr(getattr(self, "tabview", None), "current_screen", None) or "جدول"
 
+    # ═══ (2.13.6) قالب طباعة الكشف كاملاً: أي قسمٍ في مراحل التصنيع، أي عامل — يحاكي واجهة البرنامج ═══
+    STATEMENT_CSS = """
+@page{size:A4 landscape;margin:10mm 9mm 12mm}
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{font-family:Tahoma,'Segoe UI',Arial,sans-serif;color:#13213F;background:#EEF1F6;direction:rtl;font-size:12px;
+-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{max-width:1180px;margin:0 auto;background:#fff;padding:14px 16px 18px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:3px solid #C9A227;padding-bottom:10px}
+.lh{display:flex;align-items:center;gap:12px}.lh img{height:64px;width:auto}
+.lh .nm{font-size:18px;font-weight:700;color:#13213F}.lh .ad{font-size:11.5px;color:#5B6B85;line-height:1.55}
+.en{direction:ltr;text-align:left;font-size:11px;color:#5B6B85;line-height:1.55}.en b{font-size:13px;color:#13213F}
+.bar{margin-top:12px;background:linear-gradient(90deg,#13213F,#2A5285);color:#fff;border-radius:12px;padding:11px 16px;
+display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid #C9A227}
+.bar h1{margin:0;font-size:19px;font-weight:700}.bar .sec{background:#C9A227;color:#13213F;border-radius:20px;padding:4px 14px;
+font-weight:700;font-size:13px;white-space:nowrap}
+.cards{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}
+.card{flex:1;min-width:150px;background:#F4F6FA;border:1px solid #DDE3EC;border-radius:10px;padding:7px 12px}
+.card span{display:block;font-size:11px;color:#5B6B85}.card b{font-size:14.5px;color:#13213F}
+table{width:100%;border-collapse:separate;border-spacing:0;border:1px solid #C7D0DE;border-radius:10px;overflow:hidden}
+thead{display:table-header-group}tr{page-break-inside:avoid}
+th{background:#13213F;color:#fff;font-weight:700;font-size:12px;padding:7px 5px;border-left:1px solid #2A3A5E;text-align:center}
+td{padding:5px 5px;text-align:center;border-top:1px solid #E3E8F0;border-left:1px solid #EEF1F6;font-size:12px;
+font-variant-numeric:tabular-nums;unicode-bidi:plaintext}
+tbody tr:nth-child(even) td{background:#F7F9FC}
+td.txt{text-align:right}td.neg{color:#C0392B;font-weight:700}
+tr.tot td{background:#FFF4D6!important;font-weight:700;font-size:13px;border-top:2px solid #C9A227;color:#13213F}
+tr.exc td{background:#E9ECF1!important;color:#8A94A6}
+.sum{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
+.chip{background:#13213F;color:#fff;border-radius:20px;padding:6px 14px;font-weight:700;font-size:13px;border:1px solid #C9A227}
+.sig{display:flex;justify-content:space-between;margin-top:34px;gap:30px}
+.sig div{flex:1;text-align:center;color:#5B6B85;font-size:12px}.sig div i{display:block;border-top:1px dashed #8A94A6;
+margin:26px 20px 4px}
+.foot{margin-top:12px;display:flex;justify-content:space-between;color:#8A94A6;font-size:10.5px;border-top:1px solid #E3E8F0;
+padding-top:6px}
+.tools{position:sticky;top:0;z-index:5;background:#13213F;padding:8px;text-align:center;margin-bottom:10px}
+.tools button{font:inherit;font-size:14px;font-weight:700;padding:6px 20px;border-radius:9px;border:1px solid #C9A227;
+background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{background:transparent;color:#fff}
+@media print{body{background:#fff}.page{max-width:none;padding:0}.tools{display:none}}
+"""
+
+    def statement_rows(self, tree):
+        """صفوف الجدول كما تُعرض، بنوع كلٍّ منها: (القيم، "tot" إجمالي | "exc" مستبعد | "")"""
+        cols, heads = self.table_headers(tree)
+        out = []
+        for i in tree.get_children(""):
+            tags = set(tree.item(i, "tags") or ())
+            kind = "tot" if "total_tag" in tags else ("exc" if "excluded_tag" in tags else "")
+            out.append(([str(tree.set(i, c)) for c in cols], kind))
+        total = getattr(tree, "_total_tree", None)
+        if total is not None:
+            try:
+                out += [([str(total.set(i, c)) for c in cols], "tot") for i in total.get_children("")]
+            except Exception:
+                pass
+        return heads, out
+
+    def statement_html(self, title, section, heads, rows, totals_text="", period=""):
+        """صفحة الكشف (HTML): الترويسة والشعار، شريطٌ كحلي بالعنوان والقسم، بطاقات (الفترة، الصفوف، تاريخ الطباعة)،
+        الجدول بعناوين داكنة وصفوف متناوبة والإجمالي بالذهبي والسالب بالأحمر، ثم الإجماليات والتوقيعات"""
+        import html as _h
+        esc = _h.escape
+        logo_tag = ""
+        try:
+            img = self.brand_logo_image()
+            if img is not None:
+                buf = io.BytesIO()
+                img.thumbnail((360, 360))
+                img.save(buf, "PNG")
+                logo_tag = f'<img src="data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}" alt="">'
+        except Exception:
+            logo_tag = ""
+        ar = list(self.letterhead_ar())
+        en = list(self.letterhead_en())
+        num = re.compile(r"^-?[\d.,]+$")
+        text_cols = {i for i, h in enumerate(heads) if any(k in h for k in ("البيان", "الاسم", "العملية", "التاريخ"))}
+        body = []
+        for vals, kind in rows:
+            cells = []
+            for j, v in enumerate(vals):
+                cls = []
+                if j in text_cols:
+                    cls.append("txt")
+                if kind != "exc" and v.strip().startswith("-") and num.match(v.strip().replace(" ", "")):
+                    cls.append("neg")
+                cells.append(f'<td{" class=%s" % chr(34) + " ".join(cls) + chr(34) if cls else ""}>{esc(v)}</td>')
+            body.append(f'<tr{" class=%s" % chr(34) + kind + chr(34) if kind else ""}>{"".join(cells)}</tr>')
+        n_data = sum(1 for _v, k in rows if k != "tot")
+        chips = [c.strip() for c in re.split(r"\s*[|│]\s*", str(totals_text or "")) if c.strip()]
+        now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+        cards = [("القسم", section), ("الفترة", period or "—"), ("عدد الصفوف", str(n_data)), ("تاريخ الطباعة", now)]
+        return (
+            '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+            f'<title>{esc(title)}</title><style>{self.STATEMENT_CSS}</style></head><body>'
+            '<div class="tools"><button onclick="window.print()">🖨️ طباعة / حفظ PDF</button>'
+            '<button class="alt" onclick="window.close()">إغلاق</button></div><div class="page">'
+            f'<div class="top"><div class="lh">{logo_tag}<div><div class="nm">{esc(ar[0] if ar else "")}</div>'
+            f'<div class="ad">{"<br>".join(esc(x) for x in ar[1:])}</div></div></div>'
+            f'<div class="en">{"<br>".join(("<b>%s</b>" % esc(x)) if k == 0 else esc(x) for k, x in enumerate(en))}</div></div>'
+            f'<div class="bar"><h1>{esc(title)}</h1><span class="sec">{esc(section)}</span></div>'
+            '<div class="cards">' + "".join(f'<div class="card"><span>{esc(a)}</span><b>{esc(b)}</b></div>' for a, b in cards)
+            + '</div><table><thead><tr>' + "".join(f"<th>{esc(h)}</th>" for h in heads) + "</tr></thead><tbody>"
+            + "".join(body) + "</tbody></table>"
+            + ('<div class="sum">' + "".join(f'<span class="chip">{esc(c)}</span>' for c in chips) + "</div>" if chips else "")
+            + '<div class="sig"><div><i></i>توقيع المستلم / العامل</div><div><i></i>توقيع المحاسب</div>'
+              '<div><i></i>اعتماد الإدارة</div></div>'
+            + f'<div class="foot"><span>{esc(APP_BRAND_AR)} — الإصدار {esc(APP_VERSION)}</span><span>{esc(now)}</span></div>'
+            + "</div><script>setTimeout(function(){try{window.print()}catch(e){}},600)</script></body></html>")
+
+    def print_stage_statement(self, tree, title, totals_text="", section=None):
+        """«🖨️ طباعة الكشف»: الكشف المعروض كاملاً (كل صفوفه وإجمالياته) بقالب الكشف — يُفتح جاهزاً للطباعة أو الحفظ PDF"""
+        if tree is None:
+            self.toast("لا يوجد كشف معروض", "warn")
+            return None
+        try:
+            exists = tree.winfo_exists()
+        except Exception:
+            exists = False
+        if not exists:
+            self.toast("لا يوجد كشف معروض", "warn")
+            return None
+        heads, rows = self.statement_rows(tree)
+        if not rows:
+            self.toast("الكشف فارغ", "warn", parent=tree)
+            return None
+        section = section or self.get_display_label(getattr(self, "current_op_stage", "") or "")
+        page = self.statement_html(str(title or "كشف حركة"), section, heads, rows, totals_text,
+                                   period=str(getattr(self, "current_display_month", "") or ""))
+        folder = _make_dir(os.path.join(APP_DATA_DIR, "Prints"))
+        safe = re.sub(r'[\\/:*?"<>|\s]+', "_", str(title))[:60].strip("_") or "statement"
+        path = os.path.join(folder, f"كشف_{safe}_{datetime.datetime.now():%Y%m%d_%H%M%S}.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(page)
+        self._open_file(path)
+        return path
+
+    @staticmethod
+    def first_tree_in(frame):
+        """أول جدولٍ (غير صف الإجمالي الملاصق) داخل إطار الجدول"""
+        stack, totals, trees = [frame], set(), []
+        while stack:
+            w = stack.pop(0)
+            if isinstance(w, ttk.Treeview):
+                trees.append(w)
+                t = getattr(w, "_total_tree", None)
+                if t is not None:
+                    totals.add(str(t))
+            try:
+                stack.extend(w.winfo_children())
+            except Exception:
+                pass
+        trees = [t for t in trees if str(t) not in totals]
+        return trees[0] if trees else None
+
     def print_tree(self, tree):
         """أي جدول PDF بقالب الطباعة الموحّد للنظام (كما يظهر: الترتيب نفسه والإجمالي آخراً)"""
         heads, rows = self.tree_rows(tree)
@@ -19020,6 +19173,13 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                           self.op_ledger_tree, f"عرض كامل — {self.clean_name(self.combo_op_name.get())}",
                           name_tree=self.op_ledger_name_tree)
                       ).pack(side="left", padx=3)
+        # (2.13.6) طباعة كشف العامل كاملاً بقالب الكشف
+        ctk.CTkButton(ledger_header, text="🖨️ طباعة الكشف", font=(UI_FONT, 13, "bold"), width=120, height=30,
+                      command=lambda: self.print_stage_statement(
+                          getattr(self, "op_ledger_tree", None),
+                          self.lbl_op_ledger_title.cget("text") if hasattr(self, "lbl_op_ledger_title") else "كشف حركة",
+                          self.lbl_op_ledger_totals.cget("text") if hasattr(self, "lbl_op_ledger_totals") else ""),
+                      **BUTTON_STYLES["secondary"]).pack(side="left", padx=3)
 
         btn_edit_row = ctk.CTkButton(ledger_header, text="✏️ تعديل", font=(UI_FONT, 13, "bold"), fg_color=UI["edit"], hover_color=UI["edit_hover"], width=90, height=30, command=self.op_ledger_edit_selected)
         btn_edit_row.pack(side="left", padx=3)
@@ -19914,6 +20074,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self.build_negative_color_button(bar, neg_section, neg_refresh)
         ctk.CTkButton(bar, text="👁️ عرض", font=(UI_FONT, 13, "bold"), width=90, height=30,
                       fg_color=UI["primary"], hover_color=UI["primary_hover"], command=view).pack(side="left", padx=3)
+        # (2.13.6) طباعة الكشف كاملاً بقالب الكشف (الجدول المعروض الآن في هذا القسم)
+        ctk.CTkButton(bar, text="🖨️ طباعة الكشف", font=(UI_FONT, 13, "bold"), width=120, height=30,
+                      command=lambda: self.print_stage_statement(
+                          self.first_tree_in(w["table_frame"]), w["title"].cget("text"),
+                          w["totals"].cget("text") if w.get("totals") is not None else ""),
+                      **BUTTON_STYLES["secondary"]).pack(side="left", padx=3)
         ctk.CTkButton(bar, text="✏️ تعديل", font=(UI_FONT, 13, "bold"), width=90, height=30,
                       fg_color=UI["edit"], hover_color=UI["edit_hover"], command=on_edit).pack(side="left", padx=3)
         for text, command, tip in extra_buttons:
