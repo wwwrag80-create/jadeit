@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.13.7"
+APP_VERSION = "2.13.8"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -21252,8 +21252,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             self.current_win_labels = dict(fields)
         else:
             # خانات المصنعين أو المركبين — من مصدرٍ واحد مع نماذج الرابط المباشر (unified_op_fields)؛
-            # (2.13.4) بلا خانة «رقم الصف»: الصف تلقائي (صفّ رقم التشغيل، أو صفٌّ جديد) — وعموده في الجدول كما هو
-            fields = [f for f in self.unified_op_fields(cat if cat == "المركبين" else "المصنعين") if f[0] != "رقم الصف"]
+            # (2.13.4) المصنعون بلا خانة «رقم الصف»: الصف تلقائي (صفّ رقم التشغيل، أو صفٌّ جديد) — وعموده في الجدول كما هو.
+            # (2.13.8) المركبون: خانة «رقم الصف» عادت كما كانت (بطلب المستخدم)؛ وإن تُركت فارغة فالصف تلقائي كالمصنعين
+            fields = [f for f in self.unified_op_fields(cat if cat == "المركبين" else "المصنعين")
+                      if f[0] != "رقم الصف" or cat == "المركبين"]
             self.current_win_labels = self.unified_op_labels(cat)
         # عرض كل حقول العملية في صف أفقي واحد مضغوط (تسمية أعلى وخانة أصغر أسفلها)،
         # بأعمدة متساوية تتمدّد مع عرض الشاشة. تُصفَّر أعمدة القسم السابق أولاً
