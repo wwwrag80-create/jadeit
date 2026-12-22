@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.13.9"
+APP_VERSION = "2.13.10"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -20161,6 +20161,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             self.lbl_op_status.configure(text=f"✅ تم ترحيل حركة {stage_name} لـ ({stage_name})")
             self.after(2500, lambda: self.lbl_op_status.configure(text=""))
             self.refresh_generic_stage_table(stage_name)
+            self.refocus_entry(w["row_num"])           # (2.13.10) أول خانة: رقم الصف
 
     def post_generic_stage(self, stage_name, row_num, sarf_v, qabd_v, sarf_kind="", qabd_kind="", note="",
                            date_val=None, parent=None):
@@ -20383,7 +20384,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             self.refresh_casting_table()
             # التركيز يعود لرقم الصف لتسجيل العملية التالية مباشرة بلا نقر.
             # يُؤجَّل بعد إعادة رسم الجدول لأن إعادة الرسم تسحب التركيز.
-            self.after(60, lambda: self.cast_row_num.focus_set())
+            self.refocus_entry(self.cast_row_num)
 
     def post_casting_loss(self, row_num, sarf_v, qabd_v, trees_v, recover_v, note="", date_val=None, sarf_kind="",
                           parent=None):
@@ -20544,7 +20545,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.refresh_casting_table()
         if messagebox.askyesno("طباعة السند", f"هل تريد طباعة سند ال{direction}؟\n(في صفحته وحده بالقيمة المُدخلة)"):
             self.print_analysis_vouchers([inv_id])
-        self.after(60, lambda: self.cast_weight.focus_set())
+        self.refocus_entry(self.cast_weight)
         return inv_id
 
     def analysis_ids_of_selected(self):
@@ -20948,7 +20949,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
             self.lbl_op_status.configure(text=f"✅ تم ترحيل حركة {self.get_display_label('التلميع')} — الصف ({row_num})")
             self.after(2500, lambda: self.lbl_op_status.configure(text=""))
-            self.after(60, lambda: self.polish_row_num.focus_set())
+            self.refocus_entry(self.polish_row_num)
             self.refresh_polish_table()
 
     def refresh_polish_table(self):
@@ -21123,7 +21124,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             self.lbl_op_status.configure(text=f"✅ تم ترحيل حركة {self.get_display_label('التلميع/البف')} "
                                               f"({op_text}) — الصف ({row_num})")
             self.after(2500, lambda: self.lbl_op_status.configure(text=""))
-            self.after(60, lambda: self.pbuff_row_num.focus_set())
+            self.refocus_entry(self.pbuff_row_num)
             self.refresh_polish_buff_table()
 
     def refresh_polish_buff_table(self):
@@ -21568,6 +21569,18 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 return inv.get("الاسم"), (inv.get("row_number", "") or "").strip()
         return None, None
 
+    def refocus_entry(self, widget):
+        """(2.13.10) بعد الترحيل: التركيز في أول خانة إدخال (رقم الصف) — يُعاد بعد إغلاق نافذة التأكيد، فويندوز يعيده
+        حينها إلى الخانة التي ضُغط فيها Enter (البيان) بعد أن يكون البرنامج قد وضعه في الأولى"""
+        def go():
+            try:
+                if widget is not None and widget.winfo_exists():
+                    widget.focus_set()
+            except Exception:
+                pass
+        for ms in (60, 250, 600):
+            self.after(ms, go)
+
     def submit_unified_op(self):
         cat = self.current_op_cat
         name = self.clean_name(self.combo_op_name.get())
@@ -21776,7 +21789,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             if isinstance(target, tuple):
                 target = target[0]
             if target is not None:
-                self.after(60, lambda t=target: t.focus_set())
+                self.refocus_entry(target)
 
     # =========================================================================
     # --- كشف حركة العامل/المكينة المدمج داخل شاشة العمليات مباشرة ---
