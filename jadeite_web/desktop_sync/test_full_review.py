@@ -142,7 +142,10 @@ print("✔ الحركات الست لسطر الفاتورة تُختم بفتر
 # ═══ ٣) القيد اليومي بطرفيه، وحركة المبيعات بفاتورتها ═══
 gen = body("open_edit_invoice_ui")
 assert "partner = self.journal_partner(" in gen
-assert 'partner["الوزن"] = inv["الوزن"]' in gen and 'self.delete_invoice_from_db(partner["رقم الفاتورة"])' in gen
+assert 'partner["الوزن"] = inv["الوزن"]' in gen
+assert 'if not self.delete_invoice_from_db(partner["رقم الفاتورة"], any_period=True):' in gen
+assert 'if not self.save_invoice_to_db(partner["رقم الفاتورة"], partner):' in gen
+assert gen.count("self.abort_step(step)") == 2, "(2.14.0) القيد بطرفيه أو لا شيء"
 assert "self.open_sale_invoice_editor(key)" in gen and 'inv["النوع"] in self.SALE_TYPES' in gen
 assert "if new_w < 0:" in gen and "valid_date(entry_date.get())" in gen
 print("✔ نافذة الحركة: القيد يُعدَّل ويُحذف بطرفيه، وحركة المبيعات تُفتح بفاتورتها، والوزن السالب والتاريخ الخاطئ يُرفضان")

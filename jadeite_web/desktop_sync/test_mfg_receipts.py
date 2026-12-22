@@ -125,7 +125,7 @@ class App(ns["Base"]):
         self.mark_backup_dirty()
         return True
 
-    def delete_invoice_from_db(self, inv_id, reason=None):
+    def delete_invoice_from_db(self, inv_id, reason=None, period=None, any_period=False):
         self.invoices.pop(inv_id, None)
         self.mark_backup_dirty()
         return True

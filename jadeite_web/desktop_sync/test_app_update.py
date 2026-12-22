@@ -157,8 +157,10 @@ i_row = layout.index("tools_row = ctk.CTkFrame(tools_col")
 i_theme = layout.index("self.btn_theme = ctk.CTkButton(tools_row")
 i_search = layout.index("btn_search_all = ctk.CTkButton(\n            tools_row")
 assert i_upd < i_row < i_theme < i_search
-assert 'text="⬆️ تحديث"' in layout and "command=self.open_app_update" in layout
-assert 'self.btn_app_update.pack(fill="x", pady=(0, 4))' in layout
+assert 'text="⬆️ تحديث"' in layout and "command=self.app_update_clicked" in layout
+clicked = body("app_update_clicked")                    # (2.13.7) المنشور أولاً إن وُجد أحدث، وإلا نافذة الملف
+assert clicked.index("return self.install_published_update()") < clicked.index("return self.open_app_update()")
+assert 'self.btn_app_update.pack(side="right", fill="x", expand=True)' in layout      # (2.14.0) بجانبه النسخ والفلاشة
 print("✔ زر «⬆️ تحديث» أعلى الشريط فوق زرّي «فاتح» و«بحث» مباشرة وبعرضهما")
 
 # لوحة المدير (شاشة أسماء المصانع): الزر نفسه في أعلاها، بنافذة التحديث نفسها

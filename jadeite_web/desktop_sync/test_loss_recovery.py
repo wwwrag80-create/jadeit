@@ -113,6 +113,7 @@ def print_single_inout_operation(self, i): pass
 def print_single_journal_entry(self, ref): pass
 def print_analysis_vouchers(self, ids): self.printed = list(ids)
 def after(self, ms, fn=None): pass
+def refocus_entry(self, widget): pass                 # (2.13.10) التركيز بعد الترحيل: للواجهة
 def get_smart_default_date(self): return "2026-09-01"
 def get_actual_section_khayas(self, cat, target_month=None, **k): return self._live.get((cat, target_month), 0.0)
 def get_section_khayas_parts(self, cat, target_month=None): return self._parts[(cat, target_month)]

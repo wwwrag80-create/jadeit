@@ -61,6 +61,7 @@ body += textwrap.dedent('''
     def refresh_visible_screen(self): pass
     def warm_screens(self): pass
     def save_invoice_to_db(self, i, inv): return True
+    def push_undo(self, label, auto=False): return None
     def get_smart_default_date(self): return "2026-09-15"
     def stage_types(self, c):
         m, q, _r = self.get_stage_config(c)

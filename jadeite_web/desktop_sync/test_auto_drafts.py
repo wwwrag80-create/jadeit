@@ -181,6 +181,9 @@ b.run_timers()
 assert not os.path.exists(path), "فاتورة فارغة لا مسودة لها"
 commit = member("commit_sale_invoice")
 assert flat('committed_groups = self.post_sale_rows(self.pending_sale_rows, name, full_dt, manual_no, note, kind=kind) '
+            'if committed_groups is None: '
+            'self.abort_step(step) # (2.14.0) لم تُحفظ كاملة: لا يبقى بعضها، والسطور باقية في الشاشة '
+            'return '
             '# رُحِّلت: مسودتها التلقائية تُمسح فوراً — لا تعود بعد انقطاع فتُرحَّل مرتين (1.93) '
             'self.discard_draft("sales")') in flat(commit)
 assert 'self.discard_draft("sales")' in member("suspend_sale_invoice")

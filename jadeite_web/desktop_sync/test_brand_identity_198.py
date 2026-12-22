@@ -165,11 +165,11 @@ def make_app():
 
 
 app, store = make_app()
-# (2.11) لا ترويسة مصنعٍ بعينه في البرنامج: الافتراضي اسم الحساب وحده (لا عنوان ولا سجل تجاري لمصنعٍ آخر)
-assert App.LETTERHEAD_AR == () and App.LETTERHEAD_EN == () and not any(App.BRAND_DEFAULT.values())
-assert app.letterhead_ar() == ("حساب العميل",) and app.letterhead_en() == (), "الافتراضي اسم الحساب وحده"
+# (2.13.5 بطلب المستخدم) الشعار والترويسة: هوية جاديت كما كانت حرفياً ما لم يضبط المصنع هويته
+assert App.LETTERHEAD_AR[0] == "مصنع جاديت للتصنيع" and App.LETTERHEAD_EN[0] == "Jadeite Factory"
+assert app.letterhead_ar() == App.LETTERHEAD_AR and app.letterhead_en() == App.LETTERHEAD_EN, "الافتراضي هوية جاديت"
 assert not app.brand_is_custom() and app.brand_display_name() == "حساب العميل"
-assert app.brand_identity()["short_ar"] == "حساب العميل"
+assert app.brand_identity()["short_ar"] == "مصنع جاديت"
 assert app.brand_logo_image().size == (30, 60), "الشعار الافتراضي: جاديت"
 
 data = {"name_ar": "  مصنع النور  ", "short_ar": "", "addr1_ar": "جدة - الصناعية", "addr2_ar": "", "cr": "4030000000",
@@ -207,14 +207,13 @@ assert store == before and app.letterhead_ar()[0] == "مصنع النور", "ا�
 # قيمٌ تالفة لا توقف البرنامج
 store["brand_identity"] = "{not json"
 store["brand_logo_png"] = "@@@"
-assert app.letterhead_ar() == ("حساب العميل",) and app.brand_logo_image().size == (30, 60) and errors
+assert app.letterhead_ar() == App.LETTERHEAD_AR and app.brand_logo_image().size == (30, 60) and errors
 store["brand_identity"] = json.dumps(["list"])
-assert app.letterhead_ar() == ("حساب العميل",)
+assert app.letterhead_ar() == App.LETTERHEAD_AR
 # حسابٌ آخر (قاعدة أخرى) هويته مستقلة
 other, _s = make_app()
-other.client_name = "مصنعٌ آخر"
-assert other.letterhead_ar() == ("مصنعٌ آخر",)
-print("✔ بيانات الترويسة لكل حساب: الافتراضي اسم الحساب وحده (لا مصنعٌ بعينه)، والفارغ لا يُطبع، والشعار يُحفظ/يُحذف/يعود، والمعاينة لا تكتب")
+assert other.letterhead_ar() == App.LETTERHEAD_AR
+print("✔ بيانات الترويسة لكل حساب: الافتراضي جاديت حرفياً، والفارغ لا يُطبع، والشعار يُحفظ/يُحذف/يعود، والمعاينة لا تكتب")
 
 # ═══ ٣) نسخة العميل: الهوية على الجهاز لشاشة الدخول ═══
 tmp = tempfile.mkdtemp()

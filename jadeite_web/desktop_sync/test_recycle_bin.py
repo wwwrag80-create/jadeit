@@ -73,9 +73,10 @@ assert "self.ensure_recycle_bin(cursor)" in init and init.index("ALTER TABLE mon
 ens = member("ensure_recycle_bin")
 assert 'cursor.execute("DELETE FROM delete_context")' in ens, "سببٌ عالق من إغلاقٍ مفاجئ يُمسح عند الفتح"
 dele = member("delete_invoice_from_db")
-assert "def delete_invoice_from_db(self, inv_id, reason=None):" in dele
-assert dele.index("self._bin_reason(cursor, reason)") < dele.index('DELETE FROM invoices WHERE invoice_id') < dele.index(
+assert "def delete_invoice_from_db(self, inv_id, reason=None, period=None, any_period=False):" in dele
+assert dele.index("self._bin_reason(cursor, reason)") < dele.index('DELETE FROM invoices WHERE invoice_id') < dele.rindex(
     "self._bin_reason(cursor, None)")
+assert dele.count("self._bin_reason(cursor, None)") == 3, "(2.14.0) الحذف الممنوع (فترةٌ أخرى أو مقفلة) يمسح السبب أيضاً"
 assert "self._bin_reason(cur, f\"تراجع" in member("apply_undo_step") and "self._bin_reason(cur, None)" in member("apply_undo_step")
 assert "مع حركاته" in member("delete_worker_from_db") and "تصفير البيانات كلها" in member("wipe_system_data")
 reasons = const("DELETE_REASONS")

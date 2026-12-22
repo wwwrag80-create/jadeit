@@ -103,9 +103,9 @@ head = member("draw_pdf_letterhead")
 assert "self.draw_pdf_letterhead(" in page and "APP_LOGO_B64" not in page and "45 * mm" not in page
 assert '"رقم الفاتورة"' in page and 'd.get("manual_no")' in page and "box(M, band_top, side_w" in page
 assert "self.letterhead_ar()" in head and "self.letterhead_en()" in head and "self.pdf_logo()" in head
-assert App.LETTERHEAD_AR == () and App.LETTERHEAD_EN == () and not any(App.BRAND_DEFAULT.values()), \
-    "(2.11) لا ترويسة مصنعٍ بعينه: كل مصنع من «🏷️ هوية المصنع»"
-assert 'resource_path("jadeite_logo.png")' in member("default_brand_logo") and "self.brand_logo_image()" in member("pdf_logo")
+assert App.BRAND_DEFAULT["name_ar"] == App.LETTERHEAD_AR[0], "(2.13.5) الافتراضي هوية جاديت، ولكل مصنعٍ هويته إن ضبطها"
+assert App.LETTERHEAD_AR[0] == "مصنع جاديت للتصنيع" and App.LETTERHEAD_EN[0] == "Jadeite Factory"
+assert "JADEITE_LOGO_B64" in member("default_brand_logo") and "self.brand_logo_image()" in member("pdf_logo")
 assert App.SALES_SUMMARY_MIN_ROWS == 26 and "max(len(page_rows), fill_rows) if is_last" in page
 assert '"بضاعة صادرة" if page_no == 1 else "بضاعة صادرة (تابع)"' in page and "فاتورة مبيعات" not in page.split('"""')[2], \
     "عنوان القالب «بضاعة صادرة» (الدفعة ٣٣)"
@@ -140,7 +140,7 @@ if HAVE_RL:
         g["ARABIC_SHAPING_AVAILABLE"] = False
     for name in ("resource_path", "_ARABIC_FONT_NAME", "_ARABIC_FONT_BOLD_NAME", "_ARABIC_FONT_PATH_USED",
                  "_register_arabic_font", "_PDF_SYMBOL_RANGES", "_PDF_SYMBOL_SWAP", "_PDF_GLYPHS", "_pdf_font_has",
-                 "pdf_text", "ar", "fit_font_size", "vcenter_baseline", "APP_LOGO_B64",
+                 "pdf_text", "ar", "fit_font_size", "vcenter_baseline", "APP_LOGO_B64", "JADEITE_LOGO_B64",
                  "sale_standing_weight", "sale_bound_weight"):
         exec(module_src(name), g)
     g["__file__"] = os.path.abspath(TARGET)

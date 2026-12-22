@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""(2.13.3) «ما أبغى جهاز المصنع يلاحظ شي أو يظهر له إشعار عن الرابط»: على جهاز المصنع (حساب عميل) لا زرّ «مباشر»،
-ولا رسالة أسفل البرنامج بعد عمليةٍ من الرابط (ولا من دوال الحفظ أثناءها)، ولا صفحة دخولٍ أو مُثبِّتٌ يُفتح وحده، ولا ذكر
+"""(2.13.3) «ما أبغى جهاز المصنع يلاحظ شي أو يظهر له إشعار عن الرابط»: على جهاز المصنع (حساب عميل)
+(2.14.0) زرّ «مباشر» عاد بحاله («أصبح لا يظهر، ولا يمكن رؤية شيء، والرابط لا يعمل») ويقول ما ينقصه — وبقي الباقي: لا رسالة أسفل البرنامج بعد عمليةٍ من الرابط (ولا من دوال الحفظ أثناءها)، ولا صفحة دخولٍ أو مُثبِّتٌ يُفتح وحده، ولا ذكر
 للرابط في «المحذوفات» ولا في رسالة النافذة القديمة — والرابط يعمل في الخلفية كما هو. صاحب البرنامج: Ctrl+Shift+L."""
 import ast, io, sys, textwrap
 
@@ -33,13 +33,33 @@ a.client_id = "c1"
 assert not a.live_hidden(), "برنامج المدير يرى زرّه"
 print("✔ الوضع الخفي لجهاز المصنع وحده (حساب عميل)، لا لبرنامج المدير ولا لمرآته ولا للجلسة المحلية")
 
-# ٢) لا زرّ «مباشر»، وCtrl+Shift+L لصاحب البرنامج
-assert 'if not getattr(self, "view_only", False) and not self.live_hidden():' in src
-assert src.index("and not self.live_hidden():") < src.index("self.btn_live_view = ctk.CTkButton(")
+# ٢) زرّ «مباشر» يظهر على جهاز المصنع (2.14.0) ويقول ما ينقصه، وCtrl+Shift+L كما كان
+at = src.index("self.btn_live_view = ctk.CTkButton(")
+guard_line = src[:at].rstrip().splitlines()[-1].strip()
+assert guard_line == 'if not getattr(self, "view_only", False):', guard_line
+ns2 = {}
+exec("class B:\n" + textwrap.indent(member("live_need"), "    "), ns2)
+
+
+class Rel:
+    def __init__(self, state):
+        self.state = state
+
+
+b = ns2["B"]()
+assert b.live_need() == "", "الرابط متوقف: لا شيء ينقص"
+for live, want in (({"server": 1, "relay": None, "exe": None}, "install"), ({"server": 1, "relay": Rel("login"), "exe": "x"}, "login"),
+                   ({"server": 1, "relay": Rel("enable"), "exe": "x"}, "login"), ({"server": 1, "relay": Rel("ready"), "exe": "x"}, ""),
+                   ({"server": 1, "relay": Rel("retry"), "exe": "x"}, ""), ({"server": 1, "relay": None, "exe": "x"}, "")):
+    b._live = live
+    assert b.live_need() == want, (live, want)
+upd = member("update_live_button")
+assert upd.index("if need:") < upd.index("elif running and guard is not None and guard.ok:"), "ما ينقص يُعرض قبل حال الحارس"
+assert "🌐 العرض المباشر" in member("open_live_view_dialog"), "النافذة تقول أين يُفتح رابط المدير"
 keys = member("_on_ctrl_number_key")
 assert "int(getattr(event, \"state\", 0) or 0) & 0x0001" in keys and "self.open_live_view_dialog()" in keys
 assert 'getattr(event, "keycode", 0) == 76' in keys, "بأي لغة كتابة"
-print("✔ لا زرّ «مباشر» على جهاز المصنع، ونافذة الرابط بـCtrl+Shift+L وحدها")
+print("✔ زرّ «مباشر» ظاهرٌ على جهاز المصنع بحاله وما ينقصه (تثبيت أو دخول)، ونافذته منه أو بـCtrl+Shift+L")
 
 # ٣) لا رسالة أسفل البرنامج: لا «📡 من رابط المدير»، ولا رسائل دوال الحفظ أثناء عمليةٍ من الرابط
 note = member("live_device_notice")
@@ -64,4 +84,4 @@ shown = [n.value for n in ast.walk(ast.parse(stale)) if isinstance(n, ast.Consta
 assert "تغيّرت هذه العملية" in shown and not any("رابط" in t for t in shown), "نصوص الرسالة بلا ذكر الرابط"
 print("✔ «المحذوفات» ورسالة النافذة القديمة بلا ذكر الرابط")
 
-print("\n✅ 2.13.3: الرابط خفيٌّ على جهاز المصنع — يعمل في الخلفية بلا زرٍّ ولا رسالة ولا نافذة")
+print("\n✅ 2.13.3/2.14.0: زرّ «مباشر» ظاهر، والرابط بلا رسالةٍ ولا إشعارٍ ولا نافذةٍ تُفتح وحدها")

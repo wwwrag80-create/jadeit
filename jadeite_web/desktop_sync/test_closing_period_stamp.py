@@ -16,7 +16,8 @@ assert "period=None" in post and 'inv["period"] = period' in post
 print("✔ قيد الإقفال يُختم بفترة الشهر المُقفَل صراحةً")
 
 split = seg("close_split_khayas_box")
-assert "period=month" in split and split.count("period=month") == 2
+assert "for share, why in ((share_net," in split and "(share_pos," in split and "period=month" in split
+assert "is False:\n                self.abort_step(step)" in split, "(2.14.0) القيدان معاً أو لا شيء"
 print("✔ إقفال المصنعين/المركبين يمرّر الفترة لقيديه معاً")
 assert "self.period_closing_datetime(month)" in split
 print("✔ ويؤرّخ القيد في آخر الشهر المُقفَل")

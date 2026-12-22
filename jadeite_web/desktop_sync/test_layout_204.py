@@ -17,7 +17,7 @@ def member(name):
 
 build = src[src.index("top_frame = ctk.CTkFrame(self.content_area"):src.index("self.main_shell = ctk.CTkFrame(self.content_area")]
 assert "self.flow_wrap(top_frame, [treasury_display_frame, tools_col, getattr(self, \"_btn_global_undo\", None)," in build
-assert "period_column, status_box], padx=6, pady=3)" in build and 'status_box._flow_side = "left"' in build
+assert "period_column, status_box if mirror else None], padx=6, pady=3)" in build and 'status_box._flow_side = "left"' in build
 assert "status_box._flow_alone, status_box._flow_need = status_layout, status_need" in build
 assert 'self.flow_wrap(header_bar, list(header_bar.winfo_children()), side="left", padx=5, pady=4)' in \
     member("build_inquiries_tab")

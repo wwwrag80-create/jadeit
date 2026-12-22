@@ -133,7 +133,7 @@ class App(ns["Base"]):
         self.mark_backup_dirty()
         return True
 
-    def delete_invoice_from_db(self, inv_id, reason=None):
+    def delete_invoice_from_db(self, inv_id, reason=None, period=None, any_period=False):
         self.invoices.pop(inv_id, None)
         self.mark_backup_dirty()
         return True
@@ -581,7 +581,7 @@ exec("class Paper:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in (
     "SB_KHAYAS_KEYS", "sb_paper_spec", "sb_neighbor", "BRAND_FIELDS", "BRAND_DEFAULT", "_brand_setting",
     "brand_identity")), pns)
 paper = pns["Paper"]()
-paper.client_name = "مصنع الاختبار"            # (2.11) رأس القالب: اسم الحساب ما لم تُضبط هوية المصنع
+paper.client_name = "مصنع الاختبار"            # (2.13.5) رأس القالب: هوية جاديت ما لم تُضبط هوية المصنع
 spec = paper.sb_paper_spec()
 L = paper.set_voucher_layout(compact=True)
 P = paper.set_voucher_layout()
@@ -602,7 +602,7 @@ assert calcs == {"p1_khayas", "asm_khayas", "weight_after", "total", "p2_khayas"
                  "minus_diamond", "net", "net2", "gems2", "stones_disc", "bound", "pct2", "mfg_name",
                  "maker", "asm_row_view"}, calcs          # (2.08) المصنّع وصفّه، وصفّ المركّب — للعرض
 titles = {el[3] for el in spec if el[0] == "text"}
-assert {"مصنع الاختبار", "NO:", "التصنيع", "البوليش", "التركيب", "بوليش 2", "الوزن النهائي", "الاجمالي", "الأجمالي",
+assert {"مصنع جاديت", "NO:", "التصنيع", "البوليش", "التركيب", "بوليش 2", "الوزن النهائي", "الاجمالي", "الأجمالي",
         "اسم العميل:", "رقم الموديل:", "المصنّع:", ":DATE", "اسم المركب:", "النوع:", "الوزن بعد", "السلسال",
         "الوزن الأجمالي:", "ناقص فصوص", "الوزن الصافي", "الوزن المقيد", "توقيع المدير", "توقيع المحاسب",
         "توقيع مدير الانتاج"} <= titles

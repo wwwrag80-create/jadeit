@@ -46,8 +46,8 @@ assert "push_undo" in dw
 print("✔ حذف الاسم يُبقي حركاته المحاسبية (والحذف الكامل بخيار صريح)")
 
 box = seg("perform_khayas_box_deletion")
-assert "keep_transactions=False" in box
-print("✔ حذف صندوق الخياس يحذف حركاته صراحةً (سلوك مقصود بعد تأكيد المستخدم)")
+assert "keep_transactions=False" not in box and "self.delete_invoice_from_db(inv_id, any_period=True)" in box
+print("✔ حذف صندوق الخياس يحذف حركاته بعينها — ولا يحذف حركات اسم عامله في الأقسام الأخرى (2.14)")
 
 # ═══ ٤) التراجع ═══
 for fn in ("push_undo", "undo_last_action", "apply_undo_step", "can_undo"):
