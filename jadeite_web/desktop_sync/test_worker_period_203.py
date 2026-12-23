@@ -180,7 +180,7 @@ yc = member("on_year_changed")
 assert "self.on_period_changed(month)" in yc and "m in recorded" in yc
 assert "self.combo_active_year = ctk.CTkOptionMenu(period_frame" in src and "command=self.on_year_changed" in src
 assert "if getattr(self, \"current_display_month\", None):" in member("known_periods"), "شهرٌ أُضيف يظهر بسنته"
-assert '<optgroup label="سنة {esc(year)}">' in src, "الرابط: الفترات مجمّعةً بسنواتها"
+assert '<select class="yr"' in src and "years.get(year, periods)" in src, "الرابط: السنة ثم فتراتها وحدها (2.15)"
 dlg = member("open_move_worker_period_dialog")
 assert "self.plan_worker_period_move(cat, name, source, month)" in dlg and "for i in range(12):" in dlg
 assert 'state="disabled" if m == source' in dlg and "self.move_worker_to_period(cat, name, source, target)" in dlg

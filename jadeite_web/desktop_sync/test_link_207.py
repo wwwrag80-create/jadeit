@@ -415,8 +415,8 @@ html = member("live_html")
 assert 'rel="manifest"' in html and "apple-touch-icon" in html and 'data-app="{esc(APP_VERSION)}"' in html
 assert '<details class="more" open><summary>المزيد</summary>' in html and '<div class="navtrack"><i></i></div>' in html
 assert '("v", "c", "w", "kind", "f", "op", "s")' in html, "نماذج GET بلا المفتاح (في المسار)"
-assert "self.live_locks_html(params)" in member("live_view_control")
-print("✔ الصفحات: رمز النماذج في كل نموذج، والروابط /m/، والأيقونة، و«المزيد» مفتوحاً، وشريط الأقسام، و«الرموز والأقفال»")
+assert "live_locks_html" not in src and "self.live_clear_pins()" in member("open_live_view_dialog"), "2.15: بلا لوحة تحكم"
+print("✔ الصفحات: رمز النماذج في كل نموذج، والروابط /m/، والأيقونة، و«المزيد» مفتوحاً، وشريط الأقسام")
 
 # ═══ ١٢) البرامج الثلاثة على الجوال ═══
 SW = ast.literal_eval(module_node("LIVE_SW_JS").value.func.value.func.value)
@@ -436,7 +436,7 @@ for need in ("PC='jd-pages-v1'", "MINE=/^(jd-|jadeite-)/", "return k!==PC&&MINE.
              "ms=nav?(hit?2000:9000)", "return fromCache(hit)", "if(r.status===401){state='auth';break}",
              "it.rej=(j&&j.lines&&j.lines[0])", "e.tag==='mw-out'", "e.tag==='mw-pages'", "offline/pack",
              "تعديل هذا المستند يحتاج جهاز المصنع", "هذه اللوحة مقفلة، يرجى إدخال الرمز", "locked(hit)?lockedPage(u)",
-             "!/[?&](m|qd)=/.test(u)", "var alt=await nearest(c,u,t);if(alt)return",
+             "!/[?&](m|qd)=/.test(u)", "alt=hit||direct||!nav?null:await find(c,u,true)", "return waitPage(u,why,code,await others(c,u))",
              "if(DROP.indexOf(k)<0&&v!=='')", "var PACK=8;", "while(todo.length&&fails<5)", "(p.t||1)===1", "sv.v!==v||!sv.ok||(sv.due&&now>=sv.due)||now-sv.t>30*60000"):
     assert need in SW, need
 for need in ("ver'+(first?'':'?w='+encodeURIComponent(last))", "Date.now()-touch>=3000", "navigator.storage.persist()",

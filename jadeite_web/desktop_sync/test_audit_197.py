@@ -102,16 +102,20 @@ print("✔ نسخةٌ واحدة من البرنامج على الحساب ال�
 
 # ═══ ٦) نسخة في مكانٍ آخر (فلاش/OneDrive) ═══
 import sqlite3
-ns = {"os": os, "sqlite3": sqlite3}
-exec(module_src("replace_db_file").replace("gc.collect()", "pass"), dict(ns, time=__import__("time")))
-ns["replace_db_file"] = lambda a, b: os.replace(a, b)
+import contextlib, datetime, gc, hashlib, json as _json, re as _re, shutil as _sh, time as _time
+ns = {"os": os, "sys": sys, "sqlite3": sqlite3, "contextlib": contextlib, "datetime": datetime, "gc": gc, "hashlib": hashlib,
+      "json": _json, "re": _re, "shutil": _sh, "time": _time, "APP_VERSION": "x", "log_cloud_error": lambda *a: None,
+      "load_ui_prefs": dict, "save_ui_pref": lambda *a: None, "device_identity": lambda: ("d" * 32, "PC")}
+for name in ("_remove_db_files", "replace_db_file"):
+    exec(module_src(name), ns)
+exec(src[src.index('USB_BACKUP_PREF = "usb_backup_v1"'):src.index("try:\n    _apply_theme_defaults()")], ns)   # (2.15) محرّك النسخ
 exec("class C:\n" + textwrap.indent(member("export_backup_copy"), "    "), ns)
 c = ns["C"]()
-c.db_path = os.path.join(tmp, "live.db")
+c.db_path, c.client_id, c.client_name, c.usb_enabled = os.path.join(tmp, "live.db"), "c1", "مصنع", lambda: False
 con = sqlite3.connect(c.db_path)
 con.execute("PRAGMA journal_mode=WAL")
-con.execute("CREATE TABLE invoices (invoice_id INTEGER PRIMARY KEY, weight REAL)")
-con.executemany("INSERT INTO invoices VALUES (?, ?)", [(i, i * 1.5) for i in range(1, 51)])
+con.execute("CREATE TABLE invoices (invoice_id INTEGER PRIMARY KEY, weight REAL, date_time TEXT)")
+con.executemany("INSERT INTO invoices VALUES (?, ?, '2026-12-01')", [(i, i * 1.5) for i in range(1, 51)])
 con.commit()                                  # يبقى مفتوحاً: النسخة أثناء العمل (WAL)
 out = os.path.join(tmp, "usb", "copy.db")
 os.makedirs(os.path.dirname(out))

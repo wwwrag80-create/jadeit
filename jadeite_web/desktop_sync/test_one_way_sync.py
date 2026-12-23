@@ -59,12 +59,13 @@ for fn in ("open_backup_restore_window", "restore_from_backup", "describe_backup
 print("✔ شاشة استعادة النسخ الاحتياطية موجودة")
 
 rest = seg(cls, "restore_from_backup")
-i_safety = rest.find("before_restore_")
-i_check = rest.find("integrity_check")
-i_swap = rest.rfind("srccon.backup(dst)")
-assert i_safety < i_check < i_swap, "ترتيب الاستعادة غير آمن"
-print("✔ ترتيب الاستعادة آمن: حفظ الوضع الحالي ← فحص سلامة النسخة ← الاستبدال")
-assert 'return False, f"النسخة تالفة' in rest
+stage, put = (ast.get_source_segment(src, next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name))
+              for name in ("stage_backup", "restore_staged_backup"))
+assert rest.index("stage_backup(") < rest.index("restore_staged_backup("), "ترتيب الاستعادة غير آمن"
+assert "integrity_check" in stage and put.index("before_restore_") < put.index('_copy_database(staged["path"], db_path)')
+assert put.rindex('_copy_database(staged["path"], db_path)') < put.index("digest_of(db_path) != want"), "ويُطابَق ما كُتب"
+print("✔ ترتيب الاستعادة آمن: فحص سلامة النسخة ← حفظ الوضع الحالي ← الاستبدال ← المطابقة")
+assert "ملف النسخة تالف" in stage and "لم يتغيّر شيء" in rest
 print("✔ النسخة التالفة تُرفض ولا يتغيّر شيء")
 
 desc = seg(cls, "describe_backup")
@@ -73,7 +74,9 @@ for k in ("mtime", "rows", "periods"):
 print("✔ كل نسخة تُعرض بوقتها وعدد حركاتها وفتراتها — الاختيار واعٍ لا تخميني")
 
 win = seg(cls, "open_backup_restore_window")
-assert "askyesno" in win and "عدد حركاتها" in win
+assert 'self.start_restore(info["path"], win)' in win
+assert "askyesno" in seg(cls, "start_restore") and "عدد الحركات" in ast.get_source_segment(
+    src, next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "backup_summary_lines"))
 print("✔ تأكيد قبل الاستعادة يوضّح النسخة ومحتواها")
 
 print("\n✅ اتجاه المزامنة أحادي: بيانات العميل محميّة تماماً")

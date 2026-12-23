@@ -38,7 +38,7 @@ g = {"os": os, "re": re, "json": json, "hashlib": hashlib, "zipfile": zipfile, "
      "admin_secret_dir": lambda: APPDATA}
 for name in ("HOT_RUNTIME", "HOT_UPDATE_EXT", "HOT_LOCAL_MODULES", "JUP_FORMAT", "hot_update_root", "_hot_vt",
              "read_hot_pointer", "write_hot_pointer", "run_hot_update_if_newer", "clean_relaunch_env",
-             "version_tuple", "app_build_kind", "_jup_safe_name", "read_jup_package", "jup_notes_since",
+             "version_tuple", "app_build_kind", "_jup_safe_name", "read_jup_package",
              "extract_jup_files", "install_hot_package", "rollback_hot_update", "embedded_runtime", "plan_update",
              "UPDATE_SOURCE_NAME", "UPDATE_EXE_RE", "_make_dir", "inspect_update_package"):
     exec(module_src(name), g)
@@ -108,8 +108,6 @@ try:
         "نافذة الاختيار تعرض كل الملفات أولاً (الواتساب يغيّر الامتداد)"
     print("✔ الحزمة كما تصل من الواتساب تُقبل: ‎.jup.zip، «(1)»، بلا امتداد، ‎.bin، ‎.dat، أو مضغوطة داخل zip — "
           "تُعرف من محتواها؛ والناقصة تطلب إعادة التنزيل، وما ليس حزمة يُرفض")
-    assert g["jup_notes_since"](info, "1.66.2") == [("1.67.1", ["جديد 1.67.1"])]
-    assert [v for v, _ in g["jup_notes_since"](info, "1.60.0")] == ["1.67.1", "1.66.2"]
     P = g["plan_update"]
     assert P(info, True, KIND, "1.67.0", 1)["mode"] == "hot" and "ثوانٍ" in P(info, True, KIND, "1.67.0", 1)["text"]
     assert P(info, False, KIND, "1.67.0", 1)["mode"] == "jup_copy"
@@ -133,7 +131,7 @@ try:
         except ValueError as e:
             errors.append(str(e))
     assert len(errors) == 3 and all(re.search(r"[\u0600-\u06FF]", e) for e in errors), errors
-    print("✔ حزمة ‎.jup تُقرأ دون تنفيذ شيء منها: الإصدار والنوع ومستوى exe المطلوب و«ما الجديد» منذ إصدارك؛ "
+    print("✔ حزمة ‎.jup تُقرأ دون تنفيذ شيء منها: الإصدار والنوع ومستوى exe المطلوب؛ "
           "والملف التالف أو بلا بيان أو باسم «..» يُرفض برسالة عربية")
     print("✔ الخطة: exe ← تحديث سريع في ثوانٍ؛ ولا حزمة تحتاج exe أحدث، ولا حزمة المدير على العميل، ولا إصدار أقدم")
 
@@ -259,7 +257,7 @@ try:
             blob = b"".join(zf.read(n) for n in names)
         entry = mup.KINDS[kind][0]
         assert man["kind"] == kind and man["entry"] == entry and os.path.basename(path).startswith(mup.KINDS[kind][1])
-        assert man["version"] in man["notes"] and man["runtime"] == g["HOT_RUNTIME"]
+        assert man["notes"] == {} and man["runtime"] == g["HOT_RUNTIME"]
         assert not re.search(rb"sb_secret_[A-Za-z0-9_-]{8,}", blob), "لا مفتاح سري في الحزمة"
         if kind == "client":
             assert "rageh-1-34-14-cloud.py" not in names, "حزمة العميل بلا ملف المدير"
@@ -270,7 +268,7 @@ try:
             assert "client.jup" in man["files"] and "client.jup" in names
         info = g["read_jup_package"](path)
         assert info["build"] == kind and info["entry"] == entry
-    print(f"✔ صانع الحزمة: حزمتا العميل (أقل من ١٫٢ ميجا) والمدير (ومعها حزمة العملاء)، بصمات صحيحة، «ما الجديد» للإصدار، "
+    print(f"✔ صانع الحزمة: حزمتا العميل (أقل من ١٫٢ ميجا) والمدير (ومعها حزمة العملاء)، بصمات صحيحة، بلا «ما الجديد» (2.15)، "
           f"وحزمة العميل بلا ملف المدير ولا مفتاح سري")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
@@ -284,14 +282,14 @@ assert main.index("sys._jadeite_hot_started = True") < main.index("LoginWindow()
 rp = module_src("resource_path")
 assert '_jadeite_hot_running' in rp and "_MEIPASS" in rp
 dlg = body("open_app_update")
-assert '"*.jup *.exe *.zip"' in dlg and "jup_notes_since(info, APP_VERSION)" in dlg
+assert '"*.jup *.exe *.zip"' in dlg and "ما الجديد" not in src and "jup_notes_since" not in src
 assert "install_hot_package(info, kind" in dlg and "self._relaunch" in dlg and "rollback_hot_update(kind)" in dlg
 fast = dlg[dlg.index("def fast_update"):dlg.index("def go():")]
 assert "askyesno" not in fast and "self.perform_backup()" in fast and "progress.set" in dlg
 assert 'env=clean_relaunch_env()' in body("_relaunch") and 'env=clean_relaunch_env()' in body("_swap_to_update")
 build_src = io.open(os.path.join(os.path.dirname(os.path.abspath(TARGET)), "build_exe.py"), encoding="utf-8").read()
 assert "make_update_package.build_package(args.target" in build_src
-print("✔ البرنامج: يفتح الإصدار المثبَّت قبل أي وحدة أو خط؛ النافذة تقبل ‎.jup وتعرض «ما الجديد» وتثبّت بلا سؤال "
+print("✔ البرنامج: يفتح الإصدار المثبَّت قبل أي وحدة أو خط؛ النافذة تقبل ‎.jup وتثبّت بلا سؤال "
       "إضافي بشريط تقدّم ثم تفتح الجديد، وزر الرجوع؛ وبناء exe يصنع حزمة ‎.jup بجانبه")
 
-print("\n✅ التحديث السريع: حزمة صغيرة، ثوانٍ، «ما الجديد»، تحقق كامل، ورجوع آمن")
+print("\n✅ التحديث السريع: حزمة صغيرة، ثوانٍ، تحقق كامل، ورجوع آمن")

@@ -8,7 +8,7 @@
   • الظل (للقراءة): دوال الشاشات الحقيقية على نسخةٍ ظلّية لا تكتب.
   • الكاتب (للإضافة والتعديل): دوال الترحيل الحقيقية بقيم النموذج مكان الخانات، والكتابة في البرنامج نفسه، وتحديث
     الشاشات على الجهاز، ونوافذ الجهاز تجيب نفسها وتُجمع رسائلها، والطباعة لا تُفتح.
-  • البرنامج: الشاشات الست وأدوات الإضافة والبحث والتحكم، وتحكم المدير (قفل التعديل وإيقاف البرنامج وتثبيت الرابط)
+  • البرنامج: الشاشات الست وأدوات الإضافة والبحث (و2.15: بلا لوحة تحكم)
     في قاعدة بيانات الجهاز، ولا شيء في السحابة."""
 import ast, base64, hashlib, io, json, os, re, shutil, stat, subprocess, sys, tempfile, textwrap, threading, time
 
@@ -486,13 +486,13 @@ root.destroy()
 
 # ═══ ٦) البرنامج: الصفحات والأدوات والتحكم — بلا سحابة ═══
 page = member("live_page")
-assert "self.ensure_screen_built(screen, background=True)" in page and "p if p in periods else self.current_display_month" in page
+assert "self.ensure_screen_built(screen, background=True)" in page and "period = self.live_month(p)" in page
 assert set(re.findall(r'\("(\w+)", "[^"]+", "[^"]+"\)', member("LIVE_SCREENS"))) == {
     "stages", "khayas", "sales", "inbound", "factory", "losses"}
-assert set(re.findall(r'\("(\w+)", "[^"]+", "[^"]+"\)', member("LIVE_TOOLS"))) == {"add", "recent", "set", "book", "control"}, \
-    "1.96.4: المحذوفات ليست في الرابط (تبقى في البرنامج) — و2.05: «📒 الكشوف» يحسبها الجوال"
+assert set(re.findall(r'\("(\w+)", "[^"]+", "[^"]+"\)', member("LIVE_TOOLS"))) == {"add", "recent", "set", "book"}, \
+    "2.15: لوحة التحكم حُذفت من الرابط — و1.96.4: المحذوفات ليست في الرابط (تبقى في البرنامج) — و2.05: «📒 الكشوف» يحسبها الجوال"
 respond = member("live_respond")
-assert 'if method == "POST":' in respond and "self.live_post(params)" in respond and "self.live_backup()" in respond
+assert 'if method == "POST":' in respond and "self.live_post(params)" in respond and "live_backup" not in src
 post = member("live_post")
 assert "nonce in nonces" in post and '"status": 303' in post and "self.live_url(back, m=mid)" in post
 forms = member("live_forms")
@@ -504,7 +504,7 @@ for fn in ('"submit_unified_op"', '"submit_casting_op"', '"submit_polish_op"', '
     assert fn in form, fn
 assert "self.stage_sale_row()" in member("live_sale_post") and "self.commit_sale_invoice()" in member("live_sale_post")
 assert '"update_set_move"' in member("live_do_move") and '"delete_set_move"' in member("live_do_move")
-assert 'params.get("c") != "1"' in member("live_do_move") and 'params.get("c") != "1"' in member("live_do_control")
+assert 'params.get("c") != "1"' in member("live_do_move")
 assert "self.unified_op_fields(" in member("render_unified_fields"), "خانات الشاشة والرابط من مصدرٍ واحد"
 html = member("live_html")
 assert html.count("esc(") >= 15 and 'onchange="this.form.submit()"' in html
@@ -525,17 +525,9 @@ assert "self.stop_live_view(user=False)" in member("on_app_closing")
 assert "self.after(3000, self.start_live_view)" in src and "if self.live_enabled_pref()" in src
 assert "or self.live_pinned()" in member("live_enabled_pref"), "المثبّت يعود مع البرنامج"
 assert "save_ui_pref(LIVE_TOKEN_PREF, token)" in member("live_token"), "المفتاح في تفضيلات الجهاز — لا قاعدة البيانات ولا السحابة"
-# تحكم المدير من رابطه: في قاعدة بيانات الجهاز، ويُطبَّق فوراً، ويبقى بعد إعادة التشغيل
-flags = member("REMOTE_FLAGS")
-assert '"remote_edit_locked"' in flags and '"remote_suspended"' in flags and '"remote_link_pinned"' in flags
-setf = member("set_remote_flag")
-assert "INSERT OR REPLACE INTO settings" in setf and "self.after(50, self.apply_remote_flags)" in setf
-assert 'self.show_access_lock("remote_suspended")' in member("apply_remote_flags")
-assert 'self.remote_flag("edit_locked")' in member("is_edit_locked")
-assert 'if self.remote_flag("suspended"):' in member("hide_access_lock") and "quiet" in member("hide_access_lock")
-assert 'if self.remote_flag("suspended"):' in member("check_access_now")
-assert '"remote_suspended"' in member("ACCESS_LOCK_TEXT")
-assert 'self.after(400, self.apply_remote_flags)' in src
+# (2.15) لوحة التحكم حُذفت من الرابط: ولا قفلٌ أو إيقافٌ قديمٌ منها يبقى على الجهاز بلا مكانٍ يفتحه
+for gone in ("REMOTE_FLAGS", "remote_flag(", "remote_suspended", "live_do_control", "live_view_control"):
+    assert gone not in src, gone
 for gone in ("cloud_publish_live_link", "cloud_get_live_link", 'table("live_links")', "client_publish_live_link", "trycloudflare",
              "LiveTunnel", "_live_publish_async"):
     assert gone not in src, gone
@@ -725,4 +717,4 @@ print("✔ البرنامج: الشاشات الست وأدوات الإضافة
 
 print("✔ 1.96: الرابط في برنامج المدير وحده (الجهاز يتحقق ببصمة المفتاح ويرسل عنوانه)، والملء التلقائي، وآخر العمليات "
       "وحذف أي عملية (الفاتورة كاملة والقيد بطرفيه)")
-print("\n✅ 1.95–1.96: الرابط المباشر الثابت — عرضٌ وإضافة وتعديل ولوحة تحكم، ويظهر في برنامج المدير وحده")
+print("\n✅ 1.95–1.96: الرابط المباشر الثابت — عرضٌ وإضافة وتعديل (بلا لوحة تحكم منذ 2.15)، ويظهر في برنامج المدير وحده")

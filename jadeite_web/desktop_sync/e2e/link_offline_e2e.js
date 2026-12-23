@@ -64,11 +64,15 @@ const swmsg = (page, m) => page.evaluate((m) => new Promise(r => { const c = nav
     res.offLive = await page.textContent('header .live');
     await page.screenshot({ path: OUT + '/p1_offline.png' });
     res.noWait = true;                               // (2.08) والجهاز مطفأ: لا صفحة انتظار أبداً ما دام شيءٌ محفوظاً
-    for (const q of ['v=', 'v=stages&c=' + encodeURIComponent('لا-قسم') + '&p=2026-12', 'v=khayas&p=1999-01', 'v=recentx']) {
+    for (const q of ['v=', 'v=stages', 'v=khayas&p=' + cur, 'v=recentx']) {
       await page.goto(u(q)).catch(() => {});
       await page.waitForTimeout(800);
       if ((await page.content()).indexOf('جارٍ الاتصال بجهاز المصنع') >= 0) { res.noWait = false; res.waitAt = q; }
     }
+    // (2.15) فترةٌ لم تُحفظ: تُسمّى ومعها روابط المحفوظ — ولا تُعرض فترةٌ أخرى مكانها
+    await page.goto(u('v=khayas&p=1999-01')).catch(() => {}); await page.waitForTimeout(500);
+    const nt = await page.evaluate(() => document.body.innerText);
+    res.named = nt.indexOf('صناديق الخياس — 1999-01') >= 0 && nt.indexOf('لم تُحفظ') >= 0 && !(await page.$('table')) && nt.indexOf('المحفوظ على الجوال') >= 0;
     await page.goto(u('v=book'));
     await page.fill('#bk-q', 'أحمد');
     await page.waitForTimeout(400);

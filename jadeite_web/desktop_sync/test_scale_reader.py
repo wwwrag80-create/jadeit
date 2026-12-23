@@ -157,7 +157,7 @@ print("✔ القراءة المتحرّكة تُنتظر حتى تثبت (٣ ث
 
 # الربط في البرنامج
 ind = body("build_scale_indicator")
-assert 'self.bind_all("<F2>", self._on_scale_key, add="+")' in ind and "self.open_scale_settings()" in ind
+assert 'self.bind_all("<F2>", self._on_scale_key, add="+")' in ind and "self.open_scale_settings," in ind
 assert "self.after(500, self._scale_tick)" in body("_scale_tick")
 assert "self.scale_reader.stop(" in body("on_app_closing")
 assert "if not IS_ADMIN_BUILD:\n            self.build_scale_indicator()" in src

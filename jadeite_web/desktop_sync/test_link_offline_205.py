@@ -51,15 +51,15 @@ for js in (CLIENT, BOOK):                         # المضمَّنان في ا
     assert "</script" not in js.lower(), "لا يُغلق وسم الصفحة"
 
 # ═══ ١) «عامل الخدمة» والصفحة والكشوف (2.07 بنى عليها — وتفاصيلها في test_link_207) ═══
-for need in ("pageFetch(req,e)", "late(p,25000)", "var alt=await nearest(c,u,t)", "if(sub==='/ver'||sub==='/offline/list'",
+for need in ("pageFetch(req,e)", "late(p,25000)", "await others(c,u)", "if(sub==='/ver'||sub==='/offline/list'",
              "qAdd({url:req.url,body:body", "self.registration.sync.register('mw-out')", "body:it.body+'&_q=1'",
-             "await qDel(it.seq)", "back.searchParams.set('qd','1')", "if(nav&&isDown())ms=Math.min(ms,1500);"):
+             "await qDel(it.seq)", "back.searchParams.set('qd','1')", "if(nav&&(hit||alt)&&isDown())ms=1500;"):
     assert need in SW, need
-assert SW.index("if(hit)return locked(hit)") < SW.index("late(p,25000)") < SW.index("var alt=await nearest(c,u,t)") \
-    < SW.index("return waitPage(u,why,code)"), \
-    "(2.08) جهازٌ بطيء تُنتظر صفحته؛ والمطفأ: أقرب صفحةٍ محفوظة (القسم نفسه، ثم الكشوف، ثم الرئيسية) — لا صفحة انتظار"
+assert SW.index("if(hit)return locked(hit)") < SW.index("late(p,25000)") < SW.index("return waitPage(u,why,code,await others(c,u))"), \
+    "جهازٌ بطيء تُنتظر صفحته؛ و(2.15) ما لم يُحفظ يُسمّى ومعه روابط المحفوظ — لا تُعرض فترةٌ أو قسمٌ غيره مكانه"
+assert "nearest(" not in SW
 assert SW.index("await qDel(it.seq)") > SW.index("j=await r.json()"), "يُحذف من الطابور بعد قبول الجهاز وحده"
-print("✔ «عامل الخدمة»: الجهاز أولاً ثم المحفوظ، وصفحةٌ لم تُحفظ ← «📒 الكشوف» (والجهاز البطيء تُنتظر صفحته)، "
+print("✔ «عامل الخدمة»: الجهاز أولاً ثم المحفوظ، وصفحةٌ لم تُحفظ تُسمّى (والجهاز البطيء تُنتظر صفحته)، "
       "والعملية والجهاز مطفأ تُحفظ بعنوانها وترتيبها وتُرسل وحدها (ولا تُحذف من الجوال إلا بعد قبولها)")
 for need in ("navigator.serviceWorker.register(PRE+'/sw.js',{scope:PRE+'/'})", "?w='+encodeURIComponent(last)", "n.value=uid()", "crypto.randomUUID()",
              "sw({t:'flush'})", "f.getAttribute('data-sent')", "sw({t:'sync',k:K,v:j.v})"):
@@ -127,6 +127,11 @@ exec("class App:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in MEMB
 
     def live_periods(self):
         return sorted({self.inv_period(i) for i in self.invoices.values()} | {self.current_display_month}, reverse=True)
+
+    LIVE_ALL_SCREENS, LOSSES_ALL = ("factory", "losses", "recent"), "الكل"
+
+    def live_home_period(self):
+        return self.current_display_month
 
     def live_forms(self):
         return [("mfg", "", ""), ("sale", "", "")]
@@ -213,6 +218,8 @@ assert a.live_data_sig() != s2, "اسمٌ جديد يغيّر البصمة"
 m = a.live_manifest()
 qs = [p for p, _f in m["pages"]]
 assert qs[0] == "p=2026-12" and "v=book" in qs and "v=recent" in qs
+assert {"p=2026-11", "v=bal&p=2026-11", "v=bal&p=2026-11&c=tr", "v=recent&p=2026-11", "v=add&p=2026-12", "v=set"} <= set(qs), \
+    "2.15: كل ما يُضغط في الصفحات محفوظٌ هو أيضاً"
 assert "v=khayas&p=2026-11" in qs and "v=stages&p=2026-12&c=%D8%A7%D9%84%D9%85%D8%B5%D9%86%D8%B9%D9%8A%D9%86&w=%D8%B3%D8%A7%D9%84%D9%85" in qs
 assert "v=add&f=sale&p=2026-12&kind=%D8%A7%D9%84%D9%85%D8%A7%D8%B3" in qs, "ونماذج الإضافة (وأنواعها) للتسجيل والجهاز مطفأ"
 assert [d for d, _f in m["data"]][:2] == ["v=data&p=_meta", "v=data&p=2026-12"]

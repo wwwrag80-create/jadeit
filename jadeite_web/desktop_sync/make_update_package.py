@@ -4,7 +4,7 @@
 
 الحزمة ملف zip صغير (أقل من ميجا) فيه:
   manifest.json : النوع (client/admin)، الإصدار، مستوى exe المطلوب (HOT_RUNTIME)، الملف الرئيسي،
-                  بصمة SHA-256 لكل ملف، و«ما الجديد» من RELEASE_NOTES_AR.json
+                  بصمة SHA-256 لكل ملف (وسجل RELEASE_NOTES_AR.json يبقى في المشروع: لا يظهر عند التحديث منذ 2.15)
   ملفات البرنامج: الملف الرئيسي + gold_price.py + scale_reader.py + الشعار والأيقونة
 
 برنامج exe (من 1.67.0) يثبّتها من زر «⬆️ تحديث» في ثوانٍ: بايثون والمكتبات والخطوط في exe نفسه،
@@ -115,9 +115,10 @@ def build_package(kind, out_dir=None, allow_missing_notes=False, regenerate_clie
             ast.parse(data.decode("utf-8"), name)
         files[name] = hashlib.sha256(data).hexdigest()
         blobs[name] = data
+    release_notes(version, allow_missing_notes)          # السجل يُكتب لكل إصدار — ولا يُحمل في الحزمة (2.15: لا يظهر عند التحديث)
     manifest = {"format": "jadeite-update", "format_version": 1, "app": "Jadeite", "kind": kind,
                 "version": version, "runtime": runtime, "entry": entry, "files": files,
-                "notes": release_notes(version, allow_missing_notes),
+                "notes": {},
                 "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
     out_dir = out_dir or os.path.join(HERE, "dist")
     os.makedirs(out_dir, exist_ok=True)

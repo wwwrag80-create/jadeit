@@ -179,7 +179,8 @@ ok(res.get("stmtNorm"), "البحث عن «احمد» يجد «أحمد» (أ/إ
 ok(res.get("offlineSame") and "آخر تحديث" in (res.get("offLive") or ""),
    f"الجهاز مطفأ: الصفحة نفسها من الجوال، والعلامة «{res.get('offLive')}»")
 ok(res.get("offBookRows", 0) >= 2, f"والكشف بكل فتراته من الجوال: {res.get('offBookRows')} صف")
-ok(res.get("noWait"), f"(2.08) صفحةٌ لم تُحفظ بعينها والجهاز مطفأ: أقرب صفحةٍ محفوظة لا صفحة انتظار ({res.get('waitAt')})")
+ok(res.get("noWait"), f"والجهاز مطفأ: كل صفحةٍ محفوظة تُفتح بلا انتظار ({res.get('waitAt') or 'الكل'})")
+ok(res.get("named"), "(2.15) فترةٌ لم تُحفظ: تُسمّى ومعها روابط المحفوظ — ولا تُعرض فترةٌ أو قسمٌ غيرها")
 ok(res.get("queuedBar") and "2 عملية" in res.get("queuedBar", "") or "3 عملية" in res.get("queuedBar", ""),
    f"التسجيل والجهاز مطفأ: «{res.get('queuedBar')}»")
 ok(res.get("qdMsg"), "«محفوظة على الجوال — تُسجَّل في دفاتر المصنع وحدها حين يعود جهاز المصنع»")

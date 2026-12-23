@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.14.0"
+APP_VERSION = "2.15.0"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -654,16 +654,6 @@ def read_jup_package(path):
     return {"type": "jup", "version": version, "build": kind, "runtime": int(man.get("runtime", 1) or 1),
             "entry": entry, "files": dict(files), "notes": notes, "date": str(man.get("date", "")),
             "size": os.path.getsize(path), "file": path}
-
-
-def jup_notes_since(info, current):
-    """ما الجديد: سطور كل إصدار أحدث من الحالي حتى إصدار الحزمة، الأحدث أولاً — [(الإصدار، [سطور])]"""
-    out = []
-    for v, lines in (info.get("notes") or {}).items():
-        if version_tuple(current) < version_tuple(v) <= version_tuple(info.get("version")):
-            out.append((v, [str(x) for x in (lines if isinstance(lines, list) else [lines])]))
-    out.sort(key=lambda item: version_tuple(item[0]), reverse=True)
-    return out
 
 
 def extract_jup_files(info, dest):
@@ -1840,7 +1830,6 @@ LIVE_GUIDE = (
         "إن قال الفحص إن عنوان الجهاز لم يصل: من موقع Tailscale ← Machines ← جهاز المصنع، انسخ اسمه الكامل (ينتهي بـ "
         "ts.net) والصقه في خانة «عنوان جهاز المصنع» ← «💾 حفظ العنوان» — فيُكوَّن الرابط منه بمفتاحك.",
         "اضغط «🌐 فتح» ليفتح على جهازك، أو «📋 نسخ»، أو امسح رمز QR بكاميرا جوالك واحفظ الصفحة على الشاشة الرئيسية.",
-        "من الرابط ← «⚙️ لوحة التحكم» ← «📌 تثبيت الرابط» حتى لا يُوقف من جهاز المصنع (اختياري، موصى به).",
     )),
     ("ملاحظات", (
         "الرابط ثابت لا يتغير، ويعمل ما دام البرنامج مفتوحاً على جهاز المصنع والإنترنت متصلاً.",
@@ -3557,26 +3546,80 @@ def save_ui_pref(key, value):
         log_cloud_error("تعذّر حفظ تفضيلات الواجهة", e)
 
 
-# ── (2.12) النسخ التلقائي للفلاشة: إن تعطّل جهاز المصنع فكل بياناته على الفلاشة، وتُستعاد على جهازٍ آخر بضغطة ──
-#   الفلاشة تُختار مرة؛ في مجلدها «Factory-Backups» علامةٌ برقمٍ عشوائي تُعرف بها ولو تغيّر حرفها (E: ← F:).
-#   كل تغييرٍ في البيانات يُنسخ إليها ما دامت موصولة (بواجهة sqlite للنسخ: سليمةٌ ولو أثناء العمل، ثم فحص سلامتها)،
-#   ملفٌّ لكل يوم يُحدَّث خلاله وآخر 30 يوماً، ومع كل ملفٍ وصفه (الحساب والوقت وعدد الحركات) للاستعادة.
-USB_BACKUP_PREF = "usb_backup_v1"
+# ── (2.12، وأُعيد بناؤه في 2.15) النسخ إلى فلاشة أو أكثر أو قرص، والاستعادة منها على أي جهاز ──
+#   • مكان النسخ يُختار مرة؛ في مجلده «Factory-Backups» علامةٌ برقمٍ عشوائي يُعرف بها ولو تغيّر حرف القرص (E: ← F:).
+#   • كل تغييرٍ يُنسخ إلى كل الأماكن الموصولة: لقطةٌ واحدة سليمة على القرص المحلي (بواجهة sqlite) تُفحص، ثم تُنقل إلى كل
+#     مكانٍ وتُقارن ببصمتها بعد الكتابة، ثم تحلّ مكان نسخة اليوم — فنزع الفلاشة أثناء النسخ لا يُفسد النسخة السابقة.
+#   • لكل جهازٍ ملفّه (اسم الجهاز في اسم الملف): جهازٌ لا يكتب فوق نسخة جهازٍ آخر أبداً. وآخر 30 يوماً لكل جهاز.
+#   • مع النسخة: ما كُتب ولم يُرحَّل، وتفضيلات العرض — فيفتح الجهاز الآخر كأنه الأول. (لا رموز ولا مفاتيح الرابط)
+#   • «نسب» البيانات (BACKUP_LINEAGE_KEY): عدّادٌ لكل جهاز عمل عليها، يزيد مع كل نسخةٍ فيها تغيير. به يُعرف يقيناً — بلا
+#     اعتمادٍ على ساعة الجهاز — هل النسخة تكملةٌ لما هنا (تُستعاد بلا فقد)، أو أقدم منه، أو أن الجهازين عملا كلٌّ وحده.
+USB_BACKUP_PREF = "usb_backup_v1"            # حتى 2.14: مكانٌ واحد — يُقرأ ويُنقل إلى القائمة
+USB_TARGETS_PREF = "usb_backup_v2"           # [{id، rel، path، name، last}]
 USB_FOLDER = "Factory-Backups"
 USB_MARKER = ".factory_backup_target"
 USB_KEEP_DAYS = 30
+BACKUP_INFO_TABLE = "_backup_info"
+BACKUP_LINEAGE_KEY = "_backup_lineage"
+# لا تدخل في بصمة «هل تغيّر العمل؟»: تُكتب وحدها عند فتح البرنامج، أو تخص شكل العرض وحده
+BACKUP_SKIP_TABLES = ("sync_state", "sync_outbox", "change_log", "delete_context", "web_nonces", "live_ops", BACKUP_INFO_TABLE)
+BACKUP_SKIP_SETTINGS = (BACKUP_LINEAGE_KEY, "client_working_period", "cross_period_losses_seen_v1", "_mirror_", "live_",
+                        "remote_", "sidebar_", "home_screen_order", "neg_color_", "last_discount_pct")
+# تفضيلات الجهاز التي ترافق النسخة (شكل العرض والإدخال) — وإعداد الميزان إن لم يكن للجهاز الجديد ميزانٌ مضبوط
+BACKUP_PREFS = ("theme", "sale_kind", "sale_tickets_with_invoice", "sale_barcode_mode", "sb_stages_panel")
+BACKUP_SCALE_PREFS = ("scale_enabled", "scale_port", "scale_baud", "scale_preset")
 
 
 def usb_drive_roots():
-    """جذور الأقراص الموصولة الآن (ويندوز) — والأنظمة الأخرى بالمسار المحفوظ وحده"""
+    """جذور الأقراص الموصولة الآن (ويندوز): الفلاشات والأقراص الداخلية والخارجية — لا أقراص CD ولا أقراص الشبكة (قرص شبكةٍ
+    مقطوع يعلّق البحث؛ ويُختار مجلده يدوياً). والأنظمة الأخرى بالمسار المحفوظ وحده"""
     if os.name != "nt":
         return []
     try:
         import ctypes
-        mask = ctypes.windll.kernel32.GetLogicalDrives()
-        return [f"{chr(65 + i)}:\\" for i in range(26) if mask >> i & 1 and i >= 2]   # لا A: ولا B:
+        k32 = ctypes.windll.kernel32
+        k32.SetErrorMode(1)                    # قارئ بطاقاتٍ فارغ: لا نافذة «أدخل قرصاً» من ويندوز
+        mask = k32.GetLogicalDrives()
+        roots = [f"{chr(65 + i)}:\\" for i in range(26) if mask >> i & 1 and i >= 2]   # لا A: ولا B:
+        return [r for r in roots if k32.GetDriveTypeW(r) in (2, 3)]
     except Exception:
         return [f"{c}:\\" for c in "CDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.exists(f"{c}:\\")]
+
+
+def usb_drive_label(root):
+    """اسم القرص كما في «هذا الكمبيوتر»: «SANDISK (E:)»"""
+    letter = str(root).rstrip("\\/")
+    if os.name != "nt":
+        return os.path.basename(letter) or letter
+    name = ""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(261)
+        if ctypes.windll.kernel32.GetVolumeInformationW(str(root), buf, 261, None, None, None, None, 0):
+            name = buf.value.strip()
+    except Exception:
+        pass
+    return f"{name or 'قرص'} ({letter})"
+
+
+def usb_drives(exclude=()):
+    """[{root، label، free}] الأقراص الموصولة الصالحة للكتابة — عدا ما في exclude (قرص البرنامج نفسه)"""
+    skip = {os.path.normcase(os.path.abspath(x)) for x in exclude if x}
+    out = []
+    for root in usb_drive_roots():
+        if os.path.normcase(os.path.abspath(root)) in skip:
+            continue
+        try:
+            free = shutil.disk_usage(root).free
+        except OSError:
+            continue                           # قارئٌ بلا بطاقة، أو قرصٌ لم يجهز بعد
+        out.append({"root": root, "label": usb_drive_label(root), "free": free})
+    return out
+
+
+def usb_size_text(n):
+    n = float(n or 0)
+    return f"{n / 1073741824:.1f} جيجا" if n >= 1073741824 else f"{max(n / 1048576, 0.1):.1f} ميجا"
 
 
 def usb_split_root(path, roots=None):
@@ -3600,7 +3643,7 @@ def usb_read_marker(folder):
 
 
 def usb_find_target(pref, roots=None):
-    """مجلد النسخ على الفلاشة المختارة إن كانت موصولة (بعلامتها، ولو تغيّر حرفها) — أو None"""
+    """مجلد النسخ إن كان مكانه موصولاً (بعلامته، ولو تغيّر حرف القرص) — أو None"""
     if not pref or not pref.get("id"):
         return None
     cands = [pref.get("path")]
@@ -3618,46 +3661,608 @@ def usb_find_target(pref, roots=None):
     return None
 
 
-def usb_scan_backups(client_id=None, roots=None, extra=()):
-    """كل نسخ الفلاشات الموصولة («Factory-Backups» في جذر القرص أو داخل مجلدٍ واحد منه) — لجهازٍ جديد يبحث عن بياناته:
-    [(المسار، الوصف)] الأحدث أولاً، ولحسابه وحده إن أُعطي"""
-    folders = list(extra)
-    for root in (usb_drive_roots() if roots is None else roots):
-        folders.append(os.path.join(root, USB_FOLDER))
+def usb_load_targets():
+    """أماكن النسخ المحفوظة على هذا الجهاز — ومكان 2.12–2.14 الوحيد إن لم تُنشأ القائمة بعد"""
+    prefs = load_ui_prefs()
+    items = prefs.get(USB_TARGETS_PREF)
+    if items is None:
+        old = prefs.get(USB_BACKUP_PREF)
+        items = [old] if isinstance(old, dict) else []
+    out, seen = [], set()
+    for t in items if isinstance(items, list) else []:
+        if isinstance(t, dict) and t.get("id") and t["id"] not in seen:
+            seen.add(t["id"])
+            out.append(dict(t))
+    return out
+
+
+def usb_save_targets(items):
+    save_ui_pref(USB_TARGETS_PREF, items)
+    # والمفتاح القديم معه: الرجوع إلى الإصدار السابق يجد مكان النسخ كما كان
+    save_ui_pref(USB_BACKUP_PREF, items[0] if items else None)
+
+
+def usb_add_target(chosen):
+    """يجعل قرصاً أو مجلداً مكاناً للنسخ (مجلد «Factory-Backups» فيه وعلامته) ويحفظه ← (نجح؟، المسار أو السبب، المكان)"""
+    chosen = os.path.abspath(chosen)
+    folder = chosen if os.path.basename(os.path.normpath(chosen)) == USB_FOLDER else os.path.join(chosen, USB_FOLDER)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        marker = usb_read_marker(folder)
+        if not marker or not marker.get("id"):
+            marker = {"id": os.urandom(12).hex(), "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
+            with open(os.path.join(folder, USB_MARKER), "w", encoding="utf-8") as f:
+                json.dump(marker, f)
+        probe = os.path.join(folder, ".write_test")          # علامةٌ موجودة على فلاشةٍ صارت للقراءة فقط
+        with open(probe, "w", encoding="ascii") as f:
+            f.write("1")
+        os.remove(probe)
+    except OSError as e:
+        return False, f"تعذّرت الكتابة هناك ({e}) — تأكد أن القرص موصول وغير محميّ من الكتابة", None
+    root, rel = usb_split_root(folder)
+    name = usb_drive_label(root) if os.path.dirname(folder).rstrip("\\/") == str(root).rstrip("\\/") else \
+        os.path.dirname(folder)
+    items = usb_load_targets()
+    target = next((t for t in items if t["id"] == marker["id"]), None)
+    if target is None:
+        target = {"id": marker["id"]}
+        items.append(target)
+    target.update(rel=rel, path=folder, name=name)
+    usb_save_targets(items)
+    return True, folder, target
+
+
+# ── النسب: من يكمل من؟ ──
+def backup_device_tag():
+    """اسم الجهاز في ملف النسخة: «DESKTOP-AB12-3f9c» (اسمه وأول بصمته)"""
+    dev, name = device_identity()
+    short = re.sub(r"[^0-9A-Za-z\u0600-\u06FF-]+", "_", str(name).split(" · ")[0]).strip("_-")[:24] or "PC"
+    return f"{short}-{dev[:4]}"
+
+
+def sqlite_ro_uri(path):
+    """عنوانٌ للقراءة فقط يصح مع العربية والمسافات و«#» ومسارات الشبكة"""
+    from urllib.parse import quote
+    p = os.path.abspath(path).replace("\\", "/")
+    return "file://" + ("" if p.startswith("/") else "/") + quote(p, safe="/:") + "?mode=ro"
+
+
+def backup_content_digest(con):
+    """بصمة العمل نفسه (الحركات والأسماء والمعلّقات والقوالب والنسب…) — لا تتغيّر بمجرد فتح البرنامج"""
+    h = hashlib.sha256()
+    names = [r[0] for r in con.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+    for name in names:
+        if name in BACKUP_SKIP_TABLES:
+            continue
+        h.update(f"\x00{name}\x00".encode("utf-8"))
+        if name == "settings":
+            for key, value in con.execute("SELECT key, value FROM settings ORDER BY key"):
+                if not str(key).startswith(BACKUP_SKIP_SETTINGS):
+                    h.update(repr((key, value)).encode("utf-8", "replace"))
+            continue
+        for row in con.execute(f'SELECT * FROM "{name}" ORDER BY 1'):
+            h.update(repr(row).encode("utf-8", "replace"))
+    return h.hexdigest()
+
+
+def read_backup_lineage(con):
+    try:
+        row = con.execute("SELECT value FROM settings WHERE key = ?", (BACKUP_LINEAGE_KEY,)).fetchone()
+        data = json.loads(row[0]) if row and row[0] else {}
+    except (sqlite3.Error, ValueError):
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get("v"), dict):
+        return {}
+    data["v"] = {str(k): int(n) for k, n in data["v"].items() if isinstance(n, int) and n > 0}
+    return data
+
+
+def bump_backup_lineage(db_path):
+    """قبل كل نسخة: إن تغيّر العمل منذ آخر نسخةٍ يزيد عدّاد هذا الجهاز (ويُكتب في القاعدة) ← العدّادات {الجهاز: رقم}"""
+    with contextlib.closing(sqlite3.connect(db_path, timeout=30)) as con:
+        lin = read_backup_lineage(con)
+        digest = backup_content_digest(con)
+        if lin.get("v") and lin.get("dig") == digest:
+            return lin["v"]
+        dev = device_identity()[0]
+        if lin.get("dev") != dev or not lin.get("me"):
+            lin["me"], lin["dev"] = os.urandom(6).hex(), dev      # جهازٌ جديد على هذه البيانات (أو بعد استعادة)
+        v = dict(lin.get("v") or {})
+        v[lin["me"]] = v.get(lin["me"], 0) + 1
+        lin.update(v=v, dig=digest)
+        con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (BACKUP_LINEAGE_KEY, json.dumps(lin)))
+        con.commit()
+        return v
+
+
+def lineage_relation(local, other, dirty=False):
+    """النسخة (other) بالنسبة لما هنا (local): same نفسها | newer تكملةٌ له | older أقدم منه | diverged عملٌ مختلف في كلٍّ
+    منهما | unknown بلا نسب (نسخةٌ من إصدارٍ أقدم). dirty: هنا عملٌ لم يُنسخ بعد"""
+    if not local or not other:
+        return "unknown"
+    mine = dict(local)
+    if dirty:
+        mine["*"] = 1
+    has_mine = all(other.get(k, 0) >= n for k, n in mine.items())
+    has_other = all(mine.get(k, 0) >= n for k, n in other.items())
+    return "same" if has_mine and has_other else "newer" if has_mine else "older" if has_other else "diverged"
+
+
+def backup_db_facts(con):
+    """(الحركات، الفترات، آخر عملٍ مسجّل، هل القاعدة بلا أي بيانات؟)"""
+    rows = con.execute("SELECT COUNT(*) FROM invoices").fetchone()[0]
+    cols = {c[1] for c in con.execute("PRAGMA table_info(invoices)")}
+    period = "COALESCE(NULLIF(period,''), substr(date_time,1,7))" if "period" in cols else "substr(date_time,1,7)"
+    periods = con.execute(f"SELECT COUNT(DISTINCT {period}) FROM invoices").fetchone()[0]
+    work, binned = "", 0
+    for sql, name in (("SELECT MAX(ts) FROM change_log", "work"), ("SELECT COUNT(*) FROM deleted_invoices", "bin")):
         try:
-            for name in os.listdir(root)[:200]:
-                folders.append(os.path.join(root, name, USB_FOLDER))
+            value = con.execute(sql).fetchone()[0]
+        except sqlite3.Error:
+            continue
+        if name == "work":
+            work = str(value or "")
+        else:
+            binned = value or 0
+    return rows, periods, work, not rows and not binned
+
+
+def local_backup_state(db_path):
+    """حال بيانات هذا الجهاز للمقارنة بالنسخ: {v، dirty، rows، work، empty}"""
+    state = {"v": {}, "dirty": False, "rows": 0, "work": "", "empty": True}
+    if not db_path or not os.path.exists(db_path):
+        return state
+    state["empty"] = False                             # تعذّرت قراءتها (تالفة): لا يُقال «بلا بيانات»
+    try:
+        with contextlib.closing(sqlite3.connect(db_path, timeout=30)) as con:
+            state["rows"], _p, state["work"], state["empty"] = backup_db_facts(con)
+            lin = read_backup_lineage(con)
+            state["v"] = lin.get("v") or {}
+            state["dirty"] = bool(state["v"]) and lin.get("dig") != backup_content_digest(con)
+    except sqlite3.Error:
+        pass
+    return state
+
+
+def compare_with_backup(db_path, backup_path):
+    """ما يفقده هذا الجهاز وما يكسبه لو استُعيدت النسخة ← {rel، mine، theirs، samples}: النسب أولاً، وإلا سجل التغييرات
+    (نسخةٌ من إصدارٍ أقدم). mine/theirs: عدد الحركات الموجودة هنا وحده / في النسخة وحدها (أو مختلفة)"""
+    local = local_backup_state(db_path)
+    out = {"rel": "fresh", "mine": 0, "theirs": 0, "samples": [], "local": local}
+    if local["empty"]:
+        return out
+    cols = "invoice_id, name, op_type, ROUND(weight, 3), period, settled_status"
+    logs = "SELECT id, ts, action, invoice_id FROM change_log WHERE action <> 'تصحيح تلقائي'"
+    sides = []
+    try:
+        for path in (db_path, backup_path):
+            with contextlib.closing(sqlite3.connect(path, timeout=30)) as con:
+                have = {c[1] for c in con.execute("PRAGMA table_info(invoices)")}
+                sql = cols if "period" in have else cols.replace("period", "substr(date_time,1,7)")
+                invoices = set(con.execute(f"SELECT {sql} FROM invoices"))
+                try:
+                    log = set(con.execute(logs))
+                except sqlite3.Error:
+                    log = None
+                sides.append((invoices, log, read_backup_lineage(con).get("v") or {}))
+    except sqlite3.Error:
+        return dict(out, rel="unknown")                # قاعدة الجهاز تالفة: يُقال إن التأكد تعذّر
+    (inv_a, log_a, _va), (inv_b, log_b, vb) = sides
+    only_here = inv_a - inv_b
+    out["mine"], out["theirs"] = len(only_here), len(inv_b - inv_a)
+    out["samples"] = [f"{r[1]} — {r[2]} — {float(r[3] or 0):.2f} ({r[4]})" for r in sorted(only_here, reverse=True)[:5]]
+    rel = lineage_relation(local["v"], vb, local["dirty"])
+    if rel == "unknown" and log_a is not None and log_b is not None and (log_a or log_b):
+        lost, gained = bool(log_a - log_b), bool(log_b - log_a)
+        rel = "diverged" if lost and gained else "older" if lost else "newer" if gained else "same"
+    if rel == "unknown" and not out["mine"]:
+        rel = "newer" if out["theirs"] else "same"
+    out["rel"] = rel
+    return out
+
+
+# ── النسخ ──
+def collect_backup_extras(db_path):
+    """ما يرافق القاعدة: ما كُتب ولم يُرحَّل، وتفضيلات العرض — بلا أي رمزٍ أو مفتاح"""
+    drafts = {}
+    try:
+        with open(db_path + ".drafts.json", encoding="utf-8") as f:
+            data = json.load(f)
+        drafts = data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        pass
+    prefs = load_ui_prefs()
+    return {"drafts": drafts, "prefs": {k: prefs[k] for k in BACKUP_PREFS + BACKUP_SCALE_PREFS if k in prefs}}
+
+
+def make_backup_snapshot(db_path, client_id, client_name, now=None):
+    """لقطةٌ كاملة سليمة على القرص المحلي ومعها وصفها ومرفقاتها ← (مسارها المؤقت، الوصف). ValueError إن لم تسلم"""
+    now = now or datetime.datetime.now()
+    tmp = f"{db_path}.usb-{os.getpid()}-{time.time_ns()}"
+    dev, dev_name = device_identity()
+    try:
+        src, dst = sqlite3.connect(db_path, timeout=30), sqlite3.connect(tmp)
+        try:
+            src.backup(dst)
+            dst.execute("PRAGMA journal_mode=DELETE")
+            if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("النسخة لم تكتمل سليمة — تُعاد في الدورة التالية")
+            rows, periods, work, empty = backup_db_facts(dst)
+            meta = {"format": 2, "account": str(client_name or ""), "client_id": str(client_id or ""),
+                    "time": now.strftime("%Y-%m-%d %H:%M:%S"), "version": APP_VERSION, "rows": rows, "periods": periods,
+                    "work": work, "empty": empty, "device": str(dev_name).split(" · ")[0], "device_id": dev[:16],
+                    "v": read_backup_lineage(dst).get("v") or {}}
+            dst.execute(f"DROP TABLE IF EXISTS {BACKUP_INFO_TABLE}")
+            dst.execute(f"CREATE TABLE {BACKUP_INFO_TABLE} (key TEXT PRIMARY KEY, value TEXT)")
+            dst.executemany(f"INSERT INTO {BACKUP_INFO_TABLE} VALUES (?, ?)", [
+                ("meta", json.dumps(meta, ensure_ascii=False)),
+                ("extras", json.dumps(collect_backup_extras(db_path), ensure_ascii=False))])
+            dst.commit()
+        finally:
+            dst.close()
+            src.close()
+    except BaseException:
+        _remove_db_files(tmp)
+        raise
+    return tmp, meta
+
+
+def copy_file_checked(src, dst):
+    """ينسخ الملف إلى dst ويُفرغه على القرص فعلاً (نزع الفلاشة بعدها آمن)، ثم يقرؤه منه ويقارن بصمته ← بصمته"""
+    want = hashlib.sha256()
+    with open(src, "rb") as a, open(dst, "wb") as b:
+        for chunk in iter(lambda: a.read(1 << 20), b""):
+            want.update(chunk)
+            b.write(chunk)
+        b.flush()
+        os.fsync(b.fileno())
+    got = hashlib.sha256()
+    with open(dst, "rb") as b:
+        for chunk in iter(lambda: b.read(1 << 20), b""):
+            got.update(chunk)
+    if got.digest() != want.digest():
+        raise OSError("ما كُتب على القرص لا يطابق الأصل — القرص تالف أو نُزع")
+    return want.hexdigest()
+
+
+def usb_deliver(snapshot, meta, folder, now=None):
+    """ينقل اللقطة إلى مكان نسخ: ملف هذا الجهاز لهذا اليوم ووصفه ← (نجح؟، المسار أو السبب). نسخ الأجهزة الأخرى لا تُمسّ"""
+    now = now or datetime.datetime.now()
+    label = re.sub(r'[\\/:*?"<>|\s]+', "_", str(meta.get("account") or "نسخة")).strip("_")[:40] or "نسخة"
+    tag = backup_device_tag()
+    path = os.path.join(folder, f"{label}_{now:%Y-%m-%d}_{tag}.db")
+    tmp = path + ".partial"
+
+    ours = re.compile(rf"{re.escape(label)}_\d{{4}}-\d\d-\d\d_{re.escape(tag)}\.db")
+
+    def mine():
+        return sorted(n for n in os.listdir(folder) if ours.fullmatch(n))
+
+    def drop(name):
+        for ext in (".db", ".json"):
+            try:
+                os.remove(os.path.join(folder, os.path.splitext(name)[0] + ext))
+            except OSError:
+                pass
+    try:
+        for n in os.listdir(folder):
+            if n.endswith(f"_{tag}.db.partial"):       # بقايا نسخةٍ لهذا الجهاز قُطعت بنزع الفلاشة
+                try:
+                    os.remove(os.path.join(folder, n))
+                except OSError:
+                    pass
+        size = os.path.getsize(snapshot)
+        old = [n for n in mine() if n != os.path.basename(path)]
+        while shutil.disk_usage(folder).free < size * 1.1 + 65536 and len(old) > 3:
+            drop(old.pop(0))                           # القرص امتلأ: أقدم نسخ هذا الجهاز (وتبقى آخر ثلاث)
+        if shutil.disk_usage(folder).free < size * 1.1 + 65536:
+            return False, f"القرص ممتلئ — يلزم {usb_size_text(size)} فارغة"
+        digest = copy_file_checked(snapshot, tmp)
+        replace_db_file(tmp, path)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(dict(meta, size=size, sha=digest), f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        replace_db_file(tmp, os.path.splitext(path)[0] + ".json")
+        for name in mine()[:-USB_KEEP_DAYS]:
+            drop(name)
+        return True, path
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False, f"تعذّر النسخ ({e}) — تأكد أن القرص موصول"
+
+
+# ── البحث عن النسخ ──
+def usb_backup_meta(path):
+    """وصف النسخة: ملف ‎.json بجانبها، وإلا ما بداخلها (نُسخ ملفها وحده) — {} إن لم يوجد"""
+    try:
+        with open(os.path.splitext(path)[0] + ".json", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    try:
+        with contextlib.closing(sqlite3.connect(sqlite_ro_uri(path) + "&immutable=1", uri=True)) as con:
+            return dict(json.loads(con.execute(f"SELECT value FROM {BACKUP_INFO_TABLE} WHERE key='meta'").fetchone()[0]))
+    except Exception:
+        return {}
+
+
+def usb_scan_backups(client_id=None, roots=None, extra=()):
+    """كل نسخ الأقراص الموصولة («Factory-Backups» في جذر القرص أو داخل مجلدٍ واحد منه)، وما في مجلدات extra مباشرةً (قرصٌ أو
+    مجلدٌ اختاره المستخدم): [(المسار، الوصف)] الأحدث عملاً أولاً، ولحسابه وحده إن أُعطي"""
+    folders = []
+    for f in extra:
+        folders.append((f, True))
+    for root in list(extra) + list(usb_drive_roots() if roots is None else roots):
+        folders.append((os.path.join(root, USB_FOLDER), False))
+        try:
+            for name in sorted(os.listdir(root))[:300]:
+                folders.append((os.path.join(root, name, USB_FOLDER), False))
         except OSError:
             pass
     out, seen = [], set()
-    for folder in folders:
-        if folder in seen or not usb_read_marker(folder):
+    for folder, direct in folders:
+        key = os.path.normcase(os.path.abspath(folder))
+        if key in seen or not (direct or usb_read_marker(folder)):
             continue
-        seen.add(folder)
+        seen.add(key)
         try:
             names = os.listdir(folder)
         except OSError:
             continue
         for n in names:
-            if not n.endswith(".db"):
+            if not n.lower().endswith(".db"):
                 continue
             path = os.path.join(folder, n)
             meta = usb_backup_meta(path)
-            if client_id and meta.get("client_id") and meta.get("client_id") != client_id:
+            if direct and not meta:
+                if not is_program_backup(path):
+                    continue
+                meta = {"time": datetime.datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M:%S")}
+            if client_id and meta.get("client_id") and meta.get("client_id") != str(client_id):
                 continue
             out.append((path, meta))
-    out.sort(key=lambda x: str(x[1].get("time") or ""), reverse=True)
+    out.sort(key=lambda x: (str(x[1].get("work") or x[1].get("time") or ""), str(x[1].get("time") or "")), reverse=True)
     return out
 
 
-def usb_backup_meta(path):
-    """وصف النسخة (ملف ‎.json بجانبها): الحساب والوقت والإصدار وعدد الحركات — {} إن غاب"""
+def is_program_backup(path):
+    """هل الملف قاعدة بيانات هذا البرنامج؟ (فيه جدول الحركات)"""
     try:
-        with open(os.path.splitext(path)[0] + ".json", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+        with contextlib.closing(sqlite3.connect(sqlite_ro_uri(path), uri=True)) as con:
+            con.execute("SELECT invoice_id, weight FROM invoices LIMIT 1").fetchone()
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def latest_per_device(found):
+    """آخر نسخةٍ لكل (حسابٍ وجهاز) من القائمة المرتّبة"""
+    out, seen = [], set()
+    for path, meta in found:
+        key = (meta.get("client_id"), meta.get("device_id"), meta.get("account") if not meta.get("client_id") else "")
+        if key not in seen:
+            seen.add(key)
+            out.append((path, meta))
+    return out
+
+
+def best_backup(found):
+    """(النسخة المقترحة، هل عمل جهازان كلٌّ وحده؟): آخر نسخة لكل جهاز، ويُستبعد ما أكمله جهازٌ آخر — بالنسب لا بالساعة"""
+    last = [x for x in latest_per_device(found) if not x[1].get("empty")]
+    top = [x for x in last if not any(y is not x and lineage_relation(x[1].get("v"), y[1].get("v")) == "newer" for y in last)]
+    if not top:
+        return None, False
+    split = any(lineage_relation(a[1].get("v"), b[1].get("v")) == "diverged" for i, a in enumerate(top) for b in top[i + 1:])
+    return top[0], split
+
+
+# ── الاستعادة ──
+def stage_backup(path, work_dir):
+    """يجلب ملف النسخة إلى القرص المحلي ويفحصه كاملاً قبل أي شيء (نزع الفلاشة بعدها لا يضر) ← {path، meta، extras، rows…}
+    أو ValueError بالسبب. لا يمسّ بيانات الجهاز"""
+    if not os.path.isfile(path):
+        raise ValueError("الملف غير موجود — تأكد أن الفلاشة موصولة.")
+    _make_dir(work_dir)
+    for n in os.listdir(work_dir):                    # بقايا استعادةٍ لم تكتمل
+        if n.startswith("restore_ready_"):
+            try:
+                os.remove(os.path.join(work_dir, n))
+            except OSError:
+                pass
+    tmp = os.path.join(work_dir, f"restore_ready_{time.time_ns()}.db")
+    try:
+        size = os.path.getsize(path)
+        if shutil.disk_usage(work_dir).free < size * 3 + (1 << 20):
+            raise ValueError(f"مساحة هذا الجهاز لا تكفي — يلزم {usb_size_text(size * 3)} فارغة.")
+        digest = copy_file_checked(path, tmp)
+        if os.path.exists(path + "-wal"):
+            shutil.copyfile(path + "-wal", tmp + "-wal")          # قاعدةٌ نُسخت من جهازٍ والبرنامج مفتوح عليه
+        con = sqlite3.connect(tmp)
+        try:
+            con.execute("PRAGMA journal_mode=DELETE")
+            check = con.execute("PRAGMA integrity_check").fetchone()[0]
+            if check != "ok":
+                raise ValueError("ملف النسخة تالف — اختر نسخةً أخرى (نسخة يومٍ سابق مثلاً).")
+            try:
+                rows, periods, work, empty = backup_db_facts(con)
+            except sqlite3.Error:
+                raise ValueError("هذا الملف ليس نسخة بيانات البرنامج.")
+            meta, extras = {}, {}
+            try:
+                info = dict(con.execute(f"SELECT key, value FROM {BACKUP_INFO_TABLE}"))
+                meta, extras = json.loads(info.get("meta") or "{}"), json.loads(info.get("extras") or "{}")
+            except (sqlite3.Error, ValueError):
+                pass
+            side = usb_backup_meta(path)
+            if side.get("sha") and side.get("time") == meta.get("time") and side["sha"] != digest:
+                raise ValueError("ملف النسخة تغيّر على الفلاشة بعد كتابته (تلفٌ في الفلاشة) — اختر نسخةً أخرى.")
+            meta = meta or side
+            # النسخة تصير بيانات هذا الجهاز: بلا وصفها، وعدّاد هذا الجهاز يبدأ جديداً (لا يختلط بعدّاده قبل الاستعادة)
+            con.execute(f"DROP TABLE IF EXISTS {BACKUP_INFO_TABLE}")
+            lin = read_backup_lineage(con)
+            if lin:
+                lin.pop("me", None)
+                lin.pop("dev", None)
+                con.execute("UPDATE settings SET value = ? WHERE key = ?", (json.dumps(lin), BACKUP_LINEAGE_KEY))
+            con.commit()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        _remove_db_files(tmp)
+        raise ValueError("هذا الملف ليس نسخة بيانات البرنامج، أو هو تالف.")
+    except OSError as e:
+        _remove_db_files(tmp)
+        raise ValueError(f"تعذّرت قراءة النسخة ({e}) — أعد توصيل الفلاشة وحاول من جديد.")
+    except ValueError:
+        _remove_db_files(tmp)
+        raise
+    return {"path": tmp, "source": path, "meta": meta, "extras": extras if isinstance(extras, dict) else {},
+            "rows": rows, "periods": periods, "work": work, "empty": empty}
+
+
+def _copy_database(src_path, dst_path):
+    """ينسخ قاعدةً كاملةً فوق أخرى في معاملةٍ واحدة (واجهة sqlite): إمّا كلها أو لا شيء — ويُعاد إن كانت مشغولة لحظتها"""
+    for attempt in range(6):
+        src, dst = sqlite3.connect(src_path, timeout=30), sqlite3.connect(dst_path, timeout=30)
+        try:
+            src.backup(dst)
+            try:
+                dst.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
+            return
+        except sqlite3.OperationalError:
+            if attempt == 5:
+                raise
+        finally:
+            dst.close()
+            src.close()
+        time.sleep(0.4 * (attempt + 1))
+
+
+def restore_staged_backup(staged, db_path, backup_dir):
+    """يضع النسخة المفحوصة (stage_backup) مكان بيانات هذا الجهاز: ١) نسخةُ أمانٍ من الوضع الحالي، ٢) الاستبدال في معاملةٍ
+    واحدة، ٣) مطابقة ما كُتب بالنسخة حرفاً بحرف — وإن اختلف شيءٌ يعود الوضع السابق، ٤) المرفقات. ← (نجح؟، رسالة، نسخة الأمان)"""
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    safety = None
+    had = os.path.exists(db_path) and os.path.getsize(db_path) > 0
+    drafts_path = db_path + ".drafts.json"
+    try:
+        _make_dir(backup_dir)
+        _make_dir(os.path.dirname(db_path))
+        if had:
+            safety = os.path.join(backup_dir, f"before_restore_{stamp}.db")
+            try:
+                _copy_database(db_path, safety)
+            except sqlite3.DatabaseError:
+                shutil.copy2(db_path, safety)             # القاعدة الحالية تالفة: تُحفظ كما هي
+            if os.path.exists(drafts_path):
+                shutil.copy2(drafts_path, os.path.join(backup_dir, f"before_restore_{stamp}.drafts.json"))
+    except (OSError, sqlite3.Error) as e:
+        return False, f"تعذّر حفظ نسخة أمان من بياناتك الحالية ({e}).\nلم يتغيّر شيء.", None
+
+    def digest_of(path):
+        with contextlib.closing(sqlite3.connect(path, timeout=30)) as con:
+            if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                return None
+            return db_content_digest(con)
+    try:
+        want = digest_of(staged["path"])
+        try:
+            _copy_database(staged["path"], db_path)
+        except sqlite3.DatabaseError as e:
+            if isinstance(e, sqlite3.OperationalError) and "readonly" not in str(e):
+                raise                                     # مشغولة أو لا مساحة: لا تُزال القاعدة الحالية
+            # القاعدة الحالية تالفة فلا يُكتب فوقها: تُزال (نسختها في الأمان) وتوضع المستعادة مكانها
+            _remove_db_files(db_path)
+            _copy_database(staged["path"], db_path)
+        if want is None or digest_of(db_path) != want:
+            raise ValueError("ما كُتب لا يطابق النسخة")
+    except (OSError, sqlite3.Error, ValueError) as e:
+        log_cloud_error("تعذّرت الاستعادة", e)
+        try:
+            if safety:
+                _remove_db_files(db_path)
+                _copy_database(safety, db_path)
+            else:
+                _remove_db_files(db_path)
+        except (OSError, sqlite3.Error) as e2:
+            return False, (f"تعذّرت الاستعادة ({e}) وتعذّرت إعادة الوضع السابق ({e2}).\nبياناتك السابقة محفوظة كاملة في:\n"
+                           f"{safety}\nأغلق البرنامج وافتحه، ثم استعدها من «🗄️ النسخ الاحتياطي»."), safety
+        return False, f"تعذّرت الاستعادة ({e}).\nبقيت بياناتك الحالية كما هي.", safety
+    try:
+        extras = staged.get("extras") or {}
+        if isinstance(extras.get("drafts"), dict):
+            if extras["drafts"]:
+                with open(drafts_path + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(extras["drafts"], f, ensure_ascii=False)
+                replace_db_file(drafts_path + ".tmp", drafts_path)
+            elif os.path.exists(drafts_path):
+                os.remove(drafts_path)
+        prefs, here = extras.get("prefs") or {}, load_ui_prefs()
+        for key in BACKUP_PREFS + (() if here.get("scale_port") else BACKUP_SCALE_PREFS):
+            if key in prefs:
+                save_ui_pref(key, prefs[key])
+        folder = os.path.dirname(staged.get("source") or "")
+        if folder and usb_read_marker(folder):
+            usb_add_target(folder)                        # الفلاشة التي استُعيد منها: النسخ التالية إليها وحدها
+    except Exception as e:                                # المرفقات تحسينٌ — البيانات نفسها استُعيدت وطوبقت
+        log_cloud_error("تعذّرت استعادة المسودات أو التفضيلات", e)
+    _remove_db_files(staged["path"])
+    log_cloud_error("تمت استعادة نسخة احتياطية", Exception(f"{staged.get('source')} (نسخة الأمان: {safety})"))
+    return True, "تمت الاستعادة", safety
+
+
+def backup_summary_lines(staged):
+    """سطور وصف النسخة المفحوصة لنافذة التأكيد"""
+    meta = staged.get("meta") or {}
+    lines = []
+    if meta.get("account"):
+        lines.append(f"الحساب: {meta['account']}")
+    if meta.get("device"):
+        lines.append(f"من جهاز: {meta['device']}")
+    lines.append(f"عدد الحركات: {staged['rows']} · الفترات: {staged['periods']}")
+    if staged.get("work"):
+        lines.append(f"آخر عملٍ فيها: {staged['work'][:16]}")
+    if meta.get("time"):
+        lines.append(f"وقت النسخة: {str(meta['time'])[:16]}")
+    return lines
+
+
+def restore_question(staged, cmp, client_id, client_name):
+    """(نص سؤال التأكيد، هل الجواب الافتراضي «لا»؟) — يقول بالضبط ما يحدث لما على هذا الجهاز"""
+    meta, rel, risky = staged.get("meta") or {}, cmp["rel"], False
+    lines = backup_summary_lines(staged)
+    if meta.get("client_id") and client_id and str(meta["client_id"]) != str(client_id):
+        risky = True
+        lines += ["", f"⚠️ هذه النسخة لحسابٍ آخر ({meta.get('account') or meta['client_id']}) — ستحلّ محلّ بيانات هذا الحساب "
+                      f"({client_name or ''})."]
+    if meta.get("version") and version_tuple(meta["version"]) > version_tuple(APP_VERSION):
+        risky = True
+        lines += ["", f"⚠️ النسخة من إصدارٍ أحدث ({meta['version']}) وهذا الجهاز على {APP_VERSION} — حدّث البرنامج هنا أولاً."]
+    here = cmp["local"]["rows"]
+    if rel == "fresh":
+        lines += ["", "هذا الجهاز بلا بيانات — لا شيء يُفقد."]
+    elif rel == "newer":
+        lines += ["", "✔ النسخة تكملةٌ لعمل هذا الجهاز: فيها كل ما هنا وما زاد عليه — لا شيء يُفقد."]
+    elif rel == "same":
+        lines += ["", "بيانات هذا الجهاز هي نفسها التي في النسخة."]
+    else:
+        risky = True
+        what = {"older": "⚠️ هذه النسخة أقدم مما على هذا الجهاز.",
+                "diverged": "⚠️ على هذا الجهاز عملٌ ليس في النسخة (اشتغل الجهازان كلٌّ وحده) — ولا يُدمج عملهما."}.get(
+                    rel, "⚠️ تعذّر التأكد أن النسخة تشمل كل ما على هذا الجهاز.")
+        lines += ["", what, f"على هذا الجهاز الآن {here} حركة، منها {cmp['mine']} ليست في النسخة أو تختلف عنها:"]
+        lines += [f"   • {s}" for s in cmp["samples"]] or ["   (الفرق في الأسماء أو الإعدادات)"]
+    lines += ["", "تُحفظ نسخة أمان من وضع هذا الجهاز أولاً، ثم تُستعاد النسخة كاملة.", "هل تريد المتابعة؟"]
+    return "\n".join(lines), risky
 
 
 try:
@@ -7011,7 +7616,7 @@ APP_LOGO_B64 = (
 #  • LiveViewServer: خادم صغير على 127.0.0.1 بمنفذٍ ثابت (LIVE_PORT) — لا يلمس الواجهة ولا البيانات: كل طلبٍ
 #    بالمفتاح السري الصحيح يُمرَّر إلى خيط الواجهة (طابور يقرؤه البرنامج بـ after) وينتظر جوابه. المفتاح الخاطئ =
 #    «غير موجود» بعد تأخير (لا يكشف شيئاً). GET/HEAD للعرض، وPOST (نموذجٌ صغير من الصفحة نفسها) للإضافة والتعديل
-#    ولوحة التحكم.
+#    (لوحة التحكم حُذفت من الرابط في 2.15).
 #  • الرابط الثابت يمرّ عبر وسيطٍ يُضبط مرة واحدة على جهاز المصنع، ثم لا يتغير:
 #      - LiveTailscale: ‏Tailscale Funnel (مجاني، بلا نطاق): https://<اسم الجهاز>.<شبكتك>.ts.net — أو Serve لأجهزتك
 #        المسجّلة في Tailscale وحدها.
@@ -7476,13 +8081,15 @@ def open_url_window(url):
 #   • كل صفحة تُطلب من الجهاز أولاً، وإن لم يرد خلال ثوانٍ (أو كان مطفأً) تُعرض آخر نسخةٍ محفوظة على الجوال؛
 #   • صفحةٌ لم تُحفظ بعد ← «📒 الكشوف» (يحسبها الجوال من البيانات المحفوظة)؛
 #   • عمليةٌ تُرسل والجهاز مطفأ تُحفظ على الجوال بترتيبها ورقمها الفريد، وتُرسل وحدها حين يعود (ولا تُسجَّل مرتين أبداً).
-LIVE_OFFLINE_LAYOUT = "L207"         # (2.07) شكل الصفحات المحفوظة على الجوال — يُرفع حين يتغيّر شكلها وحده
+LIVE_OFFLINE_LAYOUT = "L215"         # (2.07) شكل الصفحات المحفوظة على الجوال — يُرفع حين يتغيّر شكلها وحده
 LIVE_SW_JS = r"""'use strict';
 var APP='@APP@',LAYOUT='@LAYOUT@',PC='jd-pages-v1',DB='jadeite',ST='outbox',KV='kv',
 PRE=self.location.pathname.replace(/\/sw\.js$/,''),MINE=/^(jd-|jadeite-)/,
 DROP=['m','n','qd','miss','_','k','_direct'],downAt=0,cur={};
 self.addEventListener('install',function(){self.skipWaiting()});
 self.addEventListener('activate',function(e){e.waitUntil((async function(){
+var pc=await caches.open(PC),old=await pc.keys();await Promise.all(old.filter(function(q){return /[?&]v=(control|backup|locks)(&|$)/.test(q.url)})
+.map(function(q){return pc.delete(q)}));
 var ks=await caches.keys();await Promise.all(ks.filter(function(k){return k!==PC&&MINE.test(k)}).map(function(k){return caches.delete(k)}));
 await self.clients.claim();(await self.clients.matchAll()).forEach(function(c){c.postMessage({t:'app',a:APP})})})())});
 function idb(){return new Promise(function(res,rej){var r=indexedDB.open(DB,2);
@@ -7514,13 +8121,20 @@ var body=await r.clone().arrayBuffer(),c=await caches.open(PC);
 try{await c.put(key,new Response(body,{status:200,headers:h}))}catch(e){
 var ks=await c.keys(),docs=ks.filter(function(q){return /[?&]id=/.test(q.url)});
 for(var i=0;i<docs.length;i++)await c.delete(docs[i]);await c.put(key,new Response(body,{status:200,headers:h}))}}catch(e){}}
-async function loose(c,u){var x=new URL(norm(u)),want={};x.searchParams.forEach(function(v,k){want[k]=v});
-var keys=await c.keys(),best=null,bp='';
-for(var i=0;i<keys.length;i++){var y=new URL(keys[i].url),ys={},ok=y.pathname===x.pathname;
+// (2.15) صفحةٌ محفوظة تطابق المطلوب: كل خيارٍ طُلب موجودٌ فيها بقيمته (الشاشة والقسم والفترة…). بلا فترةٍ مطلوبة: فترة الجهاز،
+// وإلا أحدث شهرٍ لا يتجاوز اليوم — لا أعلى شهرٍ محفوظ. more: وقد تزيد بتفصيلها الافتراضي (عاملٌ أو عمليةٌ من القسم نفسه)
+var SUB={c:1,w:1,kind:1,f:1};
+async function find(c,u,more){var x=new URL(norm(u)),want={},t=tokOf(u);x.searchParams.forEach(function(v,k){want[k]=v});
+var dev=(cur[t]&&cur[t].p)||(await kvGet('cur:'+t).catch(function(){return ''}))||'',now=new Date().toISOString().slice(0,7);
+var keys=await c.keys(),best=null,bs=null;
+for(var i=0;i<keys.length;i++){var y=new URL(keys[i].url),ys={},ok=y.pathname===x.pathname,extra=0;if(!ok)continue;
 y.searchParams.forEach(function(v,k){ys[k]=v});
-if(ok)for(var k in want){if(k!=='p'&&ys[k]!==want[k]){ok=false;break}}
-if(ok)for(var k2 in ys){if(k2!=='p'&&!(k2 in want)){ok=false;break}}
-if(!ok||(want.p&&ys.p!==want.p))continue;if(!best||(ys.p||'')>bp){best=keys[i];bp=ys.p||''}}
+for(var k in want)if(ys[k]!==want[k]){ok=false;break}
+if(ok)for(var k2 in ys)if(!(k2 in want)&&k2!=='p'){if(!more||!SUB[k2]){ok=false;break}extra++}
+if(!ok||(ys.p&&!want.p&&!/^\d{4}-\d\d$/.test(ys.p)))continue;
+var pr=want.p||!ys.p?0:ys.p===dev?0:ys.p<=now?1:2,sc=[extra,pr,ys.p||''];
+if(!best||sc[0]<bs[0]||(sc[0]===bs[0]&&(sc[1]<bs[1]||(sc[1]===bs[1]&&(sc[1]===2?sc[2]<bs[2]:sc[2]>bs[2])))))
+{best=keys[i];bs=sc}}
 return best?c.match(best):null}
 function page(title,body,script){return new Response('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
 +'<meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title></head>'
@@ -7530,9 +8144,11 @@ function page(title,body,script){return new Response('<!doctype html><html lang=
 var WHY={wait:'جهاز المصنع يردّ، والبرنامج يجهّز الرابط الآن — يُعاد وحده',gone:'هذا الرابط أُوقف أو تغيّر — افتح الرابط الجديد',
 proxy:'الوسيط (Tailscale) يردّ بدل جهاز المصنع — البرنامج يُصلح الطريق وحده خلال دقيقتين',
 net:'الجوال لا يصل إلى جهاز المصنع (مطفأ أو نائم، أو لا إنترنت)'};
-function waitPage(u,why,code){var t=tokOf(u),b=base(t);
-return page('جارٍ الاتصال','<h2>⏳ جارٍ الاتصال بجهاز المصنع</h2><p id="w" style="font-weight:700">'+(WHY[why]||WHY.net)
-+(code?' (رمز الرد '+code+')':'')+'</p><p><button id="r" style="font-size:17px;padding:9px 20px">↻ إعادة المحاولة الآن</button> '
+function waitPage(u,why,code,near){var t=tokOf(u),b=base(t);
+return page('جارٍ الاتصال','<h2>⏳ جارٍ الاتصال بجهاز المصنع</h2><p style="font-size:18px"><b>«'+esc(label(u))+'»</b> لم تُحفظ على هذا الجوال بعد</p>'
++'<p id="w" style="font-weight:700">'+(WHY[why]||WHY.net)+(code?' (رمز الرد '+code+')':'')+'</p>'
++(near&&near.length?'<div style="margin:16px 0"><p>المحفوظ على الجوال:</p>'+near.map(function(n){
+return '<p><a href="'+esc(n)+'" style="font-size:17px">'+esc(label(n))+'</a></p>'}).join('')+'</div>':'')+'<p><button id="r" style="font-size:17px;padding:9px 20px">↻ إعادة المحاولة الآن</button> '
 +'<a id="d" href="#" style="font-size:16px">فتح مباشرةً من الجهاز</a></p>',
 "var B='"+b+"',U=location.href;function go(){location.reload()}"
 +"function d(){var x=new URL(U);x.searchParams.set('_direct','1');location.href=x.toString()}"
@@ -7551,7 +8167,8 @@ function locked(hit){var u=+(hit.headers.get('X-MW-Until')||0);return hit.header
 function fromCache(hit){var h=new Headers(hit.headers);h.set('X-MW-From','cache');return new Response(hit.body,{status:200,headers:h})}
 async function pageFetch(req,ev){var u=req.url,key=norm(u),c=await caches.open(PC),nav=req.mode==='navigate',
 v=new URL(u).searchParams.get('v')||'',direct=new URL(u).searchParams.get('_direct');
-var hit=direct?null:(await c.match(key))||(nav?await loose(c,u):null);
+if(nav&&v&&!NAMES[v]){var z=new URL(u);z.searchParams.delete('v');u=z.toString();key=norm(u);v=''}
+var hit=direct?null:(await c.match(key))||(nav?await find(c,u,false):null),alt=hit||direct||!nav?null:await find(c,u,true);
 var t=tokOf(u),st=cur[t]||{};
 if(hit&&!locked(hit)&&!direct&&!/[?&](m|qd)=/.test(u)&&((st.v&&hit.headers.get('X-MW-V')===st.v)||(st.f&&st.f[key]&&hit.headers.get('X-MW-F')===st.f[key])))
 return fromCache(hit);
@@ -7563,25 +8180,33 @@ downAt=r.status>=500?Date.now():0;if(r.status>=500){why='wait';throw 'busy'}
 if(r.status===200&&r.type==='basic'&&r.headers.get('X-MW-Offline')!=='no'&&!direct)ev.waitUntil(save(key,r,{'X-MW-F':(st.f&&st.f[key])||''}));
 return r},function(e){if(why==='net')downAt=Date.now();throw e});
 p.catch(function(){});
-var ms=nav?(hit?2000:9000):((v==='data')?60000:9000);if(nav&&isDown())ms=Math.min(ms,1500);
+var ms=nav?(hit?2000:9000):((v==='data')?60000:9000);if(nav&&(hit||alt)&&isDown())ms=1500;
 try{return await late(p,ms)}catch(e){
+if(!hit)hit=alt;
 if(hit)return locked(hit)?lockedPage(u):fromCache(hit);
 if(e==='timeout'&&!isDown()){try{return await late(p,25000)}catch(_){}}
 if(why==='gone')return waitPage(u,'gone');
 if(!nav)return new Response('',{status:504,headers:{'X-MW-From':'sw'}});
 if(v==='recent'&&/[?&]id=/.test(u)||v==='sedit')return page('تعديل','<h2>✎ تعديل هذا المستند يحتاج جهاز المصنع</h2><p><a href="'+base(t)+'">🏠 الرئيسية</a></p>');
-var alt=await nearest(c,u,t);if(alt)return locked(alt)?lockedPage(u):fromCache(alt);
-return waitPage(u,why,code)}}
-async function nearest(c,u,t){var x=new URL(norm(u)),v=x.searchParams.get('v')||'',keys=await c.keys(),
-b=new URL(base(t),self.location.origin).pathname,same=null,sp='',home=null,book=null,any=null;
-for(var i=0;i<keys.length;i++){var y=new URL(keys[i].url);if(y.pathname!==b)continue;var yv=y.searchParams.get('v')||'';
-if(yv==='data'||yv==='_list')continue;any=keys[i];var yp=y.searchParams.get('p')||'';
-if(v&&yv===v&&(!same||yp>sp)){same=keys[i];sp=yp}if(!yv)home=keys[i];if(yv==='book')book=keys[i]}
-var k=same||(v?book||home:home||book)||any;return k?c.match(k):null}
+return waitPage(u,why,code,await others(c,u))}}
+// صفحةٌ لم تُحفظ والجهاز لا يردّ: يُقال ما هي بالاسم، وتُعرض روابط المحفوظ القريب منها بأسمائها — لا تُعرض غيرها مكانها
+var NAMES={stages:'مراحل التصنيع',khayas:'صناديق الخياس',sales:'المبيعات',inbound:'الوارد',factory:'صناديق المصنع',losses:'شاشة الخسائر',
+add:'إضافة عملية',recent:'العمليات',set:'رقم تشغيل / حركة',book:'الكشوف',bal:'الرصيد',sedit:'تعديل فاتورة',data:'البيانات',fill:'',sig:'',_list:'',
+manifest:''};
+function esc(x){return String(x).replace(/[&<>"']/g,function(m){return '&#'+m.charCodeAt(0)+';'})}
+function label(u){var q=new URL(u,self.location.origin).searchParams,a=[NAMES[q.get('v')||'']||'الرئيسية'];
+['c','w','kind','p'].forEach(function(k){if(q.get(k)&&q.get('v')!=='add')a.push(q.get(k))});if(q.get('v')==='add'&&q.get('p'))a.push(q.get('p'));return a.join(' — ')}
+async function others(c,u){var x=new URL(norm(u)),q=x.searchParams,keys=await c.keys(),out=[],t=tokOf(u),
+dev=(cur[t]&&cur[t].p)||(await kvGet('cur:'+t).catch(function(){return ''}))||'';
+keys.forEach(function(k){var y=new URL(k.url),z=y.searchParams;if(y.pathname!==x.pathname||z.get('id')||z.get('v')==='data')return;
+var s=0;if((z.get('v')||'')===(q.get('v')||''))s+=4;else if(z.get('v'))return;
+if(q.get('p')&&z.get('p')===q.get('p'))s+=2;if(q.get('c')&&z.get('c')===q.get('c'))s+=2;
+if(dev&&z.get('p')===dev)s+=1;['c','w','kind','f'].forEach(function(e){if(z.get(e)&&!q.get(e))s-=.3});out.push([s,z.get('p')||'',k.url])});
+out.sort(function(a,b){return b[0]-a[0]||(a[1]<b[1]?1:-1)});return out.slice(0,4).map(function(o){return o[2]})}
 async function staticFetch(req){var c=await caches.open(PC),key=norm(req.url),hit=await c.match(key);if(hit)return hit;
 var r=await fetch(req);if(r.ok&&mw(r))await save(key,r);return r}
 var LABEL={add:'عملية جديدة',je_save:'قيد يومي',inb_save:'وارد',rec_save:'استرجاع',mach_save:'مكينة',move_save:'تعديل حركة',
-move_del:'حذف حركة',any_del:'حذف عملية',sale_save:'تعديل فاتورة',control:'لوحة التحكم'};
+move_del:'حذف حركة',any_del:'حذف عملية',sale_save:'تعديل فاتورة'};
 async function post(req){var body=await req.clone().text();
 try{var r=await late(fetch(req),20000);if(mw(r)&&r.status<500){cur[tokOf(req.url)]={};return r}throw 'down'}
 catch(e){var p=new URLSearchParams(body),a=p.get('a')||'',x=new URL(req.url);
@@ -7615,8 +8240,8 @@ var PACK=8;
 async function syncOnce(t,force){var b=base(t),r;
 try{r=await late(fetch(b+'offline/list',{cache:'no-store',credentials:'same-origin'}),90000)}catch(e){return}
 if(!mw(r)||!r.ok)return;var L=await r.json(),map=(await kvGet('map:'+t))||{},now=Date.now(),c=await caches.open(PC);
-if(L.cs)await kvSet('cs:'+t,L.cs);
-cur[t]={v:L.v,f:{}};var todo=[],due=0,n1=0,d1=0;
+if(L.cs)await kvSet('cs:'+t,L.cs);if(L.cur)await kvSet('cur:'+t,L.cur);
+cur[t]={v:L.v,f:{},p:L.cur||''};var todo=[],due=0,n1=0,d1=0;
 L.pages.forEach(function(p){var key=norm(p.u),m=map[key],t1=(p.t||1)===1;cur[t].f[key]=p.f;if(t1)n1++;
 if(m&&(m.f===p.f||(!force&&now-m.t<p.r*1000))){if(t1)d1++;if(m.f!==p.f)due=due?Math.min(due,m.t+p.r*1000):m.t+p.r*1000;return}
 todo.push(p)});
@@ -7672,6 +8297,10 @@ if(!K)return;var PRE=M?M[1]:'',B=PRE+'/m/'+encodeURIComponent(K)+'/',H=document.
 APP=H.getAttribute('data-app')||'',GEN=H.getAttribute('data-gen')||'',SW='serviceWorker' in navigator,
 LV=document.querySelector('header .live'),LV0=LV?LV.innerHTML:'',online=true,prog='',touch=Date.now(),last=SIG,
 SKEY='jd_scroll:'+location.pathname+location.search;
+try{var PS=document.querySelector('select[name=p]'),PV=PS&&/^\d{4}-\d\d$/.test(PS.value)?PS.value:'',PM;
+if(PV)sessionStorage.setItem('jd_p',PV);PM=PV||sessionStorage.getItem('jd_p')||'';
+if(PM)[].forEach.call(document.querySelectorAll('nav a,.home a'),function(a){var x=new URL(a.href),v=x.searchParams.get('v')||'';
+if(!x.searchParams.get('p')&&['book','set','recent'].indexOf(v)<0){x.searchParams.set('p',PM);a.href=x.toString()}})}catch(e){}
 function mine(st){try{Object.keys(st).forEach(function(k){if(k.indexOf('jd_')===0)st.removeItem(k)})}catch(e){}}
 function sw(m){return new Promise(function(res){var c=SW&&navigator.serviceWorker.controller;if(!c)return res(null);
 var ch=new MessageChannel();ch.port1.onmessage=function(e){res(e.data)};c.postMessage(m,[ch.port2]);
@@ -8186,9 +8815,8 @@ class LiveViewServer:
     UNLOCK_COOKIE, UNLOCK_SECONDS = "mw_u", 12 * 3600
     # النموذج ← لوحته (عمليةٌ محفوظة على الجوال للوحةٍ انتهى فتحها تنتظر الرمز ولا تُرفض)
     ACTION_PANEL = {"add": "add", "inb_save": "add", "je_save": "add", "rec_save": "add", "mach_save": "add",
-                    "move_save": "recent", "move_del": "recent", "any_del": "recent", "sale_save": "recent",
-                    "control": "control", "locks": "control"}
-    VIEW_PANEL = {"data": "book", "fill": "add", "sedit": "recent", "backup": "control"}
+                    "move_save": "recent", "move_del": "recent", "any_del": "recent", "sale_save": "recent"}
+    VIEW_PANEL = {"data": "book", "fill": "add", "sedit": "recent"}
     CSRF_FIELD = "_cs"
 
     # (1.96.4) خط الرابط: خط البرنامج نفسه (IBM Plex Sans Arabic، رخصة OFL) من ملفاته المرفقة — بالمفتاح كالصفحات
@@ -8540,7 +9168,7 @@ class LiveViewServer:
         params["k"] = given
         lock = ()
         panel = self.panel_of(params, method)
-        if method == "POST" and not self.allow_post and panel != "control":
+        if method == "POST" and not self.allow_post:
             return 401, self.message_page("التسجيل من الرابط موقوف من البرنامج على جهاز المصنع — تنتظر حتى يُسمح"), False, (
                 ("X-MW-Auth", "off"), ("X-MW-Offline", "no"))
         if self.panel_pin and panel in self.locked:
@@ -10371,14 +10999,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if lbl is None:
             return
         if IS_ADMIN_BUILD or self.is_admin_session or not self._access_until:
-            if lbl.winfo_manager():
-                lbl.pack_forget()
+            self.set_bar_pill(lbl, "")
             return
         text, state = describe_access(self._access_until)
         color = {"soon": "#F5A35C", "expired": "#FF8A8A"}.get(state, "#AFC3E0")    # على الشريط الكحلي
-        lbl.configure(text=f"📅 الاشتراك: {text.lstrip('✔⏳⛔ ')}", text_color=color)
-        if not lbl.winfo_manager():
-            lbl.pack(side="left", padx=(18, 8))
+        text = text.lstrip('✔⏳⛔ ')                        # (2.15) المدة وحدها في الشريط، والتاريخ بالمرور عليها
+        self.set_bar_pill(lbl, f"⏳ الاشتراك: {text.split(' — ')[-1] if ' — ' in text else text}", color)
 
     def warn_access_expiry(self):
         """نافذة تنبيه مرة واحدة إن بقي على انتهاء الاشتراك ٣ أيام أو أقل — بعد ظهور النظام فعلاً"""
@@ -10419,10 +11045,6 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                            "اخرج ثم سجّل الدخول من جديد (إن بقي مكان لجهاز)."),
         "update_required": ("سجّل الدخول من جديد",
                             "تغيّرت إعدادات أجهزة هذا الحساب.\nاخرج ثم سجّل الدخول من جديد."),
-        "remote_suspended": ("⛔ أوقف المدير البرنامج على هذا الجهاز",
-                             "أوقف المدير البرنامج من رابطه المباشر.\n"
-                             "بياناتك محفوظة كما هي على هذا الجهاز ولم يُحذف منها شيء.\n"
-                             "يعود البرنامج للعمل وحده لحظة يعيد المدير تشغيله — تواصل معه."),
     }
 
     def show_access_lock(self, status, state=None):
@@ -10479,13 +11101,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self._lock_check_btn.focus_set()
 
     def hide_access_lock(self, quiet=False):
-        """التجديد وصل: يُرفع الغطاء وتعود النوافذ التي كانت مفتوحة كما كانت — إلا إن أوقف المدير البرنامج من رابطه
-        (1.95)، فيبقى الغطاء بسببه حتى يعيده المدير"""
+        """التجديد وصل: يُرفع الغطاء وتعود النوافذ التي كانت مفتوحة كما كانت"""
         if not self._access_locked:
-            return
-        if self.remote_flag("suspended"):
-            if self._access_locked != "remote_suspended":
-                self.show_access_lock("remote_suspended")
             return
         self._access_locked = None
         cover = getattr(self, "_lock_cover", None)
@@ -10512,13 +11129,6 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
     def check_access_now(self):
         """زر «تحقّق الآن» على غطاء الإيقاف: فحص فوري بدل انتظار الفحص الدوري"""
         btn = getattr(self, "_lock_check_btn", None)
-        if self.remote_flag("suspended"):
-            # إيقاف المدير من رابطه لا تفتحه السحابة: يعود حين يعيده المدير من الرابط نفسه
-            try:
-                self._lock_msg.configure(text=f"ما زال موقوفاً من المدير — آخر تحقّق {datetime.datetime.now():%H:%M:%S}")
-            except (AttributeError, tk.TclError):
-                pass
-            return
         if btn is not None:
             btn.configure(state="disabled", text="جارٍ التحقق…")
 
@@ -10536,10 +11146,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self._in_background(lambda: cloud_client_access_check(self.client_id), _apply)
 
     def is_edit_locked(self):
-        """هل التعديل مقفول حالياً؟ قفل المدير من رابطه المباشر (1.95) على هذا الجهاز أياً كانت الجلسة — وقفل السحابة
-        للعملاء فقط (المدير والجلسة المحلية مفتوحة دائماً)"""
-        if self.remote_flag("edit_locked"):
-            return True
+        """هل التعديل مقفول حالياً؟ قفل المدير من برنامجه («🔒 إغلاق التعديل») — للعملاء فقط (المدير والجلسة المحلية مفتوحة
+        دائماً). (2.15) قفل الرابط حُذف مع لوحة التحكم: ما كان مقفولاً منه لا يبقى مقفولاً بلا مكانٍ يفتحه"""
         if self.is_admin_session or not self.client_id:
             return False
         return not self.can_edit
@@ -10553,8 +11161,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if not self.is_edit_locked():
             return True
         if not silent:
-            how = ("وسيُفتح عندك فوراً لحظة يفتحه من رابطه." if self.remote_flag("edit_locked") else
-                   "وسيُفعَّل عندك تلقائياً خلال دقيقتين عبر الإنترنت.")
+            how = "وسيُفعَّل عندك تلقائياً خلال دقيقتين عبر الإنترنت."
             try:
                 messagebox.showwarning(
                     "التعديل مقفول 🔒",
@@ -10816,8 +11423,6 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if IS_ADMIN_BUILD and self.client_id:
             # نسخة المدير: مرآة لجهاز العميل للعرض فقط — لا إضافة ولا تعديل ولا حذف
             self.lbl_edit_status.configure(text="👁️ للعرض فقط — مرآة جهاز العميل", text_color=UI["primary"])
-        elif self.remote_flag("edit_locked"):
-            self.lbl_edit_status.configure(text="🔒 التعديل: أقفله المدير (الحذف متاح)", text_color="#e67e22")
         elif not self.client_id or self.is_admin_session:
             self.lbl_edit_status.configure(text="🔓 التعديل: مفتوح (جلسة مدير)", text_color="#2ecc71")
         elif self.can_edit:
@@ -11211,7 +11816,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
         rows = periods = "?"
         try:
-            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            con = sqlite3.connect(sqlite_ro_uri(path), uri=True)
             rows = con.execute("SELECT COUNT(*) FROM invoices").fetchone()[0]
             cols = [c[1] for c in con.execute("PRAGMA table_info(invoices)")]
             if "period" in cols:
@@ -11246,8 +11851,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if not backups:
             # (2.12) جهازٌ جديد بلا نسخ عليه: الاستعادة من الفلاشة أو أي ملف
             if messagebox.askyesno("لا توجد نسخ على هذا الجهاز",
-                                   "لا نسخ احتياطية على هذا الجهاز.\n\nاستعادة من الفلاشة أو من ملف نسخة؟"):
-                self.restore_from_file_dialog()
+                                   "لا نسخ احتياطية على هذا الجهاز.\n\nاستعادة من فلاشة أو قرص أو ملف نسخة؟"):
+                self.open_restore_window()
             return
 
         win = ctk.CTkToplevel(self)
@@ -11293,25 +11898,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 return
             info = info_by_iid[sel[0]]
 
-            if not messagebox.askyesno(
-                    "تأكيد الاستعادة",
-                    f"استعادة نسخة {info['when']} ({info['ago']})\n"
-                    f"عدد حركاتها: {info['rows']}  |  فتراتها: {info['periods']}\n\n"
-                    "سيُستبدل وضعك الحالي ببيانات هذه النسخة.\n"
-                    "وستُحفظ نسخة من وضعك الحالي قبل ذلك تلقائياً.\n\n"
-                    "هل تريد المتابعة؟", parent=win):
-                return
-
-            ok, msg = self.restore_from_backup(info["path"])
-            win.destroy()
-            if ok:
-                messagebox.showinfo(
-                    "تمت الاستعادة",
-                    f"تمت استعادة نسخة {info['when']} بنجاح.\n\n"
-                    "سيُغلق البرنامج الآن — افتحه من جديد لتظهر بياناتك المستعادة.")
-                self.destroy()
-            else:
-                messagebox.showerror("تعذّرت الاستعادة", msg)
+            self.start_restore(info["path"], win)      # يفحصها ويقارنها بالوضع الحالي ويسأل قبل أي تغيير
 
         btns = ctk.CTkFrame(win, fg_color="transparent")
         btns.pack(pady=12)
@@ -11322,45 +11909,20 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                       fg_color="#555555", hover_color="#333333", width=160, height=44,
                       command=lambda: self.open_folder(self.backup_dir)).pack(side="left", padx=6)
         ctk.CTkButton(btns, text="💾 من الفلاشة أو ملف", font=(UI_FONT, 13, "bold"), width=170, height=44,
-                      command=lambda: (win.destroy(), self.restore_from_file_dialog()),
+                      command=lambda: (win.destroy(), self.open_restore_window()),
                       **BUTTON_STYLES["secondary"]).pack(side="left", padx=6)
         ctk.CTkButton(btns, text="إغلاق", font=(UI_FONT, 13), fg_color="#555555",
                       hover_color="#333333", width=120, height=44,
                       command=win.destroy).pack(side="left", padx=6)
 
     def restore_from_backup(self, backup_path):
-        """يستعيد قاعدة البيانات من نسخة احتياطية.
-
-        الترتيب مقصود: نحفظ الوضع الحالي أولاً، ثم نتحقق من سلامة النسخة
-        المختارة، ثم نستبدل — فلا يُفقد شيء حتى لو كانت النسخة تالفة.
-        يرجع: (نجح؟، رسالة)
-        """
+        """يستعيد قاعدة البيانات من نسخة احتياطية بالخطوات الآمنة نفسها (stage_backup ← restore_staged_backup): فحص النسخة
+        كاملة، ثم نسخة أمانٍ من الوضع الحالي، ثم الاستبدال والمطابقة. يرجع: (نجح؟، رسالة)"""
         try:
-            # (١) حفظ الوضع الحالي قبل أي تغيير
-            stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-            safety = os.path.join(self.backup_dir, f"before_restore_{stamp}.db")
-            with sqlite3.connect(self.db_path) as srccon, sqlite3.connect(safety) as dst:
-                srccon.backup(dst)
-
-            # (٢) التحقق من سلامة النسخة المختارة قبل الاعتماد عليها
-            probe = sqlite3.connect(f"file:{backup_path}?mode=ro", uri=True)
-            try:
-                integrity = probe.execute("PRAGMA integrity_check").fetchone()[0]
-                if integrity != "ok":
-                    return False, f"النسخة تالفة (فحص السلامة: {integrity}).\nلم يتغيّر شيء."
-                probe.execute("SELECT COUNT(*) FROM invoices").fetchone()
-            finally:
-                probe.close()
-
-            # (٣) الاستبدال
-            with sqlite3.connect(backup_path) as srccon, sqlite3.connect(self.db_path) as dst:
-                srccon.backup(dst)
-
-            log_cloud_error("تمت استعادة نسخة احتياطية",
-                            Exception(f"{backup_path} (نسخة الأمان: {safety})"))
-            return True, "تمت الاستعادة"
-        except Exception as e:
-            return False, f"تعذّرت الاستعادة:\n{e}\n\nلم يتغيّر شيء في بياناتك الحالية."
+            staged = stage_backup(backup_path, os.path.join(APP_DATA_DIR, "Restore"))
+        except ValueError as e:
+            return False, f"{e}\nلم يتغيّر شيء."
+        return restore_staged_backup(staged, self.db_path, self.backup_dir)[:2]
 
     def open_folder(self, path):
         """يفتح مجلداً في مستكشف الملفات"""
@@ -11445,40 +12007,17 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         except Exception:
             pass
 
-    # ══ (2.12) النسخ التلقائي للفلاشة ══
+    # ══ (2.12، 2.15) النسخ التلقائي إلى فلاشة أو أكثر أو قرص، والاستعادة منها ══
     USB_TICK_MS = 60 * 1000
+    USB_OFFER_SEEN_PREF = "usb_offer_seen"
 
     def usb_enabled(self):
         return not IS_ADMIN_BUILD and not getattr(self, "view_only", False) and bool(getattr(self, "db_path", None))
 
-    def usb_pref(self):
-        pref = load_ui_prefs().get(USB_BACKUP_PREF)
-        return pref if isinstance(pref, dict) and pref.get("id") else None
-
-    def usb_account_label(self):
-        return re.sub(r'[\\/:*?"<>|\s]+', "_", str(getattr(self, "client_name", "") or "نسخة")).strip("_") or "نسخة"
-
-    def usb_set_target(self, chosen):
-        """يجعل مجلداً على الفلاشة مكان النسخ: «Factory-Backups» فيه وعلامته ← (نجح؟، المسار أو السبب)"""
-        folder = chosen if os.path.basename(os.path.normpath(chosen)) == USB_FOLDER else os.path.join(chosen, USB_FOLDER)
-        try:
-            os.makedirs(folder, exist_ok=True)
-            marker = usb_read_marker(folder)
-            if not marker:
-                marker = {"id": os.urandom(12).hex(), "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
-                with open(os.path.join(folder, USB_MARKER), "w", encoding="utf-8") as f:
-                    json.dump(marker, f)
-        except OSError as e:
-            return False, f"تعذّر الكتابة على الفلاشة ({e}) — تأكد أنها موصولة وغير محميّة من الكتابة"
-        _root, rel = usb_split_root(folder)
-        save_ui_pref(USB_BACKUP_PREF, {"id": marker["id"], "rel": rel, "path": os.path.abspath(folder)})
-        self._usb_sig = None                    # تُنسخ فوراً
-        return True, folder
-
     def usb_data_sig(self):
-        """بصمة تغيّر البيانات: وقت آخر كتابة في القاعدة وملف WAL معها"""
+        """بصمة تغيّر الملفات: وقت آخر كتابة في القاعدة وملف WAL والمسودات معها"""
         out = []
-        for path in (self.db_path, self.db_path + "-wal"):
+        for path in (self.db_path, self.db_path + "-wal", self.db_path + ".drafts.json"):
             try:
                 st = os.stat(path)
                 out.append((st.st_mtime_ns, st.st_size))
@@ -11486,71 +12025,84 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 out.append(None)
         return tuple(out)
 
-    def usb_backup_to(self, folder, now=None):
-        """نسخةٌ كاملة سليمة إلى مجلد الفلاشة: ملف اليوم (يُحدَّث خلاله) ووصفه، وتُحذف ما فوق 30 يوماً ← (نجح؟، المسار أو السبب)"""
-        now = now or datetime.datetime.now()
-        label = self.usb_account_label()
-        path = os.path.join(folder, f"{label}_{now:%Y-%m-%d}.db")
-        tmp = path + ".partial"
-        try:
-            src, dst = sqlite3.connect(self.db_path), sqlite3.connect(tmp)
-            try:
-                src.backup(dst)
-                dst.execute("PRAGMA journal_mode=DELETE")
-                healthy = dst.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-                rows = dst.execute("SELECT COUNT(*) FROM invoices").fetchone()[0]
-            finally:
-                dst.close()
-                src.close()
-            if not healthy:
-                os.remove(tmp)
-                return False, "النسخة لم تكتمل سليمة — تُعاد في الدورة التالية"
-            replace_db_file(tmp, path)
-            meta = {"account": str(getattr(self, "client_name", "") or ""), "client_id": str(self.client_id or ""),
-                    "time": now.strftime("%Y-%m-%d %H:%M:%S"), "version": APP_VERSION, "rows": rows,
-                    "size": os.path.getsize(path)}
-            with open(os.path.splitext(path)[0] + ".json", "w", encoding="utf-8") as f:
-                json.dump(meta, f, ensure_ascii=False)
-            mine = sorted(n for n in os.listdir(folder) if n.startswith(label + "_") and n.endswith(".db"))
-            for old in mine[:-USB_KEEP_DAYS]:
-                for ext in (".db", ".json"):
-                    try:
-                        os.remove(os.path.join(folder, os.path.splitext(old)[0] + ext))
-                    except OSError:
-                        pass
-            return True, path
-        except (OSError, sqlite3.Error) as e:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-            return False, f"تعذّر النسخ للفلاشة ({e})"
+    def usb_sync_round(self, targets, force=False):
+        """(أي خيط، بلا واجهة) دورة نسخ: لقطةٌ واحدة تُنقل إلى كل مكانٍ موصولٍ لم تصله آخر البيانات، ثم: هل على الأقراص عملٌ
+        أحدث أكمله جهازٌ آخر؟ ← {targets: {المكان: {folder، ok، msg}}، sig، newer}"""
+        out = {"targets": {}, "sig": None, "newer": None, "empty": False}
+        sigs = self.__dict__.setdefault("_usb_sigs", {})
+        sig = self.usb_data_sig()
+        need = []
+        for t in targets:
+            folder = usb_find_target(t)
+            out["targets"][t["id"]] = {"folder": folder}
+            if folder and (force or sigs.get(t["id"]) != sig):
+                need.append((t["id"], folder))
+        if need:
+            state = local_backup_state(self.db_path)
+            out["empty"] = state["empty"]
+            if not state["empty"]:                     # جهازٌ جديد بلا بيانات: لا شيء يُنسخ
+                snap = None
+                try:
+                    bump_backup_lineage(self.db_path)
+                    sig = self.usb_data_sig()          # بعد كتابة العدّاد وقبل اللقطة: تغييرٌ بعدها يُنسخ في الدورة التالية
+                    snap, meta = make_backup_snapshot(self.db_path, self.client_id, getattr(self, "client_name", ""))
+                    for tid, folder in need:
+                        ok_, msg = usb_deliver(snap, meta, folder)
+                        out["targets"][tid].update(ok=ok_, msg=msg)
+                        if ok_:
+                            sigs[tid] = sig
+                except (OSError, ValueError, sqlite3.Error) as e:
+                    for tid, _folder in need:
+                        out["targets"][tid].setdefault("ok", False)
+                        out["targets"][tid].setdefault("msg", f"تعذّر النسخ ({e})")
+                finally:
+                    if snap:
+                        _remove_db_files(snap)
+        out["newer"] = self.usb_newer_backup([d["folder"] for d in out["targets"].values() if d["folder"]])
+        return out
 
-    def usb_tick(self, reschedule=True):
-        """كل دقيقة (في الخلفية: لا تجميد): الفلاشة موصولة وتغيّرت البيانات منذ آخر نسخة ← تُنسخ"""
+    def usb_newer_backup(self, folders):
+        """نسخةٌ على الأماكن الموصولة أكمل فيها جهازٌ آخر ما هنا (أو لهذا الحساب والجهاز بلا بيانات) ← (المسار، الوصف، الصلة)"""
+        me, conn = device_identity()[0][:16], sorted(folders)
+        seen = self.__dict__.get("_usb_scan_cache")
+        if not seen or seen["on"] != conn or seen["n"] >= 10:
+            seen = self._usb_scan_cache = {"on": conn, "n": 0, "found": [
+                x for x in (usb_scan_backups(self.client_id or None, roots=[], extra=folders) if folders else [])
+                if x[1].get("client_id") == str(self.client_id or "") and x[1].get("device_id") != me]}
+        seen["n"] += 1
+        best, _split = best_backup(seen["found"])
+        if not best:
+            return None
+        sig = self.usb_data_sig()
+        if seen.get("sig") != sig:
+            seen["sig"], seen["local"] = sig, local_backup_state(self.db_path)
+        local = seen["local"]
+        rel = "fresh" if local["empty"] else lineage_relation(local["v"], best[1].get("v"), local["dirty"])
+        return (best[0], best[1], rel) if rel in ("fresh", "newer", "diverged") else None
+
+    def usb_tick(self, reschedule=True, force=False, then=None):
+        """كل دقيقة (في الخلفية: لا تجميد): كل مكانٍ موصولٍ لم تصله آخر البيانات يُنسخ إليه"""
         if reschedule:
             try:
                 self.after(self.USB_TICK_MS, self.usb_tick)
             except Exception:
                 pass
-        pref = self.usb_pref()
-        if not pref or not self.usb_enabled() or getattr(self, "_usb_busy", False):
+        targets = usb_load_targets()
+        if (not targets or not self.usb_enabled() or getattr(self, "_usb_busy", False)
+                or self.__dict__.get("_restoring")):
             self.usb_show_status()
             return
         self._usb_busy = True
-        sig = self.usb_data_sig()
         res = {}
 
         def work():
             try:
-                folder = usb_find_target(pref)
-                res["folder"] = folder
-                if folder and sig != self.__dict__.get("_usb_sig"):
-                    res["ok"], res["msg"] = self.usb_backup_to(folder)
+                res.update(self.usb_sync_round(targets, force))
             except Exception as e:
-                res["ok"], res["msg"] = False, str(e)
+                log_cloud_error("النسخ للفلاشة", e)
+                res["error"] = str(e)
 
-        th = threading.Thread(target=work, name="JadeiteUsbBackup", daemon=True)
+        th = self._usb_thread = threading.Thread(target=work, name="JadeiteUsbBackup", daemon=True)
         th.start()
 
         def done():
@@ -11558,235 +12110,406 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 self.after(300, done)
                 return
             self._usb_busy = False
-            self._usb_found = bool(res.get("folder"))
-            if res.get("ok"):
-                self._usb_sig = sig
-                self._usb_last = (datetime.datetime.now(), res["msg"])
-                prefs = dict(pref, last=datetime.datetime.now().strftime("%Y-%m-%d %H:%M"))
-                save_ui_pref(USB_BACKUP_PREF, prefs)
-            elif res.get("msg"):
-                log_cloud_error("النسخ للفلاشة", res["msg"])
-            self.usb_show_status()
+            self.usb_round_done(res)
+            if then:
+                then(res)
         try:
             self.after(300, done)
         except Exception:
             pass
 
+    def usb_round_done(self, res):
+        """(خيط الواجهة) نتيجة الدورة: وقت آخر نسخة لكل مكان، والمؤشر، وعرض الاستعادة إن وُجد عملٌ أحدث من جهازٍ آخر"""
+        state = self.__dict__.setdefault("_usb_state", {})
+        items, now = usb_load_targets(), datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+        changed = False
+        for t in items:
+            d = (res.get("targets") or {}).get(t["id"])
+            if d is None:
+                continue
+            st = state.setdefault(t["id"], {})
+            st["found"] = bool(d.get("folder"))
+            if d.get("ok"):
+                st["error"], t["last"], t["path"], changed = "", now, d["folder"], True
+            elif d.get("ok") is False:
+                st["error"] = d.get("msg") or "تعذّر النسخ"
+                log_cloud_error("النسخ للفلاشة", st["error"])
+        if changed:
+            usb_save_targets(items)
+        self._usb_newer = res.get("newer")
+        self.usb_show_status()
+        self.usb_offer_newer()
+
+    def usb_offer_newer(self):
+        """الفلاشة رجعت من جهازٍ آخر وفيها ما أكمله هناك: يُسأل مرةً واحدة عن كل نسخة (والمؤشر السفلي يبقى يذكّر بها)"""
+        newer = self.__dict__.get("_usb_newer")
+        if not newer or self.__dict__.get("_restoring") or self.__dict__.get("_usb_offer_open"):
+            return
+        if self._access_locked or self._intro_cv is not None or not self.winfo_viewable() or self._admin_ui_busy():
+            # شاشة الترحيب، أو نافذةٌ مفتوحة يعمل فيها المستخدم: بعد قليل
+            if not self.__dict__.get("_usb_offer_job"):
+                def again():
+                    self._usb_offer_job = None
+                    self.usb_offer_newer()
+                self._usb_offer_job = self.after(3000, again)
+            return
+        path, meta, rel = newer
+        key = hashlib.sha256(json.dumps([meta.get("device_id"), meta.get("v") or meta.get("time")], sort_keys=True)
+                             .encode()).hexdigest()[:16]
+        seen = load_ui_prefs().get(self.USB_OFFER_SEEN_PREF) or []
+        if key in seen:
+            return
+        save_ui_pref(self.USB_OFFER_SEEN_PREF, (seen + [key])[-40:])
+        device, work = meta.get("device") or "جهازٍ آخر", str(meta.get("work") or meta.get("time") or "")[:16]
+        if rel == "fresh":
+            text = (f"هذا الجهاز بلا بيانات، وعلى الفلاشة نسخةٌ لحسابك من «{device}»:\n{meta.get('rows', '؟')} حركة · آخر عمل "
+                    f"{work}\n\nاستعادتها الآن؟")
+        elif rel == "newer":
+            text = (f"على الفلاشة عملٌ أكملته على جهاز «{device}» بعد ما هنا (آخره {work}).\n\nاستعادته الآن ليكمل هذا الجهاز "
+                    "من حيث توقفت هناك؟")
+        else:
+            text = (f"على الفلاشة عملٌ من جهاز «{device}» (آخره {work}) ليس هنا — وعلى هذا الجهاز أيضاً عملٌ ليس فيها.\n"
+                    "لا يُدمج العملان: نسخةٌ واحدة تبقى.\n\nفتح نافذة الاستعادة لتختار؟")
+        self._usb_offer_open = True
+        try:
+            yes = messagebox.askyesno("عملٌ من جهازٍ آخر على الفلاشة", text,
+                                      default=messagebox.NO if rel == "diverged" else messagebox.YES)
+        finally:
+            self._usb_offer_open = False
+        if yes:
+            if rel == "diverged":
+                self.open_restore_window()
+            else:
+                self.start_restore(path)
+
     def usb_backup_now_blocking(self):
-        """عند إغلاق البرنامج: آخر نسخةٍ للفلاشة إن كانت موصولة وتغيّر شيء (ثوانٍ)"""
-        pref = self.usb_pref()
-        if not pref or not self.usb_enabled() or self.usb_data_sig() == self.__dict__.get("_usb_sig"):
+        """عند إغلاق البرنامج: آخر تغييرٍ إلى كل مكانٍ موصول (ثوانٍ)"""
+        targets = usb_load_targets()
+        if not targets or not self.usb_enabled() or self.__dict__.get("_restoring"):
             return None
-        folder = usb_find_target(pref)
-        return self.usb_backup_to(folder) if folder else None
+        th = self.__dict__.get("_usb_thread")
+        if th is not None and th.is_alive():
+            th.join(timeout=30)
+        res = {"targets": {}}
+        th = threading.Thread(target=lambda: res.update(self.usb_sync_round(targets)), daemon=True)
+        th.start()
+        th.join(timeout=60)                              # قرصٌ معلَّق أو مجلد شبكةٍ مقطوع لا يمنع إغلاق البرنامج
+        items, now = usb_load_targets(), datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+        for t in items:
+            if (res["targets"].get(t["id"]) or {}).get("ok"):
+                t["last"] = now
+        usb_save_targets(items)
+        return res
 
     def usb_status_text(self):
-        pref = self.usb_pref()
-        if not pref:
-            return "💾 الفلاشة: اضغط للإعداد", "#C9D6E8"      # (2.13) ظاهرٌ قبل الإعداد: كان يختفي فلا يُعرف مكانه
-        last = pref.get("last") or ""
-        if self.__dict__.get("_usb_found"):
-            return f"💾 الفلاشة ✔ {last[11:16] if last[:10] == datetime.date.today().isoformat() else last}", "#9FE6B8"
-        if self.__dict__.get("_usb_found") is None:
+        """(نص المؤشر السفلي، لونه)"""
+        items, state = usb_load_targets(), self.__dict__.get("_usb_state") or {}
+        if self.__dict__.get("_usb_newer") and self._usb_newer[2] != "diverged":
+            return "⬇️ على الفلاشة عملٌ أحدث — استعادة", "#F5C26B"
+        if not items:
+            return "💾 النسخ: اختر فلاشة", "#C9D6E8"
+        if any(t["id"] not in state for t in items):
             return "💾 الفلاشة…", "#C9D6E8"
-        return f"💾 الفلاشة غير موصولة — آخر نسخة {last or 'لا شيء'}", "#F5C26B"
+        on = [t for t in items if state[t["id"]].get("found")]
+        if any(state[t["id"]].get("error") for t in on):
+            return "⚠️ النسخ: لم يكتمل — اضغط", "#FF8A8A"
+        last = max((str(t.get("last") or "") for t in items), default="")
+        when = last[11:16] if last[:10] == datetime.date.today().isoformat() else last[5:16]
+        if on:
+            many = f" {len(on)}/{len(items)}" if len(items) > 1 else ""
+            return f"💾 منسوخ{many} ✔ {when}", "#9FE6B8"
+        return f"💾 الفلاشة غير موصولة · {when or 'بلا نسخة'}", "#F5C26B"
 
     def usb_show_status(self):
         lbl = getattr(self, "lbl_usb", None)
         if lbl is None:
             return
         text, color = self.usb_status_text()
-        try:
-            if text:
-                lbl.configure(text=text, text_color=color)
-                if not lbl.winfo_ismapped():
-                    lbl.pack(side="left", padx=(6, 8))
-            else:
-                lbl.pack_forget()
-        except Exception:
-            pass
+        self.set_bar_pill(lbl, text, color)
+
+    def usb_indicator_clicked(self):
+        if self.__dict__.get("_usb_newer"):
+            return self.open_restore_window()
+        return self.open_usb_backup_window()
 
     def build_usb_indicator(self):
-        """مؤشر الفلاشة في الشريط السفلي (ظاهرٌ دائماً: «اضغط للإعداد» قبل اختيارها) — والضغط عليه يفتح نافذتها"""
-        bar = getattr(self, "gold_bar", None)
-        if bar is None or not self.usb_enabled():
+        """مؤشر النسخ في الشريط السفلي — والضغط عليه يفتح نافذة النسخ والاستعادة"""
+        if getattr(self, "gold_bar", None) is None or not self.usb_enabled():
             return
-        self.lbl_usb = ctk.CTkLabel(bar, text="", cursor="hand2", font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
-                                    text_color="#C9D6E8")
-        self.lbl_usb.bind("<Button-1>", lambda e: self.open_usb_backup_window())
-        HoverTip(self.lbl_usb, "النسخ التلقائي للفلاشة: كل تغييرٍ يُنسخ إليها ما دامت موصولة — اضغط للإعداد أو الاستعادة")
-        self._usb_found = None
+        self.lbl_usb = self.add_bar_pill("", self.usb_indicator_clicked, "النسخ إلى الفلاشة أو القرص: كل تغييرٍ يُنسخ وحده ما دام "
+                                         "موصولاً — اضغط للنسخ أو الاستعادة")
         self.usb_show_status()
         self.after(5000, self.usb_tick)
         self.after(4000, self.offer_usb_restore_if_new)     # جهازٌ جديد وفلاشةٌ عليها بياناته ← استعادتها
 
     def open_usb_backup_window(self):
-        """«💾 النسخ التلقائي للفلاشة»: اختيارها، والنسخ الآن، والاستعادة منها"""
+        """«💾 النسخ والاستعادة»: أماكن النسخ (فلاشة أو أكثر أو قرص)، والنسخ الآن، والاستعادة"""
         if not self.usb_enabled():
             messagebox.showinfo(
-                "النسخ للفلاشة",
-                "النسخ التلقائي للفلاشة يعمل في برنامج المصنع (العميل) على الجهاز الذي فيه البيانات.\n\n"
+                "النسخ والاستعادة",
+                "النسخ إلى الفلاشة يعمل في برنامج المصنع (العميل) على الجهاز الذي فيه البيانات.\n\n"
                 + ("هذه نسخة المدير تعرض بيانات العميل للاطلاع فقط، فلا تُنسخ منها."
                    if IS_ADMIN_BUILD or getattr(self, "view_only", False) else "تعذّر تحديد ملف البيانات على هذا الجهاز."),
                 parent=self)
             return
         win = ctk.CTkToplevel(self)
-        win.title("النسخ التلقائي للفلاشة")
-        self.fit_dialog_to_screen(win, 560, 430)
+        win.title("النسخ والاستعادة")
+        self.fit_dialog_to_screen(win, 720, 620)
         win.transient(self)
         win.grab_set()
-        ctk.CTkLabel(win, text="💾 النسخ التلقائي للفلاشة", font=(UI_FONT, 19, "bold"), text_color=UI_TITLE).pack(pady=(16, 4))
-        ctk.CTkLabel(win, text="ما دامت الفلاشة موصولة يُنسخ إليها كل تغييرٍ وحده (نسخةٌ لكل يوم وآخر 30 يوماً).\n"
-                               "إن تعطّل الجهاز: ثبّت البرنامج على جهازٍ آخر، ادخل بحسابك، وصِل الفلاشة ← استعادة.",
-                     font=(UI_FONT, 12), text_color=UI["muted"], justify="center").pack(pady=(0, 10))
-        lbl = ctk.CTkLabel(win, text="", font=(UI_FONT, 13, "bold"), wraplength=500, justify="center")
-        lbl.pack(pady=6)
+        win.configure(fg_color=(UI["canvas"], "#10141A"))
+        ctk.CTkLabel(win, text="💾 النسخ والاستعادة — فلاشة أو قرص", font=(UI_FONT, 20, "bold"),
+                     text_color=UI_TITLE).pack(pady=(14, 6))
+        ctk.CTkButton(win, text="إغلاق", width=110, height=36, font=(UI_FONT, 13), command=win.destroy,
+                      **BUTTON_STYLES["secondary"]).pack(side="bottom", pady=(4, 12))
 
-        def refresh():
-            pref = self.usb_pref()
-            folder = usb_find_target(pref) if pref else None
-            if not pref:
-                lbl.configure(text="لم تُختر فلاشة بعد", text_color=UI["muted"])
-            elif folder:
-                n = len([x for x in os.listdir(folder) if x.endswith(".db")])
-                lbl.configure(text=f"✔ موصولة: {folder}\nآخر نسخة: {pref.get('last') or '—'} · النسخ عليها: {n}",
-                              text_color=UI["success"])
+        def section(title, text):
+            card = ctk.CTkFrame(win, corner_radius=12, border_width=1, border_color=(UI["line"], "#2A313B"),
+                                fg_color=(UI["surface"], "#171C23"))
+            ctk.CTkLabel(card, text=title, font=(UI_FONT, 16, "bold"), text_color=UI_TITLE, anchor="e").pack(
+                fill="x", padx=14, pady=(10, 0))
+            ctk.CTkLabel(card, text=text, font=(UI_FONT, 12), text_color=(UI["muted"], "#9AA4B2"), anchor="e",
+                         justify="right", wraplength=640).pack(fill="x", padx=14, pady=(0, 6))
+            return card
+        back = section("↩️ الاستعادة", "على جهازٍ جديد أو عند الرجوع إلى جهازك السابق: كل البيانات والمسودات تعود كما كانت على "
+                                       "الجهاز الذي أُخذت منه النسخة. وتُحفظ نسخة أمان من هذا الجهاز أولاً.")
+        back.pack(side="bottom", fill="x", padx=16, pady=(6, 4))
+        ctk.CTkButton(back, text="↩️ استعادة من فلاشة أو قرص أو ملف", width=320, height=44, font=(UI_FONT, 15, "bold"),
+                      command=lambda: (win.destroy(), self.open_restore_window()),
+                      **BUTTON_STYLES["primary"]).pack(pady=(2, 12))
+        copy = section("💾 أماكن النسخ", "كل تغييرٍ يُنسخ وحده إلى كل مكانٍ موصول. أضف فلاشتين أو فلاشةً وقرصاً للأمان — لكل جهازٍ "
+                                         "نسخة كل يوم، وآخر 30 يوماً.")
+        copy.pack(fill="both", expand=True, padx=16, pady=(0, 4))
+        note = ctk.CTkLabel(copy, text="", font=(UI_FONT, 13, "bold"), wraplength=640, justify="center")
+        row = ctk.CTkFrame(copy, fg_color="transparent")
+        row.pack(side="bottom", pady=(2, 10))
+        note.pack(side="bottom", pady=(2, 2))
+        box = ctk.CTkScrollableFrame(copy, fg_color="transparent", height=150)
+        box.pack(fill="both", expand=True, padx=8)
+        shown = {"sig": None}
+        ok_color, bad_color = ("#1E8449", "#7EE2B8"), (UI["danger"], "#F08A8F")
+
+        def say(text, color=None):
+            try:
+                note.configure(text=text, text_color=color or (UI["ink"], "#E6EDF3"))
+            except tk.TclError:
+                pass
+
+        def line(text, color, button, command, style="secondary"):
+            f = ctk.CTkFrame(box, corner_radius=10, fg_color=(UI["surface_alt"], "#1D232B"))
+            f.pack(fill="x", pady=3, padx=2)
+            ctk.CTkButton(f, text=button, width=110, height=32, font=(UI_FONT, 13, "bold"), command=command,
+                          **BUTTON_STYLES[style]).pack(side="left", padx=8, pady=6)
+            ctk.CTkLabel(f, text=text, font=(UI_FONT, 13, "bold"), text_color=color, anchor="e", justify="right",
+                         wraplength=480).pack(side="right", padx=10, pady=6)
+
+        def refresh(force=False):
+            """الأماكن والأقراص الموصولة — تُقرأ في الخلفية (قرصٌ بطيء أو نائم لا يُجمّد النافذة)، وتُرسم إن تغيّرت"""
+            items, state = usb_load_targets(), self.__dict__.get("_usb_state") or {}
+            sig = (json.dumps(items, sort_keys=True), json.dumps(state, sort_keys=True), tuple(usb_drive_roots()))
+            if not force and sig == shown["sig"]:
+                return
+            shown["sig"] = sig
+
+            def work():
+                rows, used = [], set()
+                for t in items:
+                    folder = usb_find_target(t)
+                    root = usb_split_root(folder)[0] if folder else None
+                    if folder:
+                        used.add(os.path.normcase(os.path.abspath(root)))
+                    name = usb_drive_label(root) if folder and os.name == "nt" else t.get("name") or t.get("path")
+                    rows.append((t, folder, name))
+                free = [d for d in usb_drives(exclude=[usb_split_root(self.db_path)[0]])
+                        if os.path.normcase(os.path.abspath(d["root"])) not in used]
+                return rows, free
+
+            def paint(res):
+                if res is None or shown["sig"] != sig:
+                    return
+                for w in box.winfo_children():
+                    w.destroy()
+                rows, free = res
+                for t, folder, name in rows:
+                    last = f"آخر نسخة {t.get('last') or '—'}"
+                    err = (state.get(t["id"]) or {}).get("error")
+                    text, color = ((f"⚠️ {name} — {err}", bad_color) if folder and err else
+                                   (f"✔ {name} — موصول · {last}", ok_color) if folder else
+                                   (f"⚪ {name} — غير موصول · {last}", (UI["muted"], "#9AA4B2")))
+                    line(text, color, "✖ إزالة", lambda t=t: remove(t))
+                for d in free:
+                    line(f"📀 {d['label']} — متاح {usb_size_text(d['free'])}", (UI["ink"], "#E6EDF3"), "➕ انسخ إليه",
+                         lambda d=d: add(d["root"]), "primary")
+                if not rows and not free:
+                    ctk.CTkLabel(box, text="صِل الفلاشة وتظهر هنا وحدها", font=(UI_FONT, 14),
+                                 text_color=(UI["muted"], "#9AA4B2")).pack(pady=18)
+            tk_background(win, work, paint)
+
+        def watch():
+            if win.winfo_exists():
+                refresh()
+                win.after(2000, watch)
+
+        def finished(res):
+            if not win.winfo_exists():
+                return
+            refresh(force=True)
+            done_ = [d for d in (res.get("targets") or {}).values() if d.get("folder")]
+            bad = [d for d in done_ if d.get("ok") is False]
+            if res.get("empty"):
+                say("هذا الجهاز بلا بيانات بعد — لا شيء يُنسخ. للاستعادة استعمل الزر في الأسفل.")
+            elif bad or res.get("error"):
+                say(f"⚠️ {res.get('error') or bad[0].get('msg')}", bad_color)
+            elif not done_:
+                say("لا مكان نسخٍ موصول الآن — صِل الفلاشة.", bad_color)
             else:
-                lbl.configure(text=f"الفلاشة المختارة غير موصولة الآن — آخر نسخة: {pref.get('last') or '—'}",
-                              text_color=UI["danger"])
-
-        def choose():
-            path = filedialog.askdirectory(parent=win, title="اختر الفلاشة (أو مجلداً عليها)")
-            if not path:
-                return
-            ok_, msg = self.usb_set_target(path)
-            if not ok_:
-                messagebox.showerror("الفلاشة", msg, parent=win)
-                return
-            self.usb_tick(reschedule=False)
-            win.after(1500, refresh)
+                n = len(done_)
+                where = "مكانٍ واحد" if n == 1 else "مكانين" if n == 2 else f"{n} أماكن"
+                say(f"✅ كل البيانات منسوخة وسليمة في {where} — يمكنك نزع الفلاشة.", ok_color)
 
         def now():
-            pref = self.usb_pref()
-            folder = usb_find_target(pref) if pref else None
-            if not folder:
-                messagebox.showwarning("الفلاشة", "صِل الفلاشة المختارة أولاً (أو اختر فلاشة).", parent=win)
+            if not usb_load_targets():
+                say("اختر مكاناً أولاً: «➕ انسخ إليه» أمام الفلاشة.", bad_color)
                 return
-            ok_, msg = self.usb_backup_to(folder)
-            if ok_:
-                self._usb_sig, self._usb_found = self.usb_data_sig(), True
-                save_ui_pref(USB_BACKUP_PREF, dict(pref, last=datetime.datetime.now().strftime("%Y-%m-%d %H:%M")))
-                self.usb_show_status()
-            (messagebox.showinfo if ok_ else messagebox.showerror)("الفلاشة", f"✅ نُسخت كل البيانات إلى:\n{msg}"
-                                                                   if ok_ else msg, parent=win)
-            refresh()
+            say("⏳ جارٍ النسخ…")
+            if getattr(self, "_usb_busy", False):
+                win.after(500, lambda: win.winfo_exists() and now())
+                return
+            self.usb_tick(reschedule=False, force=True, then=finished)
 
-        def stop():
-            if messagebox.askyesno("الفلاشة", "إيقاف النسخ التلقائي للفلاشة؟ (النسخ الموجودة عليها تبقى)", parent=win):
-                save_ui_pref(USB_BACKUP_PREF, None)
-                self.usb_show_status()
-                refresh()
+        def add(path):
+            if os.path.normcase(usb_split_root(path)[0]) == os.path.normcase(usb_split_root(self.db_path)[0]) and os.name == "nt":
+                if not messagebox.askyesno("مكان النسخ", "هذا المجلد على قرص الجهاز نفسه: إن تعطّل القرص ضاعت النسخة معه.\n"
+                                           "الأفضل فلاشة أو قرصٌ آخر.\n\nإضافته رغم ذلك؟", parent=win, default=messagebox.NO):
+                    return
+            ok_, msg, _t = usb_add_target(path)
+            if not ok_:
+                messagebox.showerror("مكان النسخ", msg, parent=win)
+                return
+            self.usb_show_status()
+            refresh(force=True)
+            now()
 
-        row = ctk.CTkFrame(win, fg_color="transparent")
-        row.pack(pady=8)
-        ctk.CTkButton(row, text="📀 اختيار الفلاشة", width=150, height=40, font=(UI_FONT, 14, "bold"), command=choose,
+        def pick():
+            path = filedialog.askdirectory(parent=win, title="اختر القرص أو المجلد")
+            if path:
+                add(path)
+
+        def remove(t):
+            if messagebox.askyesno("مكان النسخ", f"إيقاف النسخ إلى «{t.get('name') or t.get('path')}»؟\nالنسخ الموجودة عليه تبقى.",
+                                   parent=win):
+                usb_save_targets([x for x in usb_load_targets() if x["id"] != t["id"]])
+                (self.__dict__.get("_usb_state") or {}).pop(t["id"], None)
+                self.usb_show_status()
+                refresh(force=True)
+        ctk.CTkButton(row, text="💾 نسخ الآن إلى الكل", width=190, height=40, font=(UI_FONT, 14, "bold"), command=now,
                       **BUTTON_STYLES["primary"]).pack(side="right", padx=5)
-        ctk.CTkButton(row, text="💾 نسخ الآن", width=120, height=40, font=(UI_FONT, 14, "bold"), command=now,
+        ctk.CTkButton(row, text="📁 قرص أو مجلد آخر…", width=170, height=40, font=(UI_FONT, 13, "bold"), command=pick,
                       **BUTTON_STYLES["secondary"]).pack(side="right", padx=5)
-        ctk.CTkButton(row, text="⛔ إيقاف", width=90, height=40, font=(UI_FONT, 13, "bold"), command=stop,
-                      **BUTTON_STYLES["secondary"]).pack(side="right", padx=5)
-        ctk.CTkButton(win, text="↩️ استعادة من الفلاشة أو ملف", width=260, height=44, font=(UI_FONT, 15, "bold"),
-                      command=lambda: (win.destroy(), self.restore_from_file_dialog()),
-                      **BUTTON_STYLES["primary"]).pack(pady=(14, 6))
-        ctk.CTkButton(win, text="إغلاق", width=110, height=36, font=(UI_FONT, 13), command=win.destroy,
-                      **BUTTON_STYLES["secondary"]).pack(pady=(4, 12))
-        refresh()
+        watch()
+        win._refresh, win._add, win._now, win._note, win._box = refresh, add, now, note, box      # للاختبار
         return win
 
-    def restore_file_summary(self, path):
-        """وصف ملف نسخة قبل استعادته: (صالح؟، نص الوصف، الوصف المحفوظ معه)"""
-        meta = usb_backup_meta(path)
-        info = self.describe_backup(path) or {}
-        try:
-            probe = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-            try:
-                if probe.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-                    return False, "الملف تالف — اختر نسخةً أخرى.", meta
-                probe.execute("SELECT COUNT(*) FROM invoices").fetchone()
-            finally:
-                probe.close()
-        except sqlite3.Error:
-            return False, "هذا الملف ليس نسخة بيانات البرنامج.", meta
-        lines = [f"النسخة: {meta.get('time') or info.get('when', '')}",
-                 f"عدد الحركات: {info.get('rows', meta.get('rows', '?'))} · الفترات: {info.get('periods', '?')}"]
-        if meta.get("account"):
-            lines.insert(0, f"الحساب: {meta['account']}")
-        return True, "\n".join(lines), meta
-
-    def restore_from_file_dialog(self, path=None, parent=None):
-        """(2.12) استعادة من الفلاشة أو أي ملف نسخة: يعرض وصفها ويحذّر إن كانت لحسابٍ آخر، ثم الاستعادة المعتادة"""
+    # ── الاستعادة ──
+    def open_restore_window(self):
         if getattr(self, "view_only", False):
             self.view_only_blocked()
-            return False
-        if not path:
-            found = usb_scan_backups(self.client_id or None)
-            start = os.path.dirname(found[0][0]) if found else None
-            path = filedialog.askopenfilename(parent=parent or self, title="اختر ملف النسخة (من الفلاشة غالباً)",
-                                              initialdir=start or None,
-                                              filetypes=[("نسخة بيانات البرنامج", "*.db"), ("كل الملفات", "*.*")])
-            if not path:
-                return False
-        ok_, text, meta = self.restore_file_summary(path)
-        if not ok_:
-            messagebox.showerror("الاستعادة", text, parent=parent or self)
-            return False
-        other = meta.get("client_id") and self.client_id and meta["client_id"] != str(self.client_id)
-        warn = (f"\n\n⚠️ هذه النسخة لحسابٍ آخر ({meta.get('account') or meta['client_id']}) — بياناتها ستحلّ محلّ بيانات "
-                f"هذا الحساب ({getattr(self, 'client_name', '')})." if other else "")
-        if not messagebox.askyesno("استعادة البيانات", f"{text}{warn}\n\nتُحفظ نسخة من وضعك الحالي أولاً، ثم تُستعاد هذه "
-                                                       "النسخة كاملةً ويُعاد فتح البرنامج.\nهل تريد المتابعة؟",
-                                   parent=parent or self, default=messagebox.NO if other else messagebox.YES):
-            return False
-        ok_, msg = self.restore_from_backup(path)
-        if not ok_:
-            messagebox.showerror("تعذّرت الاستعادة", msg, parent=parent or self)
-            return False
-        self._usb_sig = None
-        messagebox.showinfo("تمت الاستعادة", "✅ تمت استعادة بياناتك كاملة — يُعاد فتح البرنامج الآن.", parent=parent or self)
-        try:
-            self._relaunch()
-        except Exception:
-            self.destroy()
-        return True
+            return None
+        return RestoreWindow(self, lambda path, _meta, win: self.start_restore(path, win), self.client_id, self.db_path)
 
-    def offer_usb_restore_if_new(self):
-        """(2.12) جهازٌ جديد (لا حركات) وفلاشةٌ موصولة عليها نسخ هذا الحساب ← عرض استعادتها"""
-        if not self.usb_enabled() or any(True for _ in self.invoices):
-            return
-        res = {}
+    def restore_from_file_dialog(self, path=None, parent=None):
+        """(2.12) استعادة من الفلاشة أو أي ملف نسخة — بلا مسارٍ تُفتح نافذة الاختيار"""
+        if getattr(self, "view_only", False):
+            self.view_only_blocked()
+            return None
+        return self.start_restore(path, parent) if path else self.open_restore_window()
+
+    def start_restore(self, path, parent=None):
+        """١) تُجلب النسخة وتُفحص كاملة على القرص المحلي، ٢) تُقارن بما على هذا الجهاز ويُسأل المستخدم بوضوح، ٣) تُستعاد
+        وتُطابق، ثم يُعاد فتح البرنامج بها"""
+        if self.__dict__.get("_restoring") or self.__dict__.get("_restore_checking"):
+            return False
+        parent = parent if parent is not None and parent.winfo_exists() else self
+        self._restore_checking = True
+        busy = busy_window(parent, "⏳ جلب النسخة وفحصها…")
 
         def work():
             try:
-                res["found"] = usb_scan_backups(self.client_id or None)
+                staged = stage_backup(path, os.path.join(APP_DATA_DIR, "Restore"))
+                return {"staged": staged, "cmp": compare_with_backup(self.db_path, staged["path"])}
+            except ValueError as e:
+                return {"error": str(e)}
+
+        def done(res):
+            busy.close()
+            self._restore_checking = False
+            where = parent if parent.winfo_exists() else self
+            if not res or res.get("error"):
+                messagebox.showerror("الاستعادة", (res or {}).get("error") or "تعذّر فحص النسخة — لم يتغيّر شيء.", parent=where)
+                return
+            text, risky = restore_question(res["staged"], res["cmp"], self.client_id, getattr(self, "client_name", ""))
+            if messagebox.askyesno("استعادة البيانات", text, parent=where, default=messagebox.NO if risky else messagebox.YES):
+                self.finish_restore(res["staged"], where)
+            else:
+                _remove_db_files(res["staged"]["path"])
+        tk_background(self, work, done)
+        return True
+
+    def finish_restore(self, staged, parent):
+        self._restoring = True                  # من هنا لا يُكتب شيءٌ من ذاكرة البرنامج فوق النسخة (مسودات، إعدادات، نسخ)
+        running = (self.__dict__.get("_live") or {}).get("server") is not None
+        if running:
+            self.stop_live_view(user=False)
+        busy = busy_window(parent, "⏳ جارٍ الاستعادة ومطابقة البيانات… لا تُغلق الجهاز")
+
+        def work():
+            th = self.__dict__.get("_usb_thread")
+            if th is not None and th.is_alive():
+                th.join(timeout=60)
+            return restore_staged_backup(staged, self.db_path, self.backup_dir)
+
+        def done(res):
+            busy.close()
+            where = parent if parent.winfo_exists() else self
+            ok_, msg, _safety = res or (False, "تعذّرت الاستعادة — بقيت بياناتك الحالية كما هي.", None)
+            if not ok_:
+                self._restoring = False
+                if running:
+                    self.start_live_view()
+                messagebox.showerror("تعذّرت الاستعادة", msg, parent=where)
+                return
+            messagebox.showinfo("تمت الاستعادة", "✅ استُعيدت البيانات كاملة ومطابقة للنسخة:\n"
+                                + "\n".join(backup_summary_lines(staged)) + "\n\nيُعاد فتح البرنامج الآن — ادخل بحسابك.",
+                                parent=where)
+            try:
+                self._relaunch()
             except Exception:
-                res["found"] = []
+                self.destroy()
+        tk_background(self, work, done)
 
-        th = threading.Thread(target=work, daemon=True)
-        th.start()
+    def offer_usb_restore_if_new(self):
+        """(2.12) جهازٌ جديد (بلا بيانات) وفلاشةٌ موصولة عليها نسخ هذا الحساب ← عرض استعادتها"""
+        if not self.usb_enabled() or any(True for _ in self.invoices):
+            return
 
-        def done():
-            if th.is_alive():
-                self.after(300, done)
-                return
-            found = [f for f in res.get("found") or () if f[1].get("client_id") == str(self.client_id or "")]
-            if not found or any(True for _ in self.invoices):
-                return
-            path, meta = found[0]
-            if messagebox.askyesno("وُجدت بياناتك على الفلاشة",
-                                   f"هذا الجهاز بلا بيانات، ووُجدت على الفلاشة نسخةٌ لحسابك:\n{meta.get('time', '')} · "
-                                   f"{meta.get('rows', '?')} حركة\n\nاستعادتها الآن؟"):
-                self.restore_from_file_dialog(path)
-        self.after(300, done)
+        def done(found):
+            best, _split = best_backup([f for f in found or () if f[1].get("client_id") == str(self.client_id or "")])
+            if best and not any(True for _ in self.invoices):
+                self._usb_newer = (best[0], best[1], "fresh")
+                self.usb_show_status()
+                self.usb_offer_newer()
+        tk_background(self, lambda: usb_scan_backups(self.client_id or None), done)
+
+    def sync_device_brand(self):
+        """بعد استعادةٍ على جهازٍ آخر: شاشة الدخول تأخذ هوية المصنع من البيانات المستعادة"""
+        if IS_ADMIN_BUILD or getattr(self, "view_only", False):
+            return
+        try:
+            custom = self.brand_is_custom()
+            if (self.brand_identity()["name_ar"] if custom else "") != device_brand()[1]:
+                write_device_brand(self.brand_identity()["name_ar"] if custom else "", self.brand_logo_image() if custom else None)
+        except Exception as e:
+            log_cloud_error("تعذّر تحديث هوية شاشة الدخول", e)
 
     def open_backup_manager(self):
         """نافذة إدارة النسخ الاحتياطية والسحابة: رفع فوري، استرجاع، وعرض مسارات الملفات"""
@@ -11800,7 +12523,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         ctk.CTkLabel(win, text="☁️ النسخ الاحتياطي واسترجاع البيانات", font=(UI_FONT, 18, "bold"), text_color="#d4af37").pack(pady=(14, 6))
         if self.usb_enabled():
             # (2.13) زر الفلاشة أولاً وبارزاً — كان آخر النافذة فيُقصّ ولا يُرى
-            ctk.CTkButton(win, text="💾 النسخ التلقائي للفلاشة", font=(UI_FONT, 15, "bold"), width=320, height=44,
+            ctk.CTkButton(win, text="💾 نسخ واستعادة — فلاشة أو قرص", font=(UI_FONT, 15, "bold"), width=320, height=44,
                           command=lambda: (win.destroy(), self.open_usb_backup_window()),
                           **BUTTON_STYLES["primary"]).pack(pady=(2, 6))
 
@@ -11822,8 +12545,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
         def do_upload_now():
             if not CLOUD_DATA_SYNC:
-                lbl_status.configure(text="السحابة للحسابات وحدها (1.95): النسخ الاحتياطية على هذا الجهاز، وينزّلها "
-                                          "المدير من «العرض المباشر» (📦 نسخة احتياطية).", text_color="#e67e22")
+                lbl_status.configure(text="السحابة للحسابات وحدها: النسخ الاحتياطية على هذا الجهاز وعلى "
+                                          "الفلاشة أو القرص الذي تختاره.", text_color="#e67e22")
                 return
             if not self.client_id:
                 lbl_status.configure(text="هذه جلسة محلية بدون حساب سحابي.", text_color="#e67e22")
@@ -11960,26 +12683,25 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         path = os.path.abspath(path)
         if os.path.normcase(path) == os.path.normcase(os.path.abspath(self.db_path)):
             return False, "اختر مكاناً آخر غير قاعدة البيانات نفسها"
-        tmp = path + ".partial"
+        tmp, snap = path + ".partial", None
         try:
-            src, dst = sqlite3.connect(self.db_path), sqlite3.connect(tmp)
-            try:
-                src.backup(dst)
-                healthy = dst.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-            finally:
-                dst.close()
-                src.close()
-            if not healthy:
-                os.remove(tmp)
-                return False, "النسخة لم تكتمل سليمة — أعد المحاولة"
+            if self.usb_enabled():
+                bump_backup_lineage(self.db_path)
+            snap, _meta = make_backup_snapshot(self.db_path, self.client_id, getattr(self, "client_name", ""))
+            copy_file_checked(snap, tmp)
             replace_db_file(tmp, path)
             return True, ""
+        except ValueError:
+            return False, "النسخة لم تكتمل سليمة — أعد المحاولة"
         except (OSError, sqlite3.Error) as e:
             try:
                 os.remove(tmp)
             except OSError:
                 pass
             return False, f"تعذّر الحفظ هناك ({e}) — تأكد أن الفلاش موصول وفيه مساحة"
+        finally:
+            if snap:
+                _remove_db_files(snap)
 
     def schedule_backup(self):
         """جدولة النسخ الاحتياطي كل 15 دقيقة (900000 ملي ثانية)"""
@@ -12033,7 +12755,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         win = ctk.CTkToplevel(self)
         self._update_win = win
         win.title("تحديث البرنامج")
-        self.fit_dialog_to_screen(win, 800, 680)
+        self.fit_dialog_to_screen(win, 800, 560)
         win.transient(self)
         win.focus_force()
         state = {"info": None, "plan": None, "busy": False, "published": False}
@@ -12059,11 +12781,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         lbl_plan = ctk.CTkLabel(card, text="", font=(UI_FONT, 15, "bold"), justify="center", wraplength=700)
         lbl_plan.pack(padx=16, pady=(12, 2))
         lbl_meta = ctk.CTkLabel(card, text="", font=(UI_FONT, 12), text_color=UI["muted"])
-        lbl_meta.pack(padx=16)
-        lbl_new = ctk.CTkLabel(card, text="✨ ما الجديد", font=(UI_FONT, 14, "bold"), text_color=UI_TITLE,
-                               anchor="e")
-        notes_box = ctk.CTkTextbox(card, height=190, font=(UI_FONT, 13), wrap="word", border_width=0,
-                                   fg_color=(UI["surface_alt"], "#1D232B"))
+        lbl_meta.pack(padx=16, pady=(0, 12))
         var_clients = ctk.BooleanVar(value=True)
         chk_clients = ctk.CTkCheckBox(card, text="بناء نسخة العملاء أيضاً (توضع بجانب برنامجك لتوزيعها)",
                                       variable=var_clients, font=(UI_FONT, 12))
@@ -12114,25 +12832,6 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             except Exception:
                 pass
 
-        def show_notes(info):
-            items = jup_notes_since(info, APP_VERSION) if info.get("type") == "jup" else []
-            notes_box.configure(state="normal")
-            notes_box.delete("1.0", "end")
-            if info.get("type") != "jup":
-                lbl_new.pack_forget()
-                notes_box.pack_forget()
-                return
-            if not items:
-                notes_box.insert("end", "لا تفاصيل مكتوبة لهذا الإصدار في الحزمة.")
-            for v, lines in items:
-                notes_box.insert("end", f"الإصدار {v}\n")
-                for line in lines:
-                    notes_box.insert("end", f"   •  {line}\n")
-                notes_box.insert("end", "\n")
-            notes_box.configure(state="disabled")
-            lbl_new.pack(fill="x", padx=18, pady=(10, 2))
-            notes_box.pack(fill="both", expand=True, padx=14, pady=(0, 12))
-
         def choose():
             # كل الملفات أولاً: الحزمة تُعرف من محتواها، والواتساب قد يغيّر اسمها أو امتدادها
             path = filedialog.askopenfilename(
@@ -12146,14 +12845,13 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             state["published"] = published
             lbl_file.configure(text=("📥 التحديث المنشور من المدير — تحقّق البرنامج من توقيعه" if published else path))
             lbl_file.pack(pady=(2, 0), after=btn_pick)
-            card.pack(fill="both", expand=True, padx=20, pady=(10, 4), after=lbl_file)
+            card.pack(fill="x", padx=20, pady=(10, 4), after=lbl_file)
             try:
                 info = inspect_update_package(path)
             except Exception as e:
                 state["info"] = state["plan"] = None
                 lbl_plan.configure(text=f"✘ {e}", text_color=UI["danger"])
                 lbl_meta.configure(text="")
-                show_notes({})
                 chk_clients.pack_forget()
                 set_busy(False)
                 return
@@ -12168,9 +12866,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 lbl_meta.configure(text={"exe": "ملف برنامج جاهز", "zip_exe": "ملف برنامج جاهز داخل zip",
                                          "source": "حزمة المصدر (يُبنى البرنامج على هذا الجهاز — دقائق)"}
                                    .get(info["type"], ""))
-            show_notes(info)
             if plan["ok"] and plan["mode"] == "build" and kind == "admin":
-                chk_clients.pack(pady=(2, 10), before=lbl_new)
+                chk_clients.pack(pady=(2, 10))
             else:
                 chk_clients.pack_forget()
             set_busy(False)
@@ -14314,7 +15011,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
     def set_setting(self, key, value):
         # إعدادات عامة للنظام (مش "فاتورة أو رقم مُثبت") — مسموحة دائماً (إلا في وضع العرض: بلا رسالة)
-        if getattr(self, "view_only", False):
+        if getattr(self, "view_only", False) or self.__dict__.get("_restoring"):
             return
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
@@ -17474,8 +18171,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         # (2.14.0) خانة الحالة (السحابة والتعديل) أُخفيت بطلب المستخدم — وزرّا النسخ والفلاشة منها انتقلا إلى هنا
         mirror = bool(IS_ADMIN_BUILD and self.client_id)
         for show, text, width, command, tip in (
-                (self.usb_enabled(), "💾 الفلاشة", 92, self.open_usb_backup_window,
-                 "النسخ التلقائي للفلاشة: حالته، ونسخ الآن، والاستعادة منها"),
+                (self.usb_enabled(), "💾 نسخ واستعادة", 118, self.open_usb_backup_window,
+                 "النسخ إلى فلاشة أو أكثر أو قرص، والاستعادة منها على هذا الجهاز أو غيره"),
                 (not mirror, "🗄️ النسخ الاحتياطي", 132, self.open_backup_manager, "النسخ الاحتياطية المحلية: نسخة الآن أو استعادة")):
             if show:
                 extra = ctk.CTkButton(
@@ -17737,12 +18434,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.update_access_ui()
         self.after(6000, self.warn_access_expiry)
         self.after(2500, self.notify_saved_drafts)     # ما حُفظ تلقائياً ولم يُرحَّل (1.93)
-        if self.remote_flag("suspended"):
-            self.after(400, self.apply_remote_flags)      # أوقفه المدير من رابطه: يبقى موقوفاً بعد إعادة التشغيل (1.95)
         if self.live_always_on():
             self.after(3000, self.live_auto_tick)         # (2.00) حساب عميل: الرابط يعمل وحده دائماً ويفحص نفسه
         elif self.live_enabled_pref() and not getattr(self, "view_only", False):
             self.after(3000, self.start_live_view)        # الرابط يعود مع البرنامج إن كان مشغّلاً أو ثبّته المدير
+        self.after(9000, self.sync_device_brand)          # (2.15) بعد استعادةٍ على جهازٍ آخر: هوية شاشة الدخول
         self.after(6500, self.offer_cross_loss_restore)   # (2.14.0) ما حذفه الخلل القديم من شهورٍ أخرى ← نافذة استعادته
         self.update_period_warning()
         self.watch_system_month()
@@ -17800,6 +18496,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.gold_watcher = None
 
         # شريط كحلي ليلي بأرقام فاتحة: أعلى تباين ممكن، وبلون هوية البرنامج
+        # (2.15) مرتّبٌ في خانات: سعر الذهب، ثم المصنع والتاريخ والرابط والنسخ والميزان والاشتراك — كلٌّ في خانته، وما لا
+        # يتسع في السطر ينزل كاملاً لسطرٍ ثانٍ (كان نص الاشتراك يُقصّ تحت سعر الذهب ويتداخل ما حوله)
         self.gold_bar = ctk.CTkFrame(self, height=44, corner_radius=0,
                                       fg_color=(UI["midnight_2"], UI["midnight_2"]),
                                       border_width=0)
@@ -17810,22 +18508,45 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         else:
             self.gold_bar.pack(side="bottom", fill="x")
 
+        price = ctk.CTkFrame(self.gold_bar, fg_color="transparent")
         self.lbl_gold_price = ctk.CTkLabel(
-            self.gold_bar, text="🥇 جارٍ جلب سعر الذهب العالمي…",
-            font=ctk.CTkFont(family=UI_FONT, size=16, weight="bold"),
+            price, text="🥇 جارٍ جلب سعر الذهب العالمي…",
+            font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"),
             text_color="#F5F1E3")
-        self.lbl_gold_price.pack(side="right", padx=16, pady=7)
-
-        ctk.CTkButton(self.gold_bar, text="🔄 تحديث", width=80, height=28,
+        self.lbl_gold_price.pack(side="right", padx=(8, 4))
+        ctk.CTkButton(price, text="🔄", width=34, height=26,
                       font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
                       fg_color="transparent", border_width=1, border_color="#3A4A66",
                       hover_color="#22304A", text_color="#E9C75C",
                       command=lambda: self.gold_watcher and self.gold_watcher.refresh_now()
-                      ).pack(side="left", padx=10)
-        # مدة الاشتراك: في الشريط السفلي الظاهر على كل الشاشات (خانة الحالة أعلى الشاشة تُزاح
-        # على الشاشات المتوسطة). يظهر فقط لحساب حدّد له المدير مدة — update_access_ui
-        self.lbl_access = ctk.CTkLabel(self.gold_bar, text="", font=ctk.CTkFont(family=UI_FONT, size=14, weight="bold"),
-                                       text_color="#AFC3E0")
+                      ).pack(side="right", padx=(4, 8))
+        self._bar_blocks = [price]
+
+        def price_need():
+            """سعر الذهب مع الخانات في سطرٍ واحد إن اتسع لها كلها، وإلا فله السطر الأول وحده ولها الثاني"""
+            own = price.winfo_reqwidth()
+            rest = sum(b.winfo_reqwidth() + 8 for b in self._bar_blocks[1:] if not getattr(b, "_flow_hidden", False))
+            width = self.gold_bar.winfo_width() - 12
+            return own if own + 8 + rest <= width else max(own, width - 8)
+        price._flow_need = price_need
+        tk.Misc.bind(price, "<Configure>", self.bar_changed, "+")
+        self._bar_reflow = self.flow_wrap(self.gold_bar, self._bar_blocks, padx=4, pady=4, inset=12)
+
+        name = str(self.brand_display_name() if self.client_id else "جلسة محلية")
+        self.add_bar_pill(f"🏭 {name if len(name) <= 26 else name[:25] + '…'}", tip=name)
+        self.lbl_bar_date = self.add_bar_pill("")
+        self.bar_date_tick()
+        if getattr(self, "btn_live_view", None) is not None:
+            self.lbl_bar_link = self.add_bar_pill("🔗 الرابط: متوقف", self.open_live_view_dialog)
+            _HoverTip(self.lbl_bar_link, self.live_guard_tip)
+            self.update_link_pill()
+        # مدة الاشتراك: في الشريط السفلي الظاهر على كل الشاشات. تظهر فقط لحساب حدّد له المدير مدة — update_access_ui
+        self.lbl_access = ctk.CTkLabel(self.gold_bar, text="", height=26, corner_radius=8, fg_color=self.BAR_PILL_BG,
+                                       font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"), text_color="#AFC3E0")
+        self.lbl_access._flow_hidden = True
+        tk.Misc.bind(self.lbl_access, "<Configure>", self.bar_changed, "+")
+        _HoverTip(self.lbl_access, lambda: f"📅 {describe_access(self._access_until)[0].lstrip('✔⏳⛔ ')}")
+        self._bar_blocks.append(self.lbl_access)
 
         if not GOLD_PRICE_AVAILABLE:
             self.lbl_gold_price.configure(text="🥇 سعر الذهب غير متاح (وحدة الأسعار غير موجودة)",
@@ -17837,6 +18558,81 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             self.gold_watcher.start()
         except Exception as e:
             log_cloud_error("تعذّر تشغيل مراقب سعر الذهب", e)
+
+    BAR_PILL_BG = "#1E2D4A"
+
+    def add_bar_pill(self, text, command=None, tip=None):
+        """خانةٌ في الشريط السفلي (قبل خانة الاشتراك) — فارغة النص: مخفية"""
+        lbl = ctk.CTkLabel(self.gold_bar, text="", height=26, corner_radius=8, fg_color=self.BAR_PILL_BG,
+                           font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"), text_color="#C9D6E8")
+        lbl._flow_hidden = True
+        tk.Misc.bind(lbl, "<Configure>", self.bar_changed, "+")
+        last = getattr(self, "lbl_access", None)
+        at = self._bar_blocks.index(last) if last in self._bar_blocks else len(self._bar_blocks)
+        self._bar_blocks.insert(at, lbl)
+        if command:
+            lbl.configure(cursor="hand2")
+            lbl.bind("<Button-1>", lambda e: command())
+        if tip:
+            HoverTip(lbl, tip)
+        self.set_bar_pill(lbl, text)
+        return lbl
+
+    def set_bar_pill(self, lbl, text, color=None):
+        """نص الخانة ولونها — ويُعاد رصف الشريط إن تغيّر عرضها"""
+        look = (text, color)
+        if getattr(lbl, "_pill_look", None) == look:
+            return
+        lbl._pill_look, lbl._flow_hidden = look, not text
+        try:
+            lbl.configure(text=f"  {text}  " if text else "", **({"text_color": color} if color else {}))
+        except tk.TclError:
+            return
+        self.bar_changed()
+
+    def bar_changed(self, _e=None):
+        """نصٌّ في الشريط السفلي تغيّر (سعر الذهب كل ١٠ ثوانٍ، حال النسخ…) أو ضاقت خانة: يُعاد الرصف بعد أن يستقر العرض
+        الجديد — وإلا بقيت آخر خانةٍ مقصوصة حتى يتغيّر حجم النافذة"""
+        if self.__dict__.get("_bar_job"):
+            return
+
+        def run():
+            self._bar_job = None
+            try:
+                self._bar_reflow()
+            except (AttributeError, tk.TclError):
+                pass
+        try:
+            self._bar_job = self.after(60, run)
+        except tk.TclError:
+            pass
+
+    def bar_date_tick(self):
+        now = datetime.datetime.now()
+        self.set_bar_pill(self.lbl_bar_date, f"📅 {self._AR_DAYS[now.weekday()]} {now:%Y-%m-%d}")
+        try:
+            self.after(30000, self.bar_date_tick)
+        except tk.TclError:
+            pass
+
+    def update_link_pill(self):
+        """حال رابط المدير في خانته أسفل الشاشة (بلا إشعارات)"""
+        lbl = getattr(self, "lbl_bar_link", None)
+        if lbl is None:
+            return
+        live = self.__dict__.get("_live") or {}
+        guard, need = live.get("guard"), self.live_need()
+        if need:
+            text, color = "يحتاج تثبيت" if need == "install" else "يحتاج دخول", "#F5C26B"
+        elif live.get("server") is None:
+            text, color = "متوقف", "#C9D6E8"
+        elif guard is not None and guard.ok:
+            text, color = "يعمل ✔", "#9FE6B8"
+        elif guard is not None and guard.ok is False:
+            text, color = "منقطع", "#FF8A8A"
+        else:
+            text, color = "يتصل…", "#C9D6E8"
+        self.set_bar_pill(lbl, f"🔗 رابط المدير: {text}", color)
 
     # ═══ إشعار عابر (toast): رسالة نجاح/تنبيه قصيرة لا توقف العمل ولا تحتاج «موافق» ═══
     TOAST_COLORS = {"info": ("#1E3A5F", "#FFFFFF"), "success": ("#1F6E4A", "#FFFFFF"),
@@ -17856,7 +18652,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             frame = ctk.CTkFrame(host, fg_color=bg, corner_radius=12)
             ctk.CTkLabel(frame, text=text, text_color=fg, font=ctk.CTkFont(family=UI_FONT, size=14, weight="bold"),
                          wraplength=520).pack(padx=18, pady=8)
-            frame.place(relx=0.5, rely=1.0, y=-64, anchor="s")
+            frame.place(relx=0.5, rely=1.0, y=-90, anchor="s")
             frame.lift()
             host._jade_toast = frame
             host.after(ms, lambda: frame.winfo_exists() and frame.destroy())
@@ -17898,12 +18694,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         bar = getattr(self, "gold_bar", None)
         if bar is None:
             return
-        self.lbl_scale = ctk.CTkLabel(bar, text="⚖️ الميزان", cursor="hand2",
-                                      font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
-                                      text_color="#C9D6E8")
-        self.lbl_scale.pack(side="left", padx=(6, 8))
-        self.lbl_scale.bind("<Button-1>", lambda e: self.open_scale_settings())
-        HoverTip(self.lbl_scale, "الميزان الإلكتروني: اضغط للإعداد — وF2 داخل أي خانة وزن يكتب القراءة المستقرة")
+        self.lbl_scale = self.add_bar_pill("⚖️ الميزان", self.open_scale_settings, "الميزان الإلكتروني: اضغط للإعداد — وF2 داخل أي "
+                                           "خانة وزن يكتب القراءة المستقرة")
         self.bind_all("<F2>", self._on_scale_key, add="+")
         self.start_scale_reader()
         self._scale_tick()
@@ -17915,7 +18707,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             if lbl is None or not lbl.winfo_exists():
                 return
             reader = getattr(self, "scale_reader", None)
-            lbl.configure(text=reader.status_text() if reader is not None else "⚖️ الميزان: غير مضبوط")
+            self.set_bar_pill(lbl, reader.status_text() if reader is not None else "⚖️ الميزان: غير مضبوط")
             self.after(500, self._scale_tick)
         except Exception:
             pass
@@ -18253,6 +19045,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 self.lbl_gold_price.configure(
                     text=self.gold_watcher.display_text(),
                     text_color="#F5F1E3" if snapshot.get("ounce") else "#F5A35C")
+                self.bar_changed()
             except Exception:
                 pass
         try:
@@ -23515,7 +24308,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 return None
             if width <= 60:
                 return None
-            items = [b for b in blocks if b is not None and b.winfo_exists()]
+            alive = [b for b in blocks if b is not None and b.winfo_exists()]
+            items = [b for b in alive if not getattr(b, "_flow_hidden", False)]
             plan, used, r = [], 0, 0
             for b in items:
                 measure = getattr(b, "_flow_need", None)
@@ -23535,7 +24329,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             if not force and sig == state["sig"] and state["w"] == width:
                 return r + 1
             state["w"], state["sig"] = width, sig
-            for b in items:
+            for b in alive:
                 b.pack_forget()
             for f in rows:
                 f.pack_forget()
@@ -31840,56 +32634,14 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
     LIVE_SCREENS = (("stages", "مراحل التصنيع", "🏭"), ("khayas", "صناديق الخياس", "⚖️"), ("sales", "المبيعات", "🧾"),
                     ("inbound", "الوارد", "📥"), ("factory", "صناديق المصنع", "🏦"), ("losses", "شاشة الخسائر", "📉"))
     LIVE_TOOLS = (("add", "إضافة عملية", "➕"), ("recent", "العمليات: تعديل وحذف", "🗂️"), ("set", "رقم تشغيل / حركة", "🔎"),
-                  ("book", "الكشوف", "📒"), ("control", "لوحة التحكم", "⚙️"))
+                  ("book", "الكشوف", "📒"))      # (2.15) «لوحة التحكم» حُذفت من الرابط بطلب المستخدم
+    LIVE_NO_PERIOD = ("set", "book")                     # بلا فترة: البحث برقم التشغيل، والكشوف (تختار فترتها)
     LIVE_ALL_SCREENS = ("factory", "losses", "recent")  # تقبل «كل الفترات» (والعمليات بها افتراضياً)
     # (1.99) صفحاتٌ بلا زرٍّ في الشريط: تعديل فاتورة مبيعات، وأين الرصيد
     LIVE_HIDDEN_VIEWS = (("sedit", "تعديل فاتورة مبيعات", "✏️"), ("bal", "الرصيد", "💰"))
     LIVE_SCREEN_OF = {"stages": "مراحل التصنيع", "khayas": "صناديق الخياس", "sales": "المبيعات", "inbound": "الوارد"}
     LIVE_PROVIDER_NAMES = {"tailscale": "Tailscale (مجاني — موصى به)", "cloudflare": "Cloudflare (بنطاقك)"}
     LIVE_KEEP_MSGS = 40
-
-    # ── تحكم المدير من رابطه (1.95): قفل التعديل وإيقاف البرنامج وتثبيت الرابط — في إعدادات قاعدة بيانات الجهاز ──
-    REMOTE_FLAGS = {"edit_locked": "remote_edit_locked", "suspended": "remote_suspended", "pinned": "remote_link_pinned"}
-
-    def remote_flags(self):
-        flags = self.__dict__.get("_remote_flags")
-        if flags is None:
-            flags = {}
-            for name, key in self.REMOTE_FLAGS.items():
-                try:
-                    flags[name] = str(self.get_setting(key, "0")) == "1"
-                except Exception:
-                    flags[name] = False
-            self._remote_flags = flags
-        return flags
-
-    def remote_flag(self, name):
-        return bool(self.remote_flags().get(name))
-
-    def set_remote_flag(self, name, on):
-        """قرار المدير من رابطه: يُكتب في قاعدة بيانات الجهاز مباشرةً، ويُطبَّق على الشاشة بعد جواب الصفحة (بلا نوافذ)"""
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-                         (self.REMOTE_FLAGS[name], "1" if on else "0"))
-            conn.commit()
-        self.remote_flags()[name] = bool(on)
-        self.mark_backup_dirty()
-        self.after(50, self.apply_remote_flags)
-
-    def apply_remote_flags(self):
-        """يُظهر قرارات المدير على الجهاز: مؤشر التعديل، وغطاء الإيقاف (يبقى بعد إعادة التشغيل حتى يعيده المدير)"""
-        try:
-            self.update_edit_status_ui()
-        except Exception:
-            pass
-        if self.remote_flag("suspended"):
-            self.show_access_lock("remote_suspended")
-        elif self._access_locked == "remote_suspended":
-            self.hide_access_lock(quiet=True)
-            self.apply_access_state(None)              # انتهاء الاشتراك بساعة الجهاز يبقى قافلاً
-            if not self._access_locked:
-                self.toast("▶️ أعاد المدير تشغيل البرنامج على هذا الجهاز", "success")
-        self.update_live_button()
 
     def live_hidden(self):
         """(2.13.3) جهاز المصنع بلا رسالةٍ ولا إشعارٍ عن الرابط ولا نافذةٍ تُفتح وحدها — يعمل في الخلفية، ونتيجة فحصه تصل
@@ -31902,9 +32654,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         return self.live_admin_mode() and not getattr(self, "view_only", False)
 
     def live_pinned(self):
-        """الرابط لا يُوقف ولا يُغيَّر مفتاحه من الجهاز: يعمل دائماً (حساب عميل)، أو ثبّته المدير، أو أقفل التعديل أو أوقف
-        البرنامج من رابطه"""
-        return self.live_always_on() or any(self.remote_flag(n) for n in ("pinned", "edit_locked", "suspended"))
+        """الرابط لا يُوقف ولا يُغيَّر مفتاحه من الجهاز: يعمل دائماً (حساب عميل)"""
+        return self.live_always_on()
 
     def live_enabled_pref(self):
         return bool(load_ui_prefs().get(LIVE_ENABLED_PREF)) or self.live_pinned()
@@ -32041,6 +32792,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         """يشغّل الخادم على المنفذ الثابت ووسيط الرابط — ويتذكّر التشغيل فيعود مع البرنامج"""
         if getattr(self, "view_only", False):
             return False
+        if self.__dict__.get("_restoring"):
+            return False                               # (2.15) استعادةٌ جارية: لا يُكتب من الرابط أثناءها
         if (self.__dict__.get("_live") or {}).get("server") is not None:
             return True
         import collections
@@ -32667,8 +33420,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         return True
 
     def update_link_indicator(self):
-        """(2.07.3) حارس الرابط داخل زر «مباشر»: يُحدَّث كل ثانية (ولا يُعاد رسم الزر إلا إن تغيّرت حاله)"""
+        """(2.07.3) حارس الرابط داخل زر «مباشر» وخانته في الشريط السفلي: كل ثانية (ولا يُعاد الرسم إلا إن تغيّرت حاله)"""
         self.update_live_button()
+        self.update_link_pill()
 
     def live_guard_lines(self, events=5):
         guard = (self.__dict__.get("_live") or {}).get("guard")
@@ -32891,6 +33645,16 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                                     **BUTTON_STYLES["primary"])
         btn_login = ctk.CTkButton(tool_btns, text="🔑 تسجيل الدخول / التفعيل", font=(UI_FONT, 13, "bold"), height=34,
                                   command=login, **BUTTON_STYLES["secondary"])
+        if self.live_has_pins():
+            def clear_pins():
+                if messagebox.askyesno("رموز الرابط", "إلغاء رمز الدخول ورمز اللوحات؟ يُفتح رابط المدير بعدها بلا رمز.",
+                                       parent=win, default=messagebox.NO):
+                    self.live_clear_pins()
+                    pins_row.destroy()
+            pins_row = ctk.CTkFrame(body, fg_color="transparent")
+            pins_row.pack(pady=(0, 10))
+            ctk.CTkButton(pins_row, text="🔓 إلغاء رموز الرابط", font=(UI_FONT, 13, "bold"), height=34, command=clear_pins,
+                          **BUTTON_STYLES["secondary"]).pack()
         layout = {"provider": None}
 
         def place(provider, exe, need_login):
@@ -32967,18 +33731,31 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         return draw_qr_canvas(canvas, text)
 
     # ── صفحات الرابط المباشر (خيط الواجهة) ──
+    _LIVE_MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
+
     def live_periods(self):
-        periods = list(self.get_recorded_periods())
-        if self.current_display_month not in periods:
-            periods.insert(0, self.current_display_month)
-        return periods
+        """كل فترةٍ فيها حركة (ولو أُقفلت كلها) وفترة العمل — الأحدث أولاً"""
+        periods = {p for p in self.invoices_by_period() if p and self._LIVE_MONTH.fullmatch(str(p))}
+        return sorted(periods | {self.live_home_period()}, reverse=True)
+
+    def live_home_period(self):
+        """(2.15) فترة الرابط حين لا يختار المدير: آخر شهرٍ فيه عمل، أو الشهر الذي بدأه المصنع بعده — ولا تتجاوز الشهر الحالي.
+        كانت الفترة المعروضة على شاشة الجهاز: يرجع الموظف إلى شهرٍ قديم (أو يفتح شهراً مستقبلياً) فتتبدّل الفترة عند المدير"""
+        now, mine = datetime.datetime.now().strftime("%Y-%m"), self.current_display_month
+        index = self.invoices_by_period()
+        work = next((p for p in sorted((p for p in index if p and self._LIVE_MONTH.fullmatch(str(p)) and p <= now), reverse=True)
+                     if any(i.get("settled_status") == "ACTIVE" for i in index[p])), "")
+        return max(work, mine) if mine <= now else work or mine
+
+    def live_month(self, p):
+        """(2.15) الفترة المطلوبة نفسها ما دامت شهراً صحيحاً — ولو لم تعد في القائمة؛ وبلا فترةٍ مطلوبة: فترة العمل"""
+        p = str(p or "")
+        return p if self._LIVE_MONTH.fullmatch(p) else self.live_home_period()
 
     def live_respond(self, params, method="GET"):
         """جواب طلبٍ من الرابط: dict فيه status ومعه html، أو location (بعد نموذج)، أو body وctype (تنزيل)"""
         if method == "POST":
             return self.live_post(params)
-        if params.get("v") == "backup":
-            return self.live_backup()
         if params.get("v") == "fill":
             return self.live_fill(params)
         view = params.get("v")
@@ -32993,10 +33770,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         status, html = self.live_page(params)
         headers = [("X-MW-V", self.live_data_sig())]
         if view in self.LIVE_NO_OFFLINE:
-            headers.append(("X-MW-Offline", "no"))       # (2.07) لا تُحفظ على الجوال: الرموز والأقفال والنسخة
+            headers.append(("X-MW-Offline", "no"))
         return {"status": status, "html": html, "headers": headers}
 
-    LIVE_NO_OFFLINE = ("control", "backup", "locks")
+    LIVE_NO_OFFLINE = ("control", "backup", "locks")     # (2.15) حُذفت من الرابط: عنوانٌ قديم يفتح الرئيسية ولا يُحفظ على الجوال
 
     # ══ (2.05) الجوال يحفظ كل شيء: البصمة، وقائمة الصفحات ببصماتها، وبيانات الكشوف ══
     LIVE_PREFETCH_DETAIL = 10 ** 6    # (2.06) كل الفترات بكل صفحاتها الفرعية (الأقسام والعمال وأنواع المبيعات)
@@ -33014,7 +33791,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         cats = self.__dict__.get("categories") or {}
         parts = (len(self.invoices), getattr(self, "invoice_counter", 0), self.__dict__.get("_inv_version", 0),
                  self.__dict__.get("_inv_edits", 0), id(self.invoices), sorted((k, len(v)) for k, v in cats.items()),
-                 sorted(self.locked_periods()), self.current_display_month, APP_VERSION,
+                 sorted(self.locked_periods()), self.live_home_period(), APP_VERSION,
                  datetime.date.today().isoformat(), self.__dict__.get("_live_lock_ver", 0),
                  self.__dict__.get("_allow_ver", 0))
         return hashlib.sha1(repr(parts).encode("utf-8")).hexdigest()[:16]
@@ -33069,7 +33846,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         """(2.07) قائمة الحفظ: {v بصمة البيانات، a الإصدار، pages: [{u الرابط، f بصمته، r أقل مدة}]} — الأهم أولاً"""
         from urllib.parse import quote
         base = f"{LIVE_PATH_PREFIX}/m/{quote(str(params.get('k') or ''), safe='')}/"
-        man, cur, own = self.live_manifest(), self.current_display_month, self.live_own_fps()
+        man, cur, own = self.live_manifest(), self.live_home_period(), self.live_own_fps()
         R = self.LIVE_OFFLINE_R
         pages, seen = [], set()
 
@@ -33110,7 +33887,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                                                                "set_number", "row_number", "البيان"))).encode(
                 "utf-8")).hexdigest()[:12]
             add(f"v=recent&id={inv.get('رقم الفاتورة')}", fp, R["edit"], 2)
-        return {"v": self.live_data_sig(), "a": APP_VERSION, "layout": LIVE_OFFLINE_LAYOUT, "pages": pages}
+        return {"v": self.live_data_sig(), "a": APP_VERSION, "layout": LIVE_OFFLINE_LAYOUT, "cur": cur, "pages": pages}
 
     def live_detail_pages(self, period):
         """صفحات الفترة الفرعية: كل قسمٍ في مراحل التصنيع (وكل عاملٍ في المصنعين والمركبين، وكل عملية كاستنج)،
@@ -33151,16 +33928,21 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         """كل صفحات الرابط ببصماتها، والأحدث أولاً: الرئيسية، وشاشات كل فترة بكل صفحاتها الفرعية، والنماذج،
         والعمليات، و«📒 الكشوف» — وبيانات الكشوف لكل فترة"""
         from urllib.parse import urlencode
-        sig, fps, cur = self.live_data_sig(), self.live_period_fps(), self.current_display_month
+        sig, fps, cur = self.live_data_sig(), self.live_period_fps(), self.live_home_period()
         periods = list(self.live_periods())
         pages = [(urlencode({"p": cur}), fps.get(cur, sig)), (urlencode({"v": "book"}), "b" + APP_VERSION)]
         for i, period in enumerate(periods):
             fp = fps.get(period, sig)
             pages += [(urlencode({"v": v, "p": period}), fp) for v, _t, _i in self.LIVE_SCREENS]
+            # (2.15) وكل ما يُضغط من صفحات الفترة: رئيسيتها وأرصدتها وعملياتها
+            pages += [(urlencode(q), fp) for q in ({"p": period}, {"v": "bal", "p": period}, {"v": "bal", "p": period, "c": "tr"},
+                                                   {"v": "recent", "p": period})]
             if i < self.LIVE_PREFETCH_DETAIL:
                 pages += [(qs, fp) for qs in self.live_detail_pages(period)]
         pages += [(qs, fps.get(cur, sig)) for qs in self.live_add_pages(cur)]
-        pages.append((urlencode({"v": "recent"}), sig))
+        pages += [(urlencode({"v": "add", "p": cur}), fps.get(cur, sig)), (urlencode({"v": "set"}), "s" + APP_VERSION),
+                  (urlencode({"v": "recent"}), sig)]
+        pages += [(urlencode({"v": v, "p": self.LOSSES_ALL}), sig) for v in self.LIVE_ALL_SCREENS]
         data = [(urlencode({"v": "data", "p": "_meta"}), sig)] + [
             (urlencode({"v": "data", "p": period}), fps.get(period, sig)) for period in periods]
         return {"sig": sig, "cur": cur, "pages": pages, "data": data}
@@ -33227,7 +34009,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 out_sets[sn] = ["، ".join(e["m"]), [str(sale.get("رقم الفاتورة اليدوي") or ""), str(sale.get("التاريخ", ""))[:10],
                                                      str(sale.get("الاسم", "") or ""), str(sale.get("row_number") or ""),
                                                      self.sale_note_of(sale.get("البيان"))] if sale else None]
-            return {"f": self.brand_display_name(), "cur": self.current_display_month, "periods": list(self.live_periods()),
+            return {"f": self.brand_display_name(), "cur": self.live_home_period(), "periods": list(self.live_periods()),
                     "names": [[n, 1 if d else 0, w] for n, (d, _r, w) in ledger.items()], "sets": out_sets}
         acc = {}
         for name, (_debit, rows, _w) in ledger.items():
@@ -33372,7 +34154,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if (p == self.LOSSES_ALL or (not p and view == "recent")) and view in self.LIVE_ALL_SCREENS:
             period = self.LOSSES_ALL
         else:
-            period = p if p in periods else self.current_display_month
+            # (2.15) الفترة التي طلبها المدير لا تُستبدل أبداً بفترة الجهاز: شهرٌ بلا حركة يُعرض فارغاً باسمه
+            period = self.live_month(p)
+            if period not in periods:
+                periods = sorted(set(periods) | {period}, reverse=True)
         message = ((self.__dict__.get("_live") or {}).get("msgs") or {}).get(str(params.get("m") or ""))
         if view not in screens | tools:
             return 200, self.live_html(params, "", period, periods, [], [], home=True, message=message)
@@ -33383,7 +34168,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         data = getattr(self, f"live_view_{view}")(period, dict(params, _message=message))
         return 200, self.live_html(params, view, period, periods, data.get("chips", []), data.get("blocks", []),
                                    summary=data.get("summary", []), note=data.get("note", ""), message=message,
-                                   no_period=data.get("no_period", view in ("set", "control")))
+                                   no_period=data.get("no_period", view == "set"))
 
     def live_render_shadow(self, refresh, **overrides):
         """يشغّل دالة تحديث الشاشة الحقيقية على نسخة ظلّية (_LiveShadow) بإطارات خفية — ويرجع (الجداول، الملخّص)"""
@@ -33405,22 +34190,23 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             self.categories.get("أقسام_خياس_إضافية", [])) + [self.SET_TRACK_KEY]
         stage = str(params.get("c", "") or "")
         stage = stage if stage in stages else "المصنعين"
-        chips = ("c", stage, [(s, self.get_display_label(s) if s != self.SET_TRACK_KEY else self.SET_TRACK_LABEL)
-                              for s in stages])
+        subs = {s: self.live_stage_subs(s, period) for s in ("المصنعين", "المركبين", "الكاستنج")}
+        chips = ("c", stage, [(s, self.get_display_label(s) if s != self.SET_TRACK_KEY else self.SET_TRACK_LABEL,
+                               subs.get(s, ("",))[0]) for s in stages])
         overrides = {"current_display_month": period, "current_op_stage": stage}
         sub = None
         if stage in ("المصنعين", "المركبين"):
             workers = list(self.categories.get(stage, []))
             worker = str(params.get("w", "") or "")
-            worker = worker if worker in workers else (workers[0] if workers else "")
-            sub = ("w", worker, [(n, n) for n in workers])
+            worker = worker if worker in workers else subs[stage][0]
+            sub = ("w", worker, subs[stage][1])
             overrides.update(current_op_cat=stage, combo_op_name=_LiveSink(value=worker))
             if not worker:
                 return {"chips": [chips], "blocks": [], "note": f"لا أسماء في {stage} بعد"}
         if stage == "الكاستنج":
             op = str(params.get("w", "") or "")
-            op = op if op in self.CAST_OPERATIONS else self.CAST_OPERATIONS[0]
-            sub = ("w", op, [(o, o) for o in self.CAST_OPERATIONS])
+            op = op if op in self.CAST_OPERATIONS else subs[stage][0]
+            sub = ("w", op, subs[stage][1])
             # التاريخ قبل رقم الصف، و«الرصيد» بعد كل عملية مكان «الخياس» (2.00)
             overrides.update(cast_op=_LiveSink(value=op), live_date_first=True, live_running_balance=True)
         if stage == self.SET_TRACK_KEY:
@@ -33434,8 +34220,32 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             else:
                 s.refresh_current_stage()
         tables, labels = self.live_render_shadow(refresh, **overrides)
-        return {"chips": [chips] + ([sub] if sub else []), "summary": labels,
-                "blocks": [("table", t) for t in tables]}
+        what = " — ".join(x for x in (chips[2][stages.index(stage)][1], sub[1] if sub else "") if x)
+        return {"chips": [chips] + ([sub] if sub else []), "summary": labels, "blocks": self.live_table_blocks(tables, what, period)}
+
+    def live_stage_subs(self, stage, period):
+        """(الافتراضي، [(العامل أو عملية الكاستنج، نصّه)]) لقسمٍ في فترة: عدد حركاته بجانب اسمه، والافتراضي أول ما فيه حركة —
+        كان يفتح دائماً على أول اسمٍ ولو كان فارغاً في الفترة، فيبدو القسم بلا بيانات"""
+        if stage == "الكاستنج":
+            names, counts = list(self.CAST_OPERATIONS), {}
+            madin, qabd, recover = self.get_stage_config(stage)
+            for inv in self.period_invoices(period):
+                if inv.get("settled_status") == "ACTIVE" and inv.get("النوع") in (madin, qabd):
+                    op = inv.get("الاسم") if self.is_recovery_op(inv, madin, recover) else names[0]
+                    counts[op] = counts.get(op, 0) + 1
+        else:
+            names, index = list(self.categories.get(stage, [])), self.invoices_by_name_period()
+            counts = {n: sum(1 for i in index.get((n, period), ()) if i.get("settled_status") == "ACTIVE") for n in names}
+        first = next((n for n in names if counts.get(n)), names[0] if names else "")
+        return first, [(n, f"{n} ({counts[n]})" if counts.get(n) else n) for n in names]
+
+    @staticmethod
+    def live_table_blocks(tables, what, period):
+        """جداول الصفحة — والفارغ منها يُقال صراحةً إنه بلا حركة في هذه الفترة (لا يُظن أنه لم يُحمَّل)"""
+        blocks = [("table", t) for t in tables]
+        if not any(not total for t in tables for _vals, total in t["rows"]):
+            blocks.append(("html", f'<div class="note">لا حركة في «{live_escape(what)}» في فترة {live_escape(period)}</div>'))
+        return blocks
 
     def live_prepare_stage(self, stage):
         """أقسام مراحل التصنيع تُبنى عند أول فتحٍ لها: يُبنى القسم هنا مخفياً — بلا تبديل القسم الظاهر على الجهاز — ليُقرأ
@@ -33456,7 +34266,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         chips = ("c", cat, [(c, self.get_display_label(c)) for c in cats])
         tables, labels = self.live_render_shadow(lambda s: s.refresh_inquiry_table(), current_display_month=period,
                                                  current_view_cat=cat, tree=None)
-        return {"chips": [chips], "summary": labels, "blocks": [("table", t) for t in tables]}
+        return {"chips": [chips], "summary": labels,
+                "blocks": self.live_table_blocks(tables, f"صندوق خياس {self.get_display_label(cat)}", period)}
 
     def live_view_sales(self, period, params):
         kind = str(params.get("kind", "") or "")
@@ -33464,11 +34275,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         chips = ("kind", kind, [(k, f"مبيعات {k}") for k in self.SALE_KINDS])
         tables, labels = self.live_render_shadow(lambda s: s.refresh_sales_ops_table(), current_display_month=period,
                                                  sales_ops_kind=kind)
-        return {"chips": [chips], "summary": labels, "blocks": [("table", t) for t in tables]}
+        return {"chips": [chips], "summary": labels, "blocks": self.live_table_blocks(tables, f"مبيعات {kind}", period)}
 
     def live_view_inbound(self, period, params):
         tables, labels = self.live_render_shadow(lambda s: s.refresh_inout_tables(), current_display_month=period)
-        return {"summary": labels, "blocks": [("table", t) for t in tables]}
+        return {"summary": labels, "blocks": self.live_table_blocks(tables, "الوارد", period)}
 
     def live_view_factory(self, period, params):
         tot = self.factory_boxes_totals(period, period)
@@ -33494,7 +34305,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                            ("الصافي", s["net"])]))
         return {"blocks": [("cards", cards)], "summary": [self.range_scope_label(period, period)]}
 
-    # ── الكتابة من الرابط (1.95): الإضافة والتعديل والحذف ولوحة التحكم — كلها بدوال الجهاز نفسها ──
+    # ── الكتابة من الرابط (1.95): الإضافة والتعديل والحذف — كلها بدوال الجهاز نفسها ──
     LIVE_SALE_ROWS = 6
     LIVE_SALE_ATTRS = {"set_number": "sale_set_number", "ذهب": "sale_gold", "فصوص": "sale_gems", "أحجار": "sale_stones",
                        "الماس": "sale_diamond", "أحجار بعد الخصم": "sale_stones_discount", "خياس": "sale_khayas",
@@ -33888,10 +34699,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             result = {"ok": False, "lines": ["هذا النموذج أُرسل من قبل — لم يُكرَّر شيء. افتح النموذج من جديد."]}
         else:
             nonces.append(nonce)
-            handler = {"add": self.live_do_add, "move_save": self.live_do_move, "control": self.live_do_control,
+            handler = {"add": self.live_do_add, "move_save": self.live_do_move,
                        "any_del": self.live_do_any_delete, "inb_save": self.live_do_inbound, "je_save": self.live_do_journal,
                        "rec_save": self.live_do_recovery, "mach_save": self.live_do_machine, "sale_save": self.live_do_sale_edit,
-                       "locks": self.live_do_locks,
                        "move_del": lambda prm: self.live_do_move(prm, delete=True)}.get(action)
             self.__dict__.pop("_live_last_touched", None)
             bad = self.live_bad_numbers(params)
@@ -33958,7 +34768,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if spec is None:
             return {"ok": False, "lines": ["نموذج غير معروف"]}
         period = str(params.get("p") or "")
-        period = period if period in self.live_periods() else self.current_display_month
+        period = self.live_month(period)               # (2.15) الفترة المكتوبة في النموذج نفسها — لا فترة الجهاز
         values = dict(params, _period=period)
         _result, lines, new_ids = spec["run"](values, params.get("force") == "1")
         ok = bool(new_ids)
@@ -33981,44 +34791,6 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 row=params.get("row"), set_number=params.get("set"), note=params.get("note"), force=True)
         ok, msg = res
         return {"ok": bool(ok), "lines": [("✔ " if ok else "✖ ") + f"الحركة ({inv_id}): {msg}"] + self.live_lines(lines)}
-
-    LIVE_CONTROLS = {"lock": ("edit_locked", True, "🔒 أُقفل تعديل الحركات المسجّلة على الجهاز (الإضافة والحذف متاحان)"),
-                     "unlock": ("edit_locked", False, "🔓 فُتح التعديل على الجهاز"),
-                     "suspend": ("suspended", True, "⛔ أُوقف البرنامج على الجهاز — يعود حين تعيد تشغيله من هنا"),
-                     "resume": ("suspended", False, "▶️ عاد البرنامج للعمل على الجهاز"),
-                     "pin": ("pinned", True, "📌 ثُبّت الرابط: لا يُوقف ولا يتغير مفتاحه من الجهاز"),
-                     "unpin": ("pinned", False, "📍 أُلغي تثبيت الرابط")}
-
-    def live_do_control(self, params):
-        act = self.LIVE_CONTROLS.get(str(params.get("do") or ""))
-        if act is None:
-            return {"ok": False, "lines": ["أمر غير معروف"]}
-        if params.get("do") == "suspend" and params.get("c") != "1":
-            return {"ok": False, "lines": ["ضع علامة ✔ «تأكيد الإيقاف» أولاً"]}
-        name, on, text = act
-        self.set_remote_flag(name, on)
-        return {"ok": True, "lines": [text]}
-
-    def live_backup(self):
-        """⬇️ نسخة احتياطية كاملة من قاعدة بيانات الجهاز (نسخة sqlite متسقة ولو كان البرنامج يكتب) — تنزيلٌ للمدير"""
-        tmp = f"{self.db_path}.live-backup.tmp"
-        try:
-            src, dst = sqlite3.connect(self.db_path), sqlite3.connect(tmp)
-            try:
-                src.backup(dst)
-            finally:
-                dst.close()
-                src.close()
-            with open(tmp, "rb") as fh:
-                data = fh.read()
-        finally:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-        name = f"jadeite-backup-{datetime.datetime.now():%Y%m%d-%H%M}.db"
-        return {"status": 200, "body": data, "ctype": "application/octet-stream",
-                "headers": (("Content-Disposition", f'attachment; filename="{name}"'),)}
 
     # ── صفحات الأدوات ──
     # (2.05) «📒 الكشوف»: يحسبها الجوال نفسه من البيانات المحفوظة عليه — كشف أي اسمٍ في أي فترة (رصيد أول المدة ثم كل سطرٍ
@@ -34070,7 +34842,9 @@ return !q||nz([r.d,r.op,r.note,r.other,r.id,R(r.md),R(r.dn)].join(' ')).indexOf(
 var hidden=vis.length>MAXR?vis.length-MAXR:0,show=hidden?vis.slice(hidden):vis,sm=0,sd=0;
 vis.forEach(function(x){sm+=x[0].md;sd+=x[0].dn});
 var opts=KINDS.map(function(k){return '<option value="'+k[0]+'"'+(st.s===k[0]?' selected':'')+'>'+k[1]+'</option>'}).join('')
-+'<optgroup label="فترات النظام">'+meta.periods.map(function(p){return '<option value="p:'+E(p)+'"'+(st.s==='p:'+p?' selected':'')+'>فترة '+E(p)+'</option>'}).join('')+'</optgroup>';
++Object.keys(meta.periods.reduce(function(y,p){y[p.slice(0,4)]=1;return y},{})).sort().reverse().map(function(y){
+return '<optgroup label="فترات سنة '+E(y)+'">'+meta.periods.filter(function(p){return p.slice(0,4)===y}).map(function(p){
+return '<option value="p:'+E(p)+'"'+(st.s==='p:'+p?' selected':'')+'>فترة '+E(p)+'</option>'}).join('')+'</optgroup>'}).join('');
 var ol='<option value="">فرز: كل العمليات ('+inn.length+')</option>'+Object.keys(ops).sort().map(function(o){
 return '<option value="'+E(o)+'"'+(st.op===o?' selected':'')+'>'+E(o||'—')+' ('+ops[o]+')</option>'}).join('');
 var h='<div class="bar stmt"><b>👤 '+E(c.name)+'</b><select id="bk-s">'+opts+'</select>'
@@ -34697,8 +35471,7 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         return {"status": 200, "body": body, "ctype": "application/json; charset=utf-8"}
 
     def live_page_period(self, params):
-        p = str(params.get("p") or "")
-        return p if p in self.live_periods() else self.current_display_month
+        return self.live_month(params.get("p"))
 
     # ── 🗂️ العمليات (1.99): كل عمليةٍ موجودة أو مضافة — الأحدث أولاً، بالفترة والشاشة والاسم والبحث — تُعدَّل أو تُحذف ──
     LIVE_RECENT_LIMIT = 40
@@ -34832,8 +35605,8 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         return {"chips": chips, "summary": summary, "blocks": blocks}
 
     # ── 💰 الأرصدة في الرابط (1.99): «رصيد الخزينة الحالي» و«الرصيد الحالي» كشريطي البرنامج — وأين الرصيد ──
-    def live_balance_period(self, period, periods):
-        return period if period in periods else self.current_display_month
+    def live_balance_period(self, period, _periods=None):
+        return self.live_month(period)
 
     def live_balances(self, month):
         """(رصيد الخزينة، الرصيد الحالي، تفصيله [(المكان، القيمة)]) لفترة — فترة الجهاز المعروضة بأرقامها المحسوبة
@@ -34864,7 +35637,7 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         esc = live_escape
         month = self.live_balance_period(period, self.live_periods())
         view = "tr" if params.get("c") == "tr" else "where"
-        chips = [("c", view, [("where", "💰 أين الرصيد الحالي"), ("tr", "🏦 تفصيل رصيد الخزينة")])]
+        chips = [("c", "" if view == "where" else view, [("", "💰 أين الرصيد الحالي"), ("tr", "🏦 تفصيل رصيد الخزينة")])]
         if view == "tr":
             return self.live_view_treasury_kinds(month, params, chips)
         treasury, total, parts = self.live_balances(month)
@@ -34925,109 +35698,25 @@ function(){O.innerHTML='<div class="note">📴</div>'});
                 blocks.append(("html", '<div class="note">لا حركة لهذا النوع في الفترة</div>'))
         return {"chips": chips, "blocks": blocks}
 
-    def live_view_control(self, period, params):
-        esc = live_escape
-        flags = self.remote_flags()
-        state = self.live_state()
-        try:
-            size = os.path.getsize(self.db_path) / 1048576
-        except OSError:
-            size = 0.0
-        rows = [("المصنع / الحساب", self.brand_display_name()),
-                ("إصدار البرنامج", APP_VERSION), ("الفترة الحالية على الجهاز", self.current_display_month),
-                ("عدد الحركات", f"{len(self.invoices)}"), ("حجم قاعدة البيانات", f"{size:.1f} ميغابايت"),
-                ("التعديل", "🔒 مقفول من المدير" if flags.get("edit_locked") else "🔓 مفتوح"),
-                ("البرنامج", "⛔ موقوف من المدير" if flags.get("suspended") else "▶️ يعمل"),
-                ("الرابط", "📌 مثبّت" if state["pinned"] else "عادي"), ("طلبات الرابط منذ التشغيل", f"{state['served']}")]
-        out = ['<div class="cards"><div class="card"><h3>📟 حال الجهاز</h3>' + "".join(
-            f'<div class="row"><span>{esc(k)}</span><b>{esc(v)}</b></div>' for k, v in rows) + "</div></div>"]
-        acts = [("lock", "unlock", flags.get("edit_locked"), "🔒 قفل تعديل الحركات المسجّلة", "🔓 فتح التعديل", None),
-                ("suspend", "resume", flags.get("suspended"), "⛔ إيقاف البرنامج على الجهاز", "▶️ إعادة تشغيله",
-                 "تأكيد الإيقاف"),
-                ("pin", "unpin", flags.get("pinned"), "📌 تثبيت الرابط", "📍 إلغاء التثبيت", None)]
-        out.append('<div class="ctl">')
-        for on_do, off_do, is_on, on_text, off_text, confirm in acts:
-            do = off_do if is_on else on_do
-            out.append('<div class="card">' + self.live_form_html(
-                params, {"a": "control", "v": "control", "do": do}, [], {}, submit=off_text if is_on else on_text,
-                compact=True, confirm=confirm if not is_on else None, danger=(do == "suspend")) + "</div>")
-        out.append("</div>")
-        out.append('<div class="cards"><div class="card"><h3>💾 نسخة احتياطية</h3>'
-                   f'<a class="btn" href="{esc(self.live_url({"k": params.get("k")}, v="backup"))}">⬇️ تنزيل النسخة'
-                   "</a></div></div>")
-        out.append(self.live_locks_html(params))
-        return {"summary": ["⚙️ لوحة التحكم"], "blocks": [("html", "".join(out))]}
-
-    # ══ (2.07) الرموز والأقفال: رمز الدخول (اختياري)، ورمز اللوحات واللوحات المقفلة به (تُفتح ١٢ ساعة على الجوال الذي أدخله) ══
+    # ══ (2.07) الرموز: رمز الدخول ورمز اللوحات (تُفتح ١٢ ساعة على الجوال الذي أدخله). (2.15) كانا يُضبطان من «لوحة التحكم» في
+    #    الرابط وقد حُذفت: ما ضُبط من قبل يبقى حامياً، ويُلغى من نافذة «🌐 مباشر» على الجهاز (live_clear_pins) ══
     LIVE_LOCKABLE = ("stages", "khayas", "sales", "inbound", "factory", "losses", "add", "recent", "set", "book")
 
     def live_locked_panels(self):
         prefs = load_ui_prefs()
         if not prefs.get(LIVE_PANEL_PIN_PREF):
             return set()
-        return {k for k in (prefs.get(LIVE_LOCKED_PANELS_PREF) or []) if k in self.LIVE_LOCKABLE} | {"control"}
+        return {k for k in (prefs.get(LIVE_LOCKED_PANELS_PREF) or []) if k in self.LIVE_LOCKABLE}
 
-    def live_locks_html(self, params):
-        esc = live_escape
+    def live_has_pins(self):
         prefs = load_ui_prefs()
-        has_login, has_panel = bool(prefs.get(LIVE_PIN_PREF)), bool(prefs.get(LIVE_PANEL_PIN_PREF))
-        locked = self.live_locked_panels()
-        need = [("pp", "رمز اللوحات الحالي", "pin", (), "")] if has_panel else []
-        titles = {k: f"{i} {t}" for k, t, i in self.LIVE_SCREENS + self.LIVE_TOOLS}
-        hid = {"a": "locks", "v": "control"}
-        out = ['<div class="cards"><div class="card"><h3>🔐 الرموز والأقفال</h3>'
-               f'<div class="row"><span>رمز الدخول</span><b>{"🔒 مفعّل" if has_login else "بلا رمز"}</b></div>'
-               f'<div class="row"><span>رمز اللوحات</span><b>{"🔒 مفعّل" if has_panel else "بلا رمز"}</b></div>'
-               f'<div class="row"><span>اللوحات المقفلة</span><b>'
-               f'{esc("، ".join(titles.get(k, k) for k in sorted(locked - {"control"})) or "—")}</b></div></div></div>',
-               '<div class="ctl">']
-        pins = [("pin1", "الرمز الجديد (٤–١٢ رقماً)", "pin", (), ""), ("pin2", "تأكيد الرمز", "pin", (), "")]
-        out.append('<div class="card"><h3>رمز الدخول</h3>' + self.live_form_html(
-            params, dict(hid, do="login_set"), need + pins, {}, submit="حفظ رمز الدخول", compact=True) + (
-            self.live_form_html(params, dict(hid, do="login_off"), need, {}, submit="إلغاء رمز الدخول", compact=True,
-                                danger=True) if has_login else "") + "</div>")
-        out.append('<div class="card"><h3>رمز اللوحات</h3>' + self.live_form_html(
-            params, dict(hid, do="panel_set"), need + pins, {}, submit="حفظ رمز اللوحات", compact=True) + (
-            self.live_form_html(params, dict(hid, do="panel_off"), need, {}, submit="إلغاء رمز اللوحات", compact=True,
-                                danger=True) if has_panel else "") + "</div>")
-        if has_panel:
-            boxes = [(f"lp_{k}", titles.get(k, k), "check", (), "1" if k in locked else "") for k in self.LIVE_LOCKABLE]
-            out.append('<div class="card"><h3>اللوحات المقفلة برمز اللوحات</h3>' + self.live_form_html(
-                params, dict(hid, do="panels"), need + boxes, {}, submit="حفظ الأقفال", compact=True) + "</div>")
-        out.append("</div>")
-        return "".join(out)
+        return bool(prefs.get(LIVE_PIN_PREF) or prefs.get(LIVE_PANEL_PIN_PREF))
 
-    def live_do_locks(self, params):
-        """(خيط الواجهة) حفظ الرموز والأقفال — بصمات الرموز وحدها في تفضيلات الجهاز، ولا يُغيَّر شيءٌ إلا برمز اللوحات الحالي"""
-        prefs = load_ui_prefs()
-        do = str(params.get("do") or "")
-        if prefs.get(LIVE_PANEL_PIN_PREF) and not live_pin_check(prefs.get(LIVE_PANEL_PIN_PREF), params.get("pp")):
-            return {"ok": False, "lines": ["✘ رمز اللوحات الحالي غير صحيح"]}
-        pin1, pin2 = str(params.get("pin1") or ""), str(params.get("pin2") or "")
-        if do in ("login_set", "panel_set"):
-            if not live_pin_valid(pin1):
-                return {"ok": False, "lines": ["✘ الرمز من ٤ إلى ١٢ رقماً"]}
-            if pin1 != pin2:
-                return {"ok": False, "lines": ["✘ الرمزان غير متطابقين"]}
-        if do == "login_set":
-            save_ui_pref(LIVE_PIN_PREF, live_pin_make(pin1))
-            line = "🔒 حُفظ رمز الدخول — كل الأجهزة تُدخله من جديد"
-        elif do == "login_off":
-            save_ui_pref(LIVE_PIN_PREF, None)
-            line = "🔓 أُلغي رمز الدخول"
-        elif do == "panel_set":
-            save_ui_pref(LIVE_PANEL_PIN_PREF, live_pin_make(pin1))
-            line = "🔒 حُفظ رمز اللوحات — اللوحات المقفلة تُفتح به من جديد"
-        elif do == "panel_off":
-            save_ui_pref(LIVE_PANEL_PIN_PREF, None)
-            line = "🔓 أُلغي رمز اللوحات — كل اللوحات مفتوحة"
-        elif do == "panels":
-            save_ui_pref(LIVE_LOCKED_PANELS_PREF, [k for k in self.LIVE_LOCKABLE if params.get(f"lp_{k}") == "1"])
-            line = "🔒 حُفظت اللوحات المقفلة"
-        else:
-            return {"ok": False, "lines": ["أمر غير معروف"]}
+    def live_clear_pins(self):
+        """(2.15) إلغاء رمز الدخول ورمز اللوحات — من الجهاز وحده (لوحتهما في الرابط حُذفت)"""
+        for key in (LIVE_PIN_PREF, LIVE_PANEL_PIN_PREF, LIVE_LOCKED_PANELS_PREF):
+            save_ui_pref(key, None)
         self.live_apply_locks()
-        return {"ok": True, "lines": [line]}
 
     def live_apply_locks(self):
         """الخادم يأخذ الرموز والأقفال فوراً (يتحقق بها في خيطه) — وتتغيّر بصمة البيانات فتتجدّد الصفحات"""
@@ -35215,9 +35904,22 @@ margin-left:4px}
         factory = self.brand_display_name()
         titles = {k: t for k, t, _i in self.LIVE_SCREENS + self.LIVE_TOOLS + self.LIVE_HIDDEN_VIEWS}
         title = titles.get(view, "الرابط المباشر")
-        base = {"k": params.get("k"), "p": params.get("p")}
+        # (2.15) كل رابطٍ يحمل الفترة المعروضة: لا تتبدّل وحدها إن بدّل جهاز المصنع فترته، ولا إن عُرضت الصفحة من الجوال
+        month = period if self._LIVE_MONTH.fullmatch(str(period)) else ""
+        if view in self.LIVE_NO_PERIOD and not self._LIVE_MONTH.fullmatch(str(params.get("p") or "")):
+            month = ""                                   # بلا فترة: روابطها تأخذ آخر فترةٍ كان عليها (في الصفحة نفسها)
+        base = {"k": params.get("k"), "p": month}
+        params = dict(params, p=period if month or params.get("p") else "")
         from urllib.parse import quote
         key = quote(str(params.get("k") or ""), safe="")
+
+        def go(view_key):
+            """رابط الشاشة أو الأداة: بالفترة المعروضة — إلا ما لا فترة له (رقم التشغيل والكشوف)، و«كل الفترات» لما يقبلها"""
+            if view_key in self.LIVE_NO_PERIOD:
+                return self.live_url(dict(base, p=""), v=view_key)
+            if not month and view_key in self.LIVE_ALL_SCREENS:
+                return self.live_url(dict(base, p=params.get("p")), v=view_key)
+            return self.live_url(base, v=view_key)
         fonts = "".join(f'@font-face{{font-family:"Jadeite Plex";src:url("{LIVE_PATH_PREFIX}/m/{key}{path}") format("truetype");'
                         f"font-weight:{path.rsplit('/', 1)[1]};font-display:swap}}" for path in LiveViewServer.FONTS)
         now = datetime.datetime.now()
@@ -35234,10 +35936,10 @@ margin-left:4px}
                f'{esc(datetime.datetime.now().strftime("%Y-%m-%d %H:%M"))}</div></header><nav>',
                f'<a href="{esc(self.live_url(base))}" class="{"on" if home else ""}">🏠 الرئيسية</a>']
         for key, label, icon in self.LIVE_SCREENS:
-            out.append(f'<a class="{"on" if key == view else ""}" href="{esc(self.live_url(base, v=key))}">'
+            out.append(f'<a class="{"on" if key == view else ""}" href="{esc(go(key))}">'
                        f"{icon} {esc(label)}</a>")
         for key, label, icon in self.LIVE_TOOLS:
-            out.append(f'<a class="tool{" on" if key == view else ""}" href="{esc(self.live_url(base, v=key))}">'
+            out.append(f'<a class="tool{" on" if key == view else ""}" href="{esc(go(key))}">'
                        f"{icon} {esc(label)}</a>")
         out.append('</nav><div class="navtrack"><i></i></div>')
         try:
@@ -35249,37 +35951,40 @@ margin-left:4px}
                        + esc((message.get("lines") or [""])[0])
                        + "".join(f"<div>{esc(x)}</div>" for x in (message.get("lines") or [])[1:]) + "</div>")
         if not no_period:
-            options = list(periods) + ([self.LOSSES_ALL] if view in self.LIVE_ALL_SCREENS else [])
+            # (2.15) لكل سنةٍ فتراتها: السنة أولاً ثم فتراتها وحدها. اختيار سنةٍ يفتح الشهر نفسه منها، وإلا أحدث فتراتها
             out.append('<form class="bar" method="get">')
             for k in ("v", "c", "w", "kind", "f", "op", "s"):
                 if params.get(k) and not (home and k == "v"):
                     out.append(f'<input type="hidden" name="{k}" value="{esc(params.get(k))}">')
-            out.append('<label>الفترة: <select name="p" onchange="this.form.submit()">')
-            group = None                                   # (2.03) الفترات مجمّعةً بسنواتها
-            for p in options:
-                year = "" if p == self.LOSSES_ALL else str(p)[:4]
-                if year != group:
-                    if group:
-                        out.append("</optgroup>")
-                    if year:
-                        out.append(f'<optgroup label="سنة {esc(year)}">')
-                    group = year
+            years = {}
+            for p in periods:
+                years.setdefault(str(p)[:4], []).append(p)
+            year = month[:4]
+            out.append('<label>السنة: <select class="yr" onchange="var p=this.form.p;p.innerHTML=\'\';'
+                       'p.add(new Option(this.value,this.value,true,true));this.form.submit()">')
+            if not year:
+                out.append('<option selected disabled>الكل</option>')
+            for y, own in years.items():
+                target = next((p for p in own if month and p[4:] == month[4:]), own[0])
+                out.append(f'<option value="{esc(target)}"{" selected" if y == year else ""}>{esc(y)}</option>')
+            out.append('</select></label><label>الفترة: <select name="p" onchange="this.form.submit()">')
+            for p in years.get(year, periods) + ([self.LOSSES_ALL] if view in self.LIVE_ALL_SCREENS else []):
                 label = "كل الفترات" if p == self.LOSSES_ALL else p
                 out.append(f'<option value="{esc(p)}"{" selected" if p == period else ""}>{esc(label)}</option>')
-            if group:
-                out.append("</optgroup>")
             out.append('</select></label><noscript><button>عرض</button></noscript></form>')
         for key, selected, items in chips:
             out.append('<div class="chips">')
-            for value, label in items:
+            for value, label, *sub in items:
                 change = {key: value}
                 if key == "c":
-                    change["w"] = ""                     # قسمٌ آخر: عامله الأول
+                    change["w"] = sub[0] if sub else ""  # قسمٌ آخر: عامله أو عمليته — ظاهرةً في الرابط (فهي صفحةٌ محفوظة بعينها)
                 if key == "f":
                     change.update(op="", kind="")        # نموذجٌ آخر: عمليته الأولى
                 out.append(f'<a class="{"on" if value == selected else ""}" href="{esc(self.live_url(params, **change))}">'
                            f"{esc(label)}</a>")
             out.append("</div>")
+            if selected:                                 # ما تحته (العامل، العملية…) رابطه يحمل قسمه ولو فُتحت الشاشة بلا اختيار
+                params = dict(params, **{key: selected})
         summary = self.live_clean_summary(summary)
         if summary:
             out.append('<div class="summary">' + "".join(f"<div>{esc(s)}</div>" for s in summary) + "</div>")
@@ -35287,11 +35992,11 @@ margin-left:4px}
             locked = self.live_locked_panels()
             lock = lambda key: " 🔒" if key in locked else ""
             out.append('<div class="home">' + "".join(
-                f'<a href="{esc(self.live_url(base, v=key))}"><span>{icon}</span>{esc(label)}{lock(key)}</a>'
+                f'<a href="{esc(go(key))}"><span>{icon}</span>{esc(label)}{lock(key)}</a>'
                 for key, label, icon in self.LIVE_SCREENS) + "</div>")
             # (2.07) «المزيد» مفتوحٌ افتراضياً ويُطوى بنقرة
             out.append('<details class="more" open><summary>المزيد</summary><div class="home">' + "".join(
-                f'<a class="tool" href="{esc(self.live_url(base, v=key))}"><span>{icon}</span>{esc(label)}{lock(key)}</a>'
+                f'<a class="tool" href="{esc(go(key))}"><span>{icon}</span>{esc(label)}{lock(key)}</a>'
                 for key, label, icon in self.LIVE_TOOLS) + "</div></details>")
         for kind, data in blocks:
             if kind == "html":
@@ -35374,7 +36079,7 @@ margin-left:4px}
         return f"{base}{self.DRAFTS_SUFFIX}" if base else None
 
     def drafts_enabled(self):
-        return not getattr(self, "view_only", False) and bool(self.drafts_path())
+        return not getattr(self, "view_only", False) and not self.__dict__.get("_restoring") and bool(self.drafts_path())
 
     def load_drafts(self):
         """المسودات المحفوظة {النموذج: بياناته} — ملفٌ مفقود أو تالف = لا مسودات"""
@@ -44963,6 +45668,211 @@ class _CanvasLabel:
         return self.canvas.itemcget(self.item, "fill" if key == "text_color" else key)
 
 
+def busy_window(parent, text):
+    """نافذة انتظارٍ صغيرة بشريطٍ متحرك تمنع الضغط تحتها — تُغلق بـclose()"""
+    win = ctk.CTkToplevel(parent)
+    win.title("لحظة…")
+    GoldSystemApp.fit_dialog_to_screen(parent, win, 440, 130)
+    win.transient(parent)
+    win.protocol("WM_DELETE_WINDOW", lambda: None)
+    ctk.CTkLabel(win, text=text, font=(UI_FONT, 15, "bold"), text_color=UI_TITLE, wraplength=400).pack(pady=(24, 12))
+    bar = ctk.CTkProgressBar(win, width=340, height=10, mode="indeterminate")
+    bar.pack()
+    bar.start()
+    try:
+        win.update_idletasks()
+        win.grab_set()
+    except tk.TclError:
+        pass
+
+    def close():
+        try:
+            bar.stop()
+            win.grab_release()
+            win.destroy()
+            if isinstance(parent, tk.Toplevel) and parent.winfo_exists():
+                parent.grab_set()                  # النافذة التي تحتها تبقى هي وحدها القابلة للضغط
+        except tk.TclError:
+            pass
+    win.close = close
+    return win
+
+
+class RestoreWindow(ctk.CTkToplevel):
+    """«↩️ استعادة البيانات» (2.15): نسخ الأقراص الموصولة كلها — لكل جهازٍ آخر نسخة، والمقترحة محدَّدة — أو قرصٌ أو مجلدٌ أو ملفٌ
+    يختاره. نفسها في البرنامج وفي شاشة الدخول. on_pick(المسار، الوصف، النافذة) يُكمل الاستعادة"""
+    MAX_CARDS = 60
+
+    def __init__(self, parent, on_pick, client_id=None, db_path=None, note=""):
+        super().__init__(parent)
+        self.on_pick, self.client_id, self.db_path = on_pick, str(client_id or ""), db_path
+        self.found, self.local, self.selected, self.extra, self.cards = [], {}, None, [], {}
+        self.roots, self.scanning, self.show_all = None, False, tk.BooleanVar(value=False)
+        self.title("استعادة البيانات")
+        GoldSystemApp.fit_dialog_to_screen(parent, self, 800, 640)
+        self.transient(parent)
+        self.configure(fg_color=(UI["canvas"], "#10141A"))
+        ctk.CTkLabel(self, text="↩️ استعادة البيانات من فلاشة أو قرص", font=(UI_FONT, 20, "bold"),
+                     text_color=UI_TITLE).pack(pady=(14, 2))
+        ctk.CTkLabel(self, text="صِل الفلاشة واختر النسخة: تعود كل البيانات كما كانت على الجهاز الذي أُخذت منه."
+                     + (f"\n{note}" if note else ""), font=(UI_FONT, 13), justify="center", wraplength=740,
+                     text_color=(UI["muted"], "#9AA4B2")).pack(pady=(0, 6))
+        foot = ctk.CTkFrame(self, fg_color="transparent")
+        foot.pack(side="bottom", pady=(4, 12))
+        self.btn_go = ctk.CTkButton(foot, text="↩️ استعادة المحددة", width=190, height=44, font=(UI_FONT, 15, "bold"),
+                                    command=self.go, state="disabled", **BUTTON_STYLES["primary"])
+        self.btn_go.pack(side="right", padx=5)
+        for text, width, cmd in (("📀 قرص أو مجلد…", 140, self.pick_folder), ("📄 ملف…", 90, self.pick_file),
+                                 ("🔄 بحث", 80, self.scan), ("إغلاق", 90, self.destroy)):
+            ctk.CTkButton(foot, text=text, width=width, height=44, font=(UI_FONT, 13, "bold"), command=cmd,
+                          **BUTTON_STYLES["secondary"]).pack(side="right", padx=5)
+        self.chk = ctk.CTkCheckBox(self, text="عرض كل النسخ", variable=self.show_all, command=self.render,
+                                   font=(UI_FONT, 13))
+        self.chk.pack(side="bottom", pady=(2, 4))
+        self.status = ctk.CTkLabel(self, text="", font=(UI_FONT, 13, "bold"), wraplength=740, justify="center",
+                                   text_color=(UI["ink"], "#E6EDF3"))
+        self.status.pack(pady=(2, 4))
+        self.body = ctk.CTkScrollableFrame(self, fg_color=(UI["surface"], "#171C23"), corner_radius=12)
+        self.body.pack(fill="both", expand=True, padx=16, pady=(0, 4))
+        try:
+            self.update_idletasks()
+            self.grab_set()
+            self.focus_force()
+        except tk.TclError:
+            pass
+        self.scan()
+        self.after(2000, self.watch_drives)
+
+    def watch_drives(self):
+        """فلاشةٌ وُصلت والنافذة مفتوحة: يُعاد البحث وحده"""
+        try:
+            if not self.winfo_exists():
+                return
+            if self.roots is not None and usb_drive_roots() != self.roots:
+                self.scan()
+            self.after(2000, self.watch_drives)
+        except tk.TclError:
+            pass
+
+    def scan(self):
+        if self.scanning:
+            return
+        self.scanning, self.roots = True, usb_drive_roots()
+        self.status.configure(text="⏳ جارٍ البحث في الأقراص الموصولة…")
+        extra = list(self.extra) + [t["path"] for t in usb_load_targets() if t.get("path")]
+
+        def work():
+            return usb_scan_backups(None, extra=extra), local_backup_state(self.db_path)
+
+        def done(res):
+            self.scanning = False
+            self.found, self.local = res or ([], {})
+            if self.client_id:                         # حساب هذا الجهاز أولاً، وبعده غيره
+                self.found.sort(key=lambda x: str(x[1].get("client_id") or self.client_id) != self.client_id)
+            self.selected = None
+            self.render()
+        tk_background(self, work, done)
+
+    def own(self):
+        return [x for x in self.found if not self.client_id or str(x[1].get("client_id") or self.client_id) == self.client_id]
+
+    def render(self):
+        for w in self.body.winfo_children():
+            w.destroy()
+        self.cards = {}
+        best, split = best_backup(self.own())
+        # هذا الجهاز فيه آخر عمل؟ لا تُقترح نسخةٌ مطابقة أو أقدم (وتبقى للاختيار باليد)
+        if best and self.local.get("v") and lineage_relation(self.local["v"], best[1].get("v"), self.local.get("dirty")) in (
+                "same", "older"):
+            best, latest_here = None, True
+        else:
+            latest_here = False
+        last = latest_per_device(self.found)
+        items = self.found if self.show_all.get() else last
+        self.chk.configure(text=f"عرض كل النسخ ({len(self.found)})" if len(self.found) > len(last) else "عرض كل النسخ")
+        if not self.found:
+            text = "لا نسخ على الأقراص الموصولة — صِل الفلاشة (تُقرأ وحدها)، أو اختر القرص أو المجلد أو الملف من الأسفل."
+        elif split:
+            text = ("⚠️ جهازان اشتغل كلٌّ منهما وحده بعد آخر نسخةٍ مشتركة — لا يُدمج عملهما: اختر النسخة التي تكمل منها.")
+        elif latest_here:
+            text = "✔ هذا الجهاز فيه آخر عمل — لا نسخة أحدث على الأقراص الموصولة."
+        else:
+            text = "النسخة المقترحة محدّدة — اضغط «استعادة المحددة»."
+        self.status.configure(text=text)
+        for path, meta in items[:self.MAX_CARDS]:
+            self.add_card(path, meta, best is not None and path == best[0])
+        self.choose(best[0] if best else (items[0][0] if len(items) == 1 and not latest_here else None))
+
+    def badge(self, meta, is_best):
+        if self.client_id and meta.get("client_id") and str(meta["client_id"]) != self.client_id:
+            return "حساب آخر", UI["danger"]
+        rel = lineage_relation(self.local.get("v"), meta.get("v"), self.local.get("dirty")) if self.db_path else "unknown"
+        if self.local.get("empty"):
+            rel = "unknown"
+        text = {"same": "مطابقة لهذا الجهاز", "newer": "أحدث مما هنا", "older": "أقدم مما هنا",
+                "diverged": "فيها عملٌ مختلف"}.get(rel, "")
+        if is_best:
+            text = "⭐ المقترحة" + (f" · {text}" if text else "")
+        return text, ("#1E8449" if is_best else UI["muted"])
+
+    def add_card(self, path, meta, is_best):
+        card = ctk.CTkFrame(self.body, corner_radius=10, border_width=2, border_color=(UI["line"], "#323B47"),
+                            fg_color=(UI["surface_alt"], "#1D232B"))
+        card.pack(fill="x", padx=4, pady=4)
+        here = meta.get("device_id") and meta["device_id"] == device_identity()[0][:16]
+        first = f"💻 {meta.get('device') or 'نسخة سابقة'}" + (" (هذا الجهاز)" if here else "")
+        if meta.get("account"):
+            first = f"🏭 {meta['account']}   ·   {first}"
+        root, _rel = usb_split_root(path)
+        place = usb_drive_label(root) if os.name == "nt" else os.path.dirname(path)
+        place = place if len(place) <= 48 else "…" + place[-47:]
+        rows = [first,
+                f"آخر عمل: {str(meta.get('work') or '—')[:16]}   ·   {meta.get('rows', '؟')} حركة"
+                + (f"   ·   {meta['periods']} فترة" if meta.get("periods") else ""),
+                f"نُسخت {str(meta.get('time') or '—')[:16]}   ·   {place}"]
+        text, color = self.badge(meta, is_best)
+        widgets = [card]
+        if text:
+            lbl = ctk.CTkLabel(card, text=text, font=(UI_FONT, 12, "bold"), text_color=color)
+            lbl.pack(side="left", padx=12)
+            widgets.append(lbl)
+        box = ctk.CTkFrame(card, fg_color="transparent")
+        box.pack(side="right", padx=12, pady=6)
+        widgets.append(box)
+        for i, line in enumerate(rows):
+            lbl = ctk.CTkLabel(box, text=line, height=20, anchor="e", justify="right",
+                               font=(UI_FONT, 14 if i == 0 else 12, "bold" if i == 0 else "normal"),
+                               text_color=(UI["ink"], "#E6EDF3") if i < 2 else (UI["muted"], "#9AA4B2"))
+            lbl.pack(anchor="e")
+            widgets.append(lbl)
+        for w in widgets:
+            w.bind("<Button-1>", lambda e, p=path: self.choose(p), add="+")
+            w.bind("<Double-Button-1>", lambda e, p=path: (self.choose(p), self.go()), add="+")
+        self.cards[path] = card
+
+    def choose(self, path):
+        self.selected = path if path in self.cards else None
+        for p, card in self.cards.items():
+            card.configure(border_color=UI["primary"] if p == self.selected else (UI["line"], "#323B47"))
+        self.btn_go.configure(state="normal" if self.selected else "disabled")
+
+    def go(self):
+        if self.selected:
+            self.on_pick(self.selected, next((m for p, m in self.found if p == self.selected), {}), self)
+
+    def pick_folder(self):
+        path = filedialog.askdirectory(parent=self, title="اختر الفلاشة أو القرص أو المجلد الذي فيه النسخ")
+        if path:
+            self.extra.append(path)
+            self.scan()
+
+    def pick_file(self):
+        path = filedialog.askopenfilename(parent=self, title="اختر ملف النسخة",
+                                          filetypes=[("نسخة بيانات البرنامج", "*.db"), ("كل الملفات", "*.*")])
+        if path:
+            self.on_pick(path, usb_backup_meta(path), self)
+
+
 class LoginWindow(StableWindowMixin, ctk.CTk):
     """شاشة الدخول: ترحيب متحرك بملء الشاشة، ثم حقول الدخول على المشهد نفسه.
 
@@ -45428,8 +46338,8 @@ class LoginWindow(StableWindowMixin, ctk.CTk):
         logo_h = getattr(self, "_logo_h", int(self.H * 0.2)) * 0.74
         rows = [("logo", logo_h / S), ("gap", 14), ("title", 48), ("sub", 26), ("accent", 28),
                 ("cap_user", 26), ("user", 52), ("gap", 12), ("cap_pass", 26), ("pass", 52),
-                ("caps", 26), ("remember", 30), ("status", 44), ("login", 54), ("gap", 12),
-                ("footer", 22)]
+                ("caps", 26), ("remember", 30), ("status", 44), ("login", 54)]
+        rows += [("gap", 8), ("restore", 40), ("gap", 8), ("footer", 22)] if not IS_ADMIN_BUILD else [("gap", 12), ("footer", 22)]
         if not SUPABASE_AVAILABLE:
             rows.append(("warn", 22))
         total = sum(h for _, h in rows) * S
@@ -45527,6 +46437,19 @@ class LoginWindow(StableWindowMixin, ctk.CTk):
                                        bg_color=under(cx, mid("login")), command=self.try_login)
         login_win = embed(self.btn_login, cx, at["login"][0], "n")
         part((status, "#F08A8F", "fill"), (login_win, None, None))
+
+        if "restore" in at:
+            # (2.15) جهازٌ جديد أو رجوعٌ لجهازٍ سابق: تُختار النسخة هنا، وتُفتح بها البيانات بعد الدخول بالحساب
+            # مرسومٌ على المشهد نفسه (كمربع «تذكّر»): بلا مستطيل خلفيةٍ فوق الأمواج
+            y0, h = at["restore"]
+            box = self._round_rect(cx - half, y0, cx + half, y0 + h, 12 * S, fill=self._FIELD, outline="#4A5A77", width=1,
+                                   tags=("restore",))
+            label = text(cx, y0 + h / 2, "↩️ استعادة بياناتي من فلاشة أو قرص", 14, "#C9D6E8", bold=True, tags=("restore",))
+            cv.tag_bind("restore", "<Button-1>", lambda e: self.open_restore())
+            cv.tag_bind("restore", "<Enter>", lambda e: (cv.configure(cursor="hand2"), cv.itemconfig(box, outline=self._GOLD)))
+            cv.tag_bind("restore", "<Leave>", lambda e: (cv.configure(cursor="arrow"), cv.itemconfig(box, outline="#4A5A77")))
+            self._restore_items = (box, label)
+            part((box, self._FIELD, "fill"), (label, "#C9D6E8", "fill"))
 
         foot = text(cx, mid("footer"), f"🔒 اتصال آمن   ·   الإصدار {APP_VERSION}", 12, "#5E6B80")
         extra = [(foot, "#5E6B80", "fill")]
@@ -45862,13 +46785,73 @@ class LoginWindow(StableWindowMixin, ctk.CTk):
             pass
         super().destroy()
 
+    # ------------------------------------------------------------------ الاستعادة من شاشة الدخول (2.15)
+    def open_restore(self):
+        """«↩️ استعادة بياناتي»: تُختار النسخة وتُفحص الآن، ثم تُستعاد فور الدخول بالحساب (كلمة المرور أولاً: لا يستبدل أحدٌ
+        بيانات الجهاز قبل الدخول)"""
+        if getattr(self, "_busy", False) or getattr(self, "_staging", False) or self._phase != "login":
+            return None
+        note = "تُفحص النسخة الآن، وتُفتح بها بياناتك بعد كتابة اسم المستخدم وكلمة المرور."
+        return RestoreWindow(self, self._stage_restore, note=note)
+
+    def _stage_restore(self, path, _meta, win):
+        self._staging = True
+        busy = busy_window(win, "⏳ جلب النسخة وفحصها…")
+
+        def work():
+            try:
+                return {"staged": stage_backup(path, os.path.join(APP_DATA_DIR, "Restore"))}
+            except ValueError as e:
+                return {"error": str(e)}
+
+        def done(res):
+            self._staging = False
+            busy.close()
+            where = win if win.winfo_exists() else self
+            if not res or res.get("error"):
+                messagebox.showerror("الاستعادة", (res or {}).get("error") or "تعذّر فحص النسخة.", parent=where)
+                return
+            staged = self._pending_restore = res["staged"]
+            if win.winfo_exists():
+                win.destroy()
+            meta = staged["meta"]
+            name = str(meta.get("account") or "")
+            self.lbl_status.configure(text=f"✔ النسخة سليمة وجاهزة: {name[:18] + ' · ' if name else ''}{staged['rows']} حركة\n"
+                                           "ادخل بحسابك لتُفتح بها بياناتك", text_color="#8FD3A8")
+            (self.ent_pass if self.ent_user.get().strip() else self.ent_user).focus_set()
+        tk_background(self, work, done)
+
+    def _apply_pending_restore(self, client_id, name):
+        """بعد التحقق من كلمة المرور وقبل فتح النظام: يستعيد النسخة المختارة لهذا الحساب ← رسالة النجاح أو None"""
+        staged, self._pending_restore = getattr(self, "_pending_restore", None), None
+        if not staged:
+            return None
+        db_path = client_db_path(client_id)
+        if not acquire_db_lock(db_path):
+            messagebox.showerror("الاستعادة", "البرنامج مفتوح على هذا الحساب في نافذةٍ أخرى — أغلقها ثم أعد الاستعادة.",
+                                 parent=self)
+            return None
+        cmp = self._run_in_background(lambda: compare_with_backup(db_path, staged["path"]))
+        text, risky = restore_question(staged, cmp, client_id, name)
+        # النسخة لهذا الحساب ولا يُفقد شيءٌ مما هنا: اختارها قبل لحظات فلا يُسأل ثانيةً
+        if risky and not messagebox.askyesno("استعادة البيانات", text, parent=self, default=messagebox.NO):
+            _remove_db_files(staged["path"])
+            return None
+        self.lbl_status.configure(text="⏳ جارٍ استعادة بياناتك ومطابقتها…", text_color="#C9D6E8")
+        ok_, msg, _safety = self._run_in_background(
+            lambda: restore_staged_backup(staged, db_path, client_backup_dir(client_id)))
+        if not ok_:
+            messagebox.showerror("تعذّرت الاستعادة", msg, parent=self)
+            return None
+        return "✅ استُعيدت البيانات كاملة ومطابقة للنسخة:\n" + "\n".join(backup_summary_lines(staged))
+
     def try_login(self):
-        if getattr(self, "_busy", False):
-            return          # تحقّق سابق ما زال جارياً (Enter مرتين)
+        if getattr(self, "_busy", False) or getattr(self, "_staging", False):
+            return          # تحقّق سابق ما زال جارياً (Enter مرتين)، أو نسخةٌ تُفحص الآن
         username = self.ent_user.get().strip()
         password = self.ent_pass.get().strip()
         if not username or not password:
-            self.lbl_status.configure(text="من فضلك أدخل اسم المستخدم وكلمة المرور")
+            self.lbl_status.configure(text="من فضلك أدخل اسم المستخدم وكلمة المرور", text_color="#F08A8F")
             self._shake()
             return
 
@@ -45918,7 +46901,7 @@ class LoginWindow(StableWindowMixin, ctk.CTk):
         if denial:
             # كلمة المرور صحيحة لكن الحساب لا يعمل الآن: السبب كما هو، لا «بيانات غير صحيحة»
             self.btn_login.configure(state="normal", text="دخول")
-            self.lbl_status.configure(text=denial)
+            self.lbl_status.configure(text=denial, text_color="#F08A8F")
             self._shake()
             return
 
@@ -45926,6 +46909,10 @@ class LoginWindow(StableWindowMixin, ctk.CTk):
             if info.get("via") != "v2":
                 touch_client_login_async(client_id)     # وقت الدخول للمدير — في الخلفية
             self._busy = True
+            try:
+                restored = self._apply_pending_restore(client_id, business_name)
+            except _LoginClosed:
+                return
             # من هنا لا إغلاق ولا نوافذ: الأمواج تغمر الشاشة، ورفع البيانات يظهر
             # تحت الترحيب، ثم يُبنى النظام خلف آخر إطار ويظهر فوقه بالإطار نفسه
             self._begin_outro(business_name)
@@ -45959,10 +46946,12 @@ class LoginWindow(StableWindowMixin, ctk.CTk):
             except Exception:
                 self.destroy()
                 raise
+            if restored:
+                app.after(3500, lambda: messagebox.showinfo("تمت الاستعادة", restored, parent=app))
             app.mainloop()
         else:
             self.btn_login.configure(state="normal", text="دخول")
-            self.lbl_status.configure(text="بيانات الدخول غير صحيحة، أو لا يوجد اتصال بالإنترنت")
+            self.lbl_status.configure(text="بيانات الدخول غير صحيحة، أو لا يوجد اتصال بالإنترنت", text_color="#F08A8F")
             self._shake()
 
 
@@ -46013,7 +47002,7 @@ class AdminPanel(StableWindowMixin, ctk.CTk):
         if not self.restricted:
             self.after(6000, self.check_published_update)    # (2.10) حزمة العملاء وصلت ولم تُنشر؟
 
-    # نافذة «⬆️ تحديث» نفسها التي في النظام (حزمة ‎.jup أو exe أو المصدر، و«ما الجديد»، والرجوع للسابق)
+    # نافذة «⬆️ تحديث» نفسها التي في النظام (حزمة ‎.jup أو exe أو المصدر، والرجوع للسابق)
     open_app_update = GoldSystemApp.open_app_update
     build_publish_card = GoldSystemApp.build_publish_card
     update_bar_show = GoldSystemApp.update_bar_show

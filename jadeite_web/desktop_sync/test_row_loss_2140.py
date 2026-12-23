@@ -285,7 +285,7 @@ unified = ast.get_source_segment(src, funcs["unified_op_fields"])
 assert unified.index('"رقم الصف"') < unified.index('"صرف ذهب"'), "ترتيب خانات الرابط f0… لم يتغيّر"
 layout = ast.get_source_segment(src, funcs["create_layout"])
 assert "if mirror:\n            status_box.pack(" in layout and "status_box if mirror else None]" in layout
-assert "تحديث الصلاحية" not in layout and "🗄️ النسخ الاحتياطي" in layout and "💾 الفلاشة" in layout
+assert "تحديث الصلاحية" not in layout and "🗄️ النسخ الاحتياطي" in layout and "💾 نسخ واستعادة" in layout
 print("✔ المركبون: الصف بعد رقم التشغيل؛ ولوحة السحابة/التعديل مخفية، وزرّا النسخ والفلاشة باقيان")
 
 print("\n✅ 2.14.0: لا صفّ يُحذف من شهرٍ آخر، ولا حفظٌ يفشل بصمت، وما حُذف سابقاً يُستعاد")
