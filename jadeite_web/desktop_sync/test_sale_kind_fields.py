@@ -9,6 +9,7 @@
     وفي السطور قيمة في خانة لا تظهر في النوع الجديد.
   • بيع طقمٍ بنوعٍ تخفى فيه خانة لا يمسح قيمتها من قالب رقم التشغيل."""
 import ast, datetime, io, sys, textwrap
+# (2.16) عملية الماس بلا خانة «الفصوص» أيضاً
 
 TARGET = sys.argv[1] if len(sys.argv) > 1 else "rageh-1-34-14-cloud.py"
 src = io.open(TARGET, encoding="utf-8").read()
@@ -84,10 +85,10 @@ print("✔ الوزن القائم والمقيد بلا الماس من مصد�
 a = ns["App"]()
 a._sale_kind = G
 assert a.sale_hidden_keys() == {"الماس"} and a.sale_hidden_keys(G) == {"الماس"}
-assert a.sale_hidden_keys(D) == {"أحجار بعد الخصم"}, "(2.01) الماس: خانات الذهب كلها والبيان — بلا الأحجار بعد الخصم"
+assert a.sale_hidden_keys(D) == {"فصوص", "أحجار بعد الخصم"}, "الماس بلا الفصوص (2.16) وبلا الأحجار بعد الخصم (2.01)"
 shown_d = [k for _l, k in a.SALE_EDIT_FIELDS if k not in a.sale_hidden_keys(D)]
 shown_g = [k for _l, k in a.SALE_EDIT_FIELDS if k not in a.sale_hidden_keys(G)]
-assert shown_d == ["set_number", "ذهب", "فصوص", "أحجار", "الماس", "خياس", "خياس البوليش", "خياس المركب", "البيان"], shown_d
+assert shown_d == ["set_number", "ذهب", "أحجار", "الماس", "خياس", "خياس البوليش", "خياس المركب", "البيان"], shown_d
 assert a.sale_kind_derived(D) == {"أحجار بعد الخصم": "أحجار"} and a.sale_kind_derived(G) == {}
 row = a.sale_row_kind_apply({"أحجار": 3.0, "أحجار بعد الخصم": 2.1}, D)
 assert row["أحجار بعد الخصم"] == 3.0, "الماس: الأحجار كاملة بلا خصم"
@@ -105,8 +106,11 @@ a.set_sale_kind = lambda k, initial=False: (calls.append(k), setattr(a, "_sale_k
 a.pending_sale_rows = [{"row_number": "1", "set_number": "88001", "ذهب": 30.0, "فصوص": 2.0, "أحجار": 3.0,
                         "أحجار بعد الخصم": 2.1},
                        {"row_number": "2", "set_number": "88002", "ذهب": 20.0, "البيان": "خاص"}]
+assert a.request_sale_kind(D) is False and calls == [] and "السطر 1: الفصوص" in box.log[-1][1], \
+    "(2.16) لا فصوص في الماس: لا يتحوّل وفي سطوره فصوص — ولا تضيع قيمة"
+a.pending_sale_rows[0]["فصوص"] = 0.0
 assert a.request_sale_kind(D) is True and calls == [D], \
-    "(2.01) الفصوص والبيان ظاهرة في الماس، والأحجار بعد الخصم تُحسب فيه — فلا يُمنع التحويل"
+    "(2.01) البيان ظاهر في الماس، والأحجار بعد الخصم تُحسب فيه — فلا يُمنع التحويل"
 a._sale_kind = G
 a.pending_sale_rows = [{"row_number": "1", "set_number": "88001", "ذهب": 30.0, "الماس": 0}]
 assert a.request_sale_kind(D) is True and calls == [D, D]
@@ -179,8 +183,10 @@ a.sb_apply_sale(rec, 2.0, 3.0, 2.1, 0.0, "عميل", "2026-10-15 10:00:00", G)
 assert (rec["gems"], rec["stones"], rec["diamond"], rec["kind"]) == (2.0, 3.0, 0.5, G), rec
 rec = {"gems": 2.0, "stones": 3.0, "stones_pct": 70.0, "diamond": 0.5, "status": "draft"}
 a.sb_apply_sale(rec, 0.0, 0.0, 0.0, 0.8, "عميل", "2026-10-15 10:00:00", D)
-# (2.01) الفصوص والأحجار ظاهرة في الماس كالذهب: ما بيع فعلاً يُكتب في القالب
-assert (rec["gems"], rec["stones"], rec["stones_pct"], rec["diamond"]) == (None, None, 70.0, 0.8), rec
+# (2.01) الأحجار ظاهرة في الماس كالذهب: ما بيع فعلاً يُكتب في القالب — والفصوص (2.16) لا خانة لها فتبقى في القالب
+assert (rec["gems"], rec["stones"], rec["stones_pct"], rec["diamond"]) == (2.0, None, 70.0, 0.8), rec
+a.sb_apply_sale(rec, 0.0, 0.0, 0.0, 0.8, "عميل", "2026-10-15 10:00:00", D, cleared=["فصوص"])
+assert rec["gems"] is None, "(2.16) ومُسحت من الفاتورة بالتعديل ← تُمسح من القالب"
 rec = {"status": "draft"}
 a.sb_apply_sale(rec, 1.0, 3.0, 3.0, 0.8, "عميل", "2026-10-15 10:00:00", D)
 assert (rec["gems"], rec["stones"], rec["stones_pct"]) == (1.0, 3.0, 100.0), "الماس: الأحجار بلا خصم (١٠٠٪)"

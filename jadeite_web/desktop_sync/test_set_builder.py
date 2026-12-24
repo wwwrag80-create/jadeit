@@ -78,6 +78,7 @@ MEMBERS = ("_SET_DIGITS", "ASSEMBLER_KHAYAS_STATUSES", "SALE_TYPES", "POLISH_BEF
            "sb_unproduce", "sb_delete", "sb_next_set_number", "sb_sale_fill", "sb_stage_rows", "sb_ids",
            "sb_voucher_sections", "SB_FLOW", "SB_POST_CELLS", "SB_PAIR_BEFORE", "sb_flow_next", "CARAT_PER_GRAM", "SALE_KIND_GOLD",
            "SALE_KIND_DIAMOND", "SALE_KINDS", "SALE_KIND_HIDDEN_KEYS", "sale_hidden_keys", "sb_p2_incomplete", "sb_sale_index", "sb_apply_sale",
+           "SALE_EDIT_FIELDS", "SALE_ROW_KIND", "sale_row_kind", "safe_float", "sb_values_sold",
            "sb_sync_from_sale", "sb_mfg_receipts", "sb_maker_text", "movement_slot", "note_head", "CHAINS_HEAD", "MFG_CHAINS_SLOT",
            "RECEIPT_KINDS", "TREE_HEAD", "ISSUE_HEADS", "MFG_SARF_KINDS", "MFG_SARF_SLOTS", "SADAYA", "CAST_NAME",
            "ASSEMBLED", "PARTS", "READY_SETS", "SB_PART_FIELDS", "SB_KIND_FIELDS", "TREASURY_KINDS", "invoices_by_period",
@@ -518,7 +519,7 @@ r9300 = a.sb_load("9300")
 assert (r9300["gems"], r9300["stones"], r9300["stones_pct"], r9300["diamond"], r9300["status"]) == (3.0, 1.5, 70.0, None, "ready")
 assert r9300.get("source", "") != "sale"
 post = member("post_sale_rows")
-assert "self.sb_sync_from_sale(row, name, full_dt, kind, period=period)" in post
+assert "self.sb_sync_from_sale(row, name, full_dt, row_kind, period=period)" in post, "(2.16) بنوع السطر نفسه"
 search = member("sb_open_search")
 assert "sale = self.sb_sale_index().get(key)" in search and "self.sb_apply_sale(rec" in search
 render = member("sb_render")

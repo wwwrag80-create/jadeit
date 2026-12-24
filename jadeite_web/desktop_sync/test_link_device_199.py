@@ -172,7 +172,7 @@ print("✔ Ctrl+Z على الجهاز لا يعيد صور حركاتٍ عدّل
 
 # ═══ ٥) فاتورة المبيعات من الرابط ═══
 S, _ = make(("SALE_KIND_DIAMOND", "SALE_KIND_DERIVED", "sale_row_kind_apply", "SALE_ROW_NUM_KEYS",
-             "sale_rows_from_form", "_SET_DIGITS", "normalize_set_number",
+             "sale_rows_from_form", "SALE_EDIT_FIELDS", "SALE_ROW_KIND", "SALE_ROW_P2", "sale_value_present", "_SET_DIGITS", "normalize_set_number",
              "next_free_sale_row_number", "sale_invoice_note_split", "pct_text"), extra='''
 def get_last_discount_percentage(self):
     return "70"
@@ -188,12 +188,19 @@ def sale_discount_ratio(self, row=None):
 ''')
 s = S()
 rows, err = s.sale_rows_from_form([
-    {"row_number": "1", "set_number": "9001", "ذهب": "26.5", "الماس": "3"},
+    {"row_number": "1", "set_number": "9001", "ذهب": "26.5"},
     {"row_number": "", "set_number": "", "ذهب": ""},               # فارغ ← يُحذف
     {"row_number": "", "set_number": "9003", "ذهب": "٧", "أحجار": "10", "البيان": "جديد"}], "ذهب")
 assert err is None and len(rows) == 2 and rows[0]["ذهب"] == 26.5 and rows[0]["الماس"] == 0.0, "الماس مخفيٌّ للذهب"
 assert rows[1]["ذهب"] == 7.0 and rows[1]["أحجار بعد الخصم"] == 7.0 and rows[1]["row_number"] == "2", \
     "الأرقام الهندية، والأحجار بعد الخصم بالنسبة، وأصغر صفٍّ شاغر"
+none, err = s.sale_rows_from_form([{"set_number": "9001", "ذهب": "26.5", "الماس": "3"}], "ذهب")
+assert none is None and "الماس" in err, "(2.16) قيمةٌ في خانةٍ لا تدخل في نوع الفاتورة تُرفض برسالة — كانت تُحذف بصمت"
+rows, err = s.sale_rows_from_form([{"row_number": "1", "set_number": "9001", "ذهب": "27"}], "ذهب", orig=[
+    {"row_number": "1", "set_number": "9001", "ذهب": 26.5, "الماس": 3.0, "خياس": 0.4, "_p2": 0.4, "_kind": "ذهب"}])
+assert rows[0]["ذهب"] == 27.0 and rows[0]["الماس"] == 3.0 and rows[0]["_p2"] == 0.4, \
+    "(2.16) قيمةٌ مسجّلة لا عمود لها في الصفحة تبقى كما هي"
+assert s.sale_rows_from_form([{"set_number": "1", "ذهب": "2"}, {"set_number": "1", "ذهب": "3"}], "ذهب")[0] is None, "رقمٌ مكرر"
 for bad in ({"ذهب": "-1"}, {"ذهب": "nan"}, {"ذهب": "abc"}, {"set_number": "9", "ذهب": "0"}):
     assert s.sale_rows_from_form([bad], "ذهب")[0] is None, bad
 r = [{"البيان": "أ"}, {"البيان": "أ"}, {"البيان": "خاص"}]

@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.15.0"
+APP_VERSION = "2.16.0"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -2998,8 +2998,19 @@ class PaperNameEntry(tk.Entry):
         return super().configure(cnf, **kw) if (cnf or kw) else None
 
 
+class HelpLabel(ctk.CTkLabel):
+    """(2.16) نصٌّ توضيحي: طلب المستخدم ألا يظهر أي شرح في النظام — لا في التعديل ولا أسفل الخانات ولا في الشاشات.
+    يُنشأ كأي عنوان ولا يُرصّ أبداً (فلا يحجز مكاناً)؛ والأرقام والحالات والتنبيهات والأخطاء تبقى CTkLabel ظاهرة"""
+
+    def pack(self, *_a, **_k):
+        return None
+
+    grid = place = pack
+
+
 class HoverTip:
-    """تلميح يظهر بعد نصف ثانية من الوقوف على زر أو مؤشر، ويختفي بالخروج أو النقر"""
+    """تلميح يظهر بعد نصف ثانية من الوقوف على زر أو مؤشر، ويختفي بالخروج أو النقر — ولا يظهر منذ 2.16 (شرحٌ كغيره)"""
+    SHOW = False
 
     def __init__(self, widget, text, delay=550):
         self.widget, self.text, self.delay = widget, text, delay
@@ -3012,6 +3023,8 @@ class HoverTip:
 
     def _schedule(self, _e=None):
         self._cancel()
+        if not self.SHOW:
+            return
         try:
             self._job = self.widget.after(self.delay, self._show)
         except Exception:
@@ -10248,7 +10261,7 @@ class ScreenRouter(ctk.CTkFrame):
         lbl_title.pack(anchor="e")
         self._title_labels[name] = lbl_title
         if subtitle:
-            ctk.CTkLabel(texts, text=subtitle, anchor="e", height=18, font=(UI_FONT, 12),
+            HelpLabel(texts, text=subtitle, anchor="e", height=18, font=(UI_FONT, 12),
                          text_color=(UI["header_muted"], UI["header_muted"])).pack(anchor="e")
 
         info_box = ctk.CTkFrame(top_bar, fg_color="transparent")
@@ -11864,7 +11877,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
         ctk.CTkLabel(win, text="🗄️ استعادة نسخة احتياطية سابقة",
                      font=(UI_FONT, 20, "bold"), text_color="#d4af37").pack(pady=(16, 2))
-        ctk.CTkLabel(win,
+        HelpLabel(win,
                      text="اختر النسخة التي تريد الرجوع إليها — الأحدث أولاً.\n"
                           "قبل الاستعادة تُحفظ نسخة من وضعك الحالي تلقائياً، فلا تفقد شيئاً.",
                      font=(UI_FONT, 12), text_color="#8b8f95", justify="center").pack(pady=(0, 10))
@@ -12268,7 +12281,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                                 fg_color=(UI["surface"], "#171C23"))
             ctk.CTkLabel(card, text=title, font=(UI_FONT, 16, "bold"), text_color=UI_TITLE, anchor="e").pack(
                 fill="x", padx=14, pady=(10, 0))
-            ctk.CTkLabel(card, text=text, font=(UI_FONT, 12), text_color=(UI["muted"], "#9AA4B2"), anchor="e",
+            HelpLabel(card, text=text, font=(UI_FONT, 12), text_color=(UI["muted"], "#9AA4B2"), anchor="e",
                          justify="right", wraplength=640).pack(fill="x", padx=14, pady=(0, 6))
             return card
         back = section("↩️ الاستعادة", "على جهازٍ جديد أو عند الرجوع إلى جهازك السابق: كل البيانات والمسودات تعود كما كانت على "
@@ -12341,7 +12354,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                     line(f"📀 {d['label']} — متاح {usb_size_text(d['free'])}", (UI["ink"], "#E6EDF3"), "➕ انسخ إليه",
                          lambda d=d: add(d["root"]), "primary")
                 if not rows and not free:
-                    ctk.CTkLabel(box, text="صِل الفلاشة وتظهر هنا وحدها", font=(UI_FONT, 14),
+                    ctk.CTkLabel(box, text="لا فلاشة موصولة", font=(UI_FONT, 14),
                                  text_color=(UI["muted"], "#9AA4B2")).pack(pady=18)
             tk_background(win, work, paint)
 
@@ -12772,7 +12785,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             current_text += f"  ·  ⚠️ تحديث {hot_now.get('version')} السريع تعطّل فيعمل البرنامج الأساسي"
         ctk.CTkLabel(win, text=current_text, font=(UI_FONT, 13), text_color=UI["muted"],
                      wraplength=740).pack()
-        ctk.CTkLabel(win, text="اختر حزمة التحديث التي وصلتك — الأسرع ⚡ ملف ‎.jup (ثوانٍ)، أو ملف Jadeite-…exe الجاهز،\n"
+        HelpLabel(win, text="اختر حزمة التحديث التي وصلتك — الأسرع ⚡ ملف ‎.jup (ثوانٍ)، أو ملف Jadeite-…exe الجاهز،\n"
                                "أو حزمة المصدر ‎.zip. بياناتك لا تُمسّ: تُحفظ نسخة احتياطية منها أولاً.",
                      font=(UI_FONT, 12), justify="center").pack(pady=(10, 8))
         lbl_file = ctk.CTkLabel(win, text="", font=(UI_FONT, 11), text_color=UI["muted"], wraplength=740)
@@ -14301,7 +14314,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         win.configure(fg_color=(UI["canvas"], "#10141A"))
         ctk.CTkLabel(win, text="♻️ صفوفٌ حُذفت من شهورٍ أخرى", font=(UI_FONT, 20, "bold"),
                      text_color=UI_TITLE).pack(pady=(12, 2))
-        ctk.CTkLabel(win, text="كان حذف صفٍّ من كشف العامل يحذف معه الصف بالرقم نفسه من الشهور الأخرى (أُصلح في 2.14). "
+        HelpLabel(win, text="كان حذف صفٍّ من كشف العامل يحذف معه الصف بالرقم نفسه من الشهور الأخرى (أُصلح في 2.14). "
                                "هذه الصفوف محفوظةٌ كاملة: راجعها ثم استعدها — لا يعود شيءٌ إلا بضغطتك",
                      font=(UI_FONT, 13), wraplength=1080, text_color=(UI["muted"], "#9AA4B2")).pack(padx=14)
         frame = ctk.CTkFrame(win, fg_color="transparent")
@@ -14397,7 +14410,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         top = ctk.CTkFrame(win, fg_color="transparent")
         top.pack(fill="x", padx=14, pady=(12, 4))
         ctk.CTkLabel(top, text="🗑️ المحذوفات", font=(UI_FONT, 20, "bold"), text_color=UI_TITLE).pack(side="right")
-        ctk.CTkLabel(top, text="كل حركة حُذفت من أي قسمٍ وفي أي شهر محفوظةٌ هنا بوقتها وسببها — حدّدها ثم ♻️ استعادة",
+        HelpLabel(top, text="كل حركة حُذفت من أي قسمٍ وفي أي شهر محفوظةٌ هنا بوقتها وسببها — حدّدها ثم ♻️ استعادة",
                      font=(UI_FONT, 13), text_color=(UI["muted"], "#9AA4B2")).pack(side="right", padx=12)
         bar = ctk.CTkFrame(win, fg_color="transparent")
         bar.pack(fill="x", padx=14, pady=4)
@@ -14532,7 +14545,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         win.configure(fg_color=(UI["canvas"], "#10141A"))
         ctk.CTkLabel(win, text=f"🩺 فحص صفوف المصنعين والمركبين — فترة {month}", font=(UI_FONT, 19, "bold"),
                      text_color=UI_TITLE).pack(pady=(12, 2))
-        ctk.CTkLabel(win, text="ما يبدو «مختفياً» من الأقسام وسببه: صفٌّ حُذف (متى ولماذا — ويُستعاد)، أو رقمٌ تُخطّي، "
+        HelpLabel(win, text="ما يبدو «مختفياً» من الأقسام وسببه: صفٌّ حُذف (متى ولماذا — ويُستعاد)، أو رقمٌ تُخطّي، "
                                "أو صفّان في سطرٍ واحد، أو اسمٌ خارج قسمه، أو حركاتٌ في فترةٍ أخرى",
                      font=(UI_FONT, 13), text_color=(UI["muted"], "#9AA4B2"), wraplength=1000).pack()
         frame = ctk.CTkFrame(win, fg_color="transparent")
@@ -15728,7 +15741,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
         ctk.CTkLabel(win, text=title, font=(UI_FONT, 20, "bold"),
                      text_color="#d4af37").pack(pady=(14, 2))
-        ctk.CTkLabel(win, text=f"عدد الصفوف: {len(rows)}   •   صف الإجمالي في آخر الجدول",
+        ctk.CTkLabel(win, text=f"عدد الصفوف: {len(rows)}",
                      font=(UI_FONT, 12), text_color="#8b8f95").pack(pady=(0, 8))
 
         body = ctk.CTkFrame(win, fg_color="transparent")
@@ -17483,7 +17496,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         ctk.CTkButton(btns, text="إلغاء", font=(UI_FONT, 14, "bold"), height=40, width=110,
                       fg_color=UI["neutral"], hover_color=UI["neutral_hover"],
                       command=win.destroy).pack(side="right", padx=8)
-        ctk.CTkLabel(btns, text="Enter: الخانة التالية ثم الحفظ   ·   ← →: بين الخانات   ·   Esc: إلغاء",
+        HelpLabel(btns, text="Enter: الخانة التالية ثم الحفظ   ·   ← →: بين الخانات   ·   Esc: إلغاء",
                      font=(UI_FONT, 12), text_color=(UI["muted"], "#9AA3AF")).pack(side="left")
         self.bind_enter_navigation(entries, on_last=on_save)
         self.bind_arrow_navigation(entries)
@@ -17571,7 +17584,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                      font=(UI_FONT, 18, "bold"), text_color=UI_TITLE).pack(side="right")
         if len(sarf_invs) > 1 or len(qabd_invs) > 1 or len(rec_invs) > 1:
             # صف فيه أكثر من حركة للنوع نفسه (دُمج قبل هذا الإصلاح، أو أُضيف له مرتين): الخانة مجموعها
-            ctk.CTkLabel(head, text="ℹ️ في الصف أكثر من حركة للنوع نفسه — الخانة مجموعها، وتبقى حركاته كلها (الفرق على أحدثها)",
+            HelpLabel(head, text="ℹ️ في الصف أكثر من حركة للنوع نفسه — الخانة مجموعها، وتبقى حركاته كلها (الفرق على أحدثها)",
                          font=(UI_FONT, 12, "bold"), text_color=(UI["primary"], "#9CC0F5")).pack(side="left")
 
         specs = [("رقم الصف:", ref_row, False), (sarf_label or "الصرف (مدين):", shown(total(sarf_invs)), False)]
@@ -18105,7 +18118,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             height=int(38 * scale), corner_radius=10,
             command=self.toggle_sidebar_arrange).pack(fill="x", padx=10, pady=(0, 4))
 
-        ctk.CTkLabel(self.sidebar, text="يمين الفأرة: تعديل/نقل  ·  Esc: الرئيسية  ·  F1: الاختصارات",
+        HelpLabel(self.sidebar, text="يمين الفأرة: تعديل/نقل  ·  Esc: الرئيسية  ·  F1: الاختصارات",
                      font=(UI_FONT, 10), text_color=UI["muted"], wraplength=max(120, self.sidebar_width() - 24),
                      justify="center").pack(pady=(0, 10))
 
@@ -18756,7 +18769,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         win.transient(self)
         win.focus_force()
         ctk.CTkLabel(win, text="⚖️ الميزان الإلكتروني", font=(UI_FONT, 19, "bold"), text_color=UI_TITLE).pack(pady=(14, 2))
-        ctk.CTkLabel(win, text="وصّل الميزان بكابل RS-232 أو USB، واختر منفذه ونوعه.\n"
+        HelpLabel(win, text="وصّل الميزان بكابل RS-232 أو USB، واختر منفذه ونوعه.\n"
                                "بعدها: ضع المؤشر في أي خانة وزن واضغط F2 فيُكتب الوزن المستقر.",
                      font=(UI_FONT, 12), text_color=UI["muted"], justify="center").pack(pady=(0, 8))
         if not SCALE_MODULE_AVAILABLE or not scale_reader.SERIAL_AVAILABLE:
@@ -18930,7 +18943,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         win.geometry("980x540")
         win.transient(self)
         ctk.CTkLabel(win, text="🔍 بحث شامل", font=(UI_FONT, 19, "bold"), text_color=UI_TITLE).pack(pady=(14, 2))
-        ctk.CTkLabel(win, text="اسم حساب أو عامل أو مورد · رقم تشغيل (أو امسح باركوده) · رقم فاتورة مبيعات · رقم حركة",
+        HelpLabel(win, text="اسم حساب أو عامل أو مورد · رقم تشغيل (أو امسح باركوده) · رقم فاتورة مبيعات · رقم حركة",
                      font=(UI_FONT, 12), text_color=UI["muted"]).pack(pady=(0, 6))
         entry = ctk.CTkEntry(win, font=(UI_FONT, 16), height=42, justify="right", placeholder_text="اكتب للبحث…")
         entry.pack(fill="x", padx=18, pady=4)
@@ -18960,7 +18973,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                             tags=(("sold",) if st == "✅ مباع" else ("unsold",)) if st else ())
             if rows:
                 tree.selection_set("0")
-            status.configure(text=(f"{len(rows)} نتيجة — Enter أو النقر المزدوج يفتح المحدد" if rows
+            status.configure(text=(f"{len(rows)} نتيجة" if rows
                                    else ("لا نتائج" if entry.get().strip() else "")))
 
         def schedule(_e=None):
@@ -19161,7 +19174,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         header_row = ctk.CTkFrame(self.home_frame, fg_color="transparent")
         header_row.pack(fill="x", padx=30, pady=(10, 6))
 
-        self.lbl_home_hint = ctk.CTkLabel(header_row, text="اختر الشاشة التي تريد الدخول إليها",
+        self.lbl_home_hint = ctk.CTkLabel(header_row, text="",
                                           font=(UI_FONT, 15, "bold"), text_color=UI["muted"])
         self.lbl_home_hint.pack(side="right", expand=True)
         try:
@@ -19268,12 +19281,12 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                   "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر")
 
     def home_greeting_text(self, now=None):
-        """تحية حسب الوقت + التاريخ بالعربية + تلميح التنقّل"""
+        """تحية حسب الوقت + التاريخ بالعربية"""
         now = now or datetime.datetime.now()
         greet = "صباح الخير" if now.hour < 12 else "مساء الخير"
         date = f"{self._AR_DAYS[now.weekday()]} {now.day} {self._AR_MONTHS[now.month - 1]} {now.year}"
         who = f" {self.client_name}" if getattr(self, "client_name", None) else ""
-        return f"{greet}{who} 👋   ·   {date}   ·   اختر الشاشة من الشريط الجانبي أو Ctrl + رقمها"
+        return f"{greet}{who} 👋   ·   {date}"
 
     def refresh_home_stats(self):
         """ملخص الفترة المعروضة في الشاشة الرئيسية — من دفتر الخزينة نفسه"""
@@ -19330,7 +19343,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.home_swap_pick = None
         if self.home_arrange_mode:
             self.btn_home_arrange.configure(text="✅ إنهاء الترتيب", fg_color="#1e8449", hover_color="#145a32")
-            self.lbl_home_hint.configure(text="اضغط على شاشة ثم على شاشة أخرى لتبديل مكانيهما", text_color="#d4af37")
+            self.lbl_home_hint.configure(text="ترتيب الشاشات", text_color="#d4af37")
         else:
             self.btn_home_arrange.configure(text="↔️ ترتيب الشاشات", fg_color="#555555", hover_color="#333333")
             self.lbl_home_hint.configure(text=self.home_greeting_text(), text_color=UI["muted"])
@@ -20356,7 +20369,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                                command=self.sb_open_from_tracking, **BUTTON_STYLES["secondary"])
         btn_sb.pack(side="left", padx=3)
         HoverTip(btn_sb, "يفتح رقم التشغيل المحدد في «قالب رقم التشغيل» (ويُنشأ له قالب إن لم يكن)")
-        ctk.CTkLabel(card, text=("للعرض والربط فقط — لا يُعدّ خياساً ولا يؤثر على الخزينة.   «بعد البوليش» = صرف رقم التشغيل "
+        HelpLabel(card, text=("للعرض والربط فقط — لا يُعدّ خياساً ولا يؤثر على الخزينة.   «بعد البوليش» = صرف رقم التشغيل "
                                  "في قسم المركبين،  و«قبل البوليش» تكتبه أنت: اكتب رقم التشغيل في البحث ثم Enter ← خانة "
                                  "«قبل البوليش» في صفّه، اكتب القيمة ثم Enter ← رسالة تأكيد وEnter يؤكّد ← يعود الإدخال "
                                  "لخانة رقم التشغيل للرقم التالي (أو حدّد الصف بالنقر: Enter يحفظ وينتقل للصف التالي، "
@@ -23480,7 +23493,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         ctk.CTkLabel(head, text=f"✏️ تعديل كل خانات الصف ({row_key or 'بدون ترقيم'}) — {worker_name} — {cat}",
                      font=(UI_FONT, 18, "bold"), text_color=UI_TITLE).pack(side="right")
         if merged:
-            ctk.CTkLabel(head, text="ℹ️ في الصف أكثر من حركة للعملية نفسها — الخانة مجموعها، وتبقى حركاتها كلها (الفرق على أحدثها)",
+            HelpLabel(head, text="ℹ️ في الصف أكثر من حركة للعملية نفسها — الخانة مجموعها، وتبقى حركاتها كلها (الفرق على أحدثها)",
                          font=(UI_FONT, 12, "bold"), text_color=(UI["primary"], "#9CC0F5")).pack(side="left")
 
         specs = ([("رقم الصف", row_key, False), ("رقم التشغيل", cur_set, False)]
@@ -23763,7 +23776,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         edit_win.grab_set()
         edit_win.focus_force()
 
-        ctk.CTkLabel(edit_win, text="قم بتعديل الأرقام في أي عمود وسيتحدث النظام بالكامل", font=(UI_FONT, 18, "bold"), text_color="#d4af37").pack(pady=10)
+        HelpLabel(edit_win, text="قم بتعديل الأرقام في أي عمود وسيتحدث النظام بالكامل", font=(UI_FONT, 18, "bold"), text_color="#d4af37").pack(pady=10)
 
         fields_frame = ctk.CTkFrame(edit_win)
         fields_frame.pack(fill="both", expand=True, padx=20, pady=10)
@@ -23862,7 +23875,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         win.focus_force()
 
         ctk.CTkLabel(win, text=f"عمليات الصف رقم ({row_title})", font=(UI_FONT, 18, "bold"), text_color="#d4af37").pack(pady=(12, 2))
-        ctk.CTkLabel(win, text="اضغط ضغطاً مزدوجاً على أي عملية لتعديلها أو حذفها", font=(UI_FONT, 13), text_color="#aaaaaa").pack(pady=(0, 10))
+        HelpLabel(win, text="اضغط ضغطاً مزدوجاً على أي عملية لتعديلها أو حذفها", font=(UI_FONT, 13), text_color="#aaaaaa").pack(pady=(0, 10))
 
         cols = ("رقم الفاتورة", "التاريخ", "النوع", "الوزن", "رقم التشغيل", "البيان")
         tree = self.create_standard_treeview(win, cols, height=12)
@@ -24694,7 +24707,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         win.transient(self)
         win.grab_set()
         ctk.CTkLabel(win, text="⚙️ نسبة المسموح (الخياس)", font=(UI_FONT, 19, "bold"), text_color=UI_TITLE).pack(pady=(14, 2))
-        ctk.CTkLabel(win, text=f"تُطبَّق من فترة {period} وما بعدها — الفترات السابقة تبقى بنسبتها.\n"
+        HelpLabel(win, text=f"تُطبَّق من فترة {period} وما بعدها — الفترات السابقة تبقى بنسبتها.\n"
                                "النسبة واحدة في مراحل التصنيع وصناديق الخياس ورابط الجوال.",
                      font=(UI_FONT, 12), text_color=UI["muted"], wraplength=480).pack(pady=(0, 8))
         form = ctk.CTkFrame(win, fg_color="transparent")
@@ -24746,15 +24759,14 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 u.configure(text="%" if state["unit"] == "percent" else "‰")
             if w:
                 own = self.allowance_worker_entry(w, period)
-                lbl_state.configure(text=(f"نسبته الآن خاصةٌ به (من {own['from']})" if own else
-                                          "نسبته الآن النسبة العامة") +
-                                         (" — المركّب يُحسب له ٨ وحدها" if w in assemblers_only else ""))
+                lbl_state.configure(text=(f"نسبة خاصة (من {own['from']})" if own else
+                                          "النسبة العامة"))
                 btn_reset.configure(state="normal" if own else "disabled")
             else:
                 special = [x for x in workers if self.allowance_worker_entry(x, period) is not None]
-                lbl_state.configure(text=("تغيير العامة لا يمسّ من له نسبةٌ خاصة: " + "، ".join(
+                lbl_state.configure(text=("نسبة خاصة: " + "، ".join(
                     f"{x} ({self.rate_text(self.allowance_rates(period, x)[0])})" for x in special[:6])
-                    + ("…" if len(special) > 6 else "")) if special else "كل العمال على النسبة العامة")
+                    + ("…" if len(special) > 6 else "")) if special else "")
                 btn_reset.configure(state="disabled")
             preview()
 
@@ -25373,7 +25385,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         ctk.CTkLabel(win, text="⚙️ نسب استرجاع الخياس", font=(UI_FONT, 18, "bold"),
                      text_color="#d4af37").pack(pady=(16, 4))
-        ctk.CTkLabel(win, text="لكل نوع خياس نسبة تُسترجع منه — والباقي هو الربح",
+        HelpLabel(win, text="لكل نوع خياس نسبة تُسترجع منه — والباقي هو الربح",
                      font=(UI_FONT, 11), text_color="#8b8f95").pack(pady=(0, 12))
 
         entries = {}
@@ -25501,7 +25513,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         ctk.CTkLabel(head, text="📈 ربح/خسارة الطقم", font=(UI_FONT, 20, "bold"),
                      text_color="#d4af37").pack(side="right", padx=8)
-        ctk.CTkLabel(head, text="(عرض فقط — لا يؤثر على الخزينة)",
+        HelpLabel(head, text="(عرض فقط — لا يؤثر على الخزينة)",
                      font=(UI_FONT, 11), text_color="#8b8f95").pack(side="right", padx=6)
 
         ctk.CTkButton(head, text="⚙️ نسب الاسترجاع", font=(UI_FONT, 13, "bold"),
@@ -25515,7 +25527,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                       fg_color="#555555", hover_color="#333333", width=110, height=34,
                       command=self.refresh_sets_profit_tab).pack(side="left", padx=5)
 
-        self.lbl_sets_profit_hint = ctk.CTkLabel(
+        self.lbl_sets_profit_hint = HelpLabel(
             tab, text="اضغط على رأس عمود (المسترجع) لضبط النسب  •  اضغط على أي صف لعرض تفاصيل أطقمه",
             font=(UI_FONT, 11), text_color="#8b8f95")
         self.lbl_sets_profit_hint.pack(pady=(0, 6))
@@ -25694,9 +25706,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
     def get_sales_ops_khayas_total(self, month=None):
         """إجمالي عمود (خياس) في صف الإجمالي بشاشة المبيعات/الصادر ← قسم العمليات.
 
-        يُبنى من **نفس** دالة تجميع الفواتير التي يستخدمها ذلك الجدول
-        (get_sale_invoice_groups)، فيكون الرقم مطابقاً لما يراه المستخدم هناك
-        حرفياً — لا حساباً موازياً قد ينحرف عنه.
+        يُبنى من **نفس** دالة تجميع الفواتير التي يستخدمها ذلك الجدول (get_sale_invoice_groups): ما رُحِّل من فواتير
+        المبيعات وحدها (وعمود «خياس بوليش 2» هناك يعرض معه ما رُحِّل لطقومها من القالب — 2.16).
         """
         if month is None:
             month = self.current_display_month
@@ -26130,7 +26141,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 lbl.configure(text="اختر نوعاً لعرض حركته")
                 return
             lbl.configure(text=f"حركة «{kind}» في الفترة ({month})"
-                          + ("\nمعلوماتي: ليس ذهباً ولا يمسّ رصيد الخزينة" if kind == self.PARTS else ""))
+                          )
             for inv, sign, w, note in sorted(data[kind]["moves"],
                                              key=lambda x: (str(x[0].get("التاريخ", "")), x[0].get("رقم الفاتورة", 0) or 0)):
                 moves.insert("", "end", values=(str(inv.get("التاريخ", ""))[:10], inv.get("الاسم", ""),
@@ -26157,7 +26168,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         ctk.CTkLabel(win, text="💰 تفصيل الرصيد الحالي", font=(UI_FONT, 18, "bold"),
                      text_color="#2ecc71").pack(pady=(16, 4))
-        ctk.CTkLabel(win, text="إجمالي الذهب الذي نملكه الآن، أينما كان",
+        HelpLabel(win, text="إجمالي الذهب الذي نملكه الآن، أينما كان",
                      font=(UI_FONT, 11), text_color="#8b8f95").pack(pady=(0, 10))
 
         body = ctk.CTkScrollableFrame(win, fg_color="transparent")
@@ -26177,7 +26188,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         ctk.CTkLabel(win, text=f"الإجمالي: {total:.2f} جم", font=(UI_FONT, 17, "bold"),
                      text_color="#2ecc71").pack(pady=(0, 2))
-        ctk.CTkLabel(
+        HelpLabel(
             win,
             text="ملاحظة: الخياس المُقفل لا يظهر هنا لأنه رُحّل لحساب الخسائر\nوأصبح فاقداً فعلياً لا ذهباً نملكه.",
             font=(UI_FONT, 10), text_color="#8b8f95", justify="center").pack(pady=(0, 10))
@@ -26294,7 +26305,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         ctk.CTkLabel(win, text=f"↩️ التراجع عن إقفال ({display})",
                      font=(UI_FONT, 18, "bold"), text_color="#e67e22").pack(pady=(16, 2))
-        ctk.CTkLabel(win, text=f"اختر الإقفال المراد التراجع عنه — يعود الفاقد للصندوق ويخرج من «{loss_account}»",
+        HelpLabel(win, text=f"اختر الإقفال المراد التراجع عنه — يعود الفاقد للصندوق ويخرج من «{loss_account}»",
                      font=(UI_FONT, 11), text_color="#8b8f95").pack(pady=(0, 10))
 
         # الأزرار تُرصف أولاً من الأسفل: لو رُصف الجدول أولاً بـ expand=True
@@ -27266,7 +27277,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             edit_win.grab_set()
             edit_win.focus_force()
             
-            ctk.CTkLabel(edit_win, text="قم بتعديل الأرقام في أي عمود وسيتحدث النظام بالكامل", font=(UI_FONT, 18, "bold"), text_color="#d4af37").pack(pady=10)
+            HelpLabel(edit_win, text="قم بتعديل الأرقام في أي عمود وسيتحدث النظام بالكامل", font=(UI_FONT, 18, "bold"), text_color="#d4af37").pack(pady=10)
             
             fields_frame = ctk.CTkFrame(edit_win)
             fields_frame.pack(fill="both", expand=True, padx=20, pady=10)
@@ -28336,7 +28347,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.lbl_account_statement_balance = ctk.CTkLabel(balance_bar, text="", font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"), text_color="#f1c40f")
         self.lbl_account_statement_balance.pack(pady=10)
 
-        ctk.CTkLabel(tab, text="اضغط مرتين على أي سطر لمعاينة فاتورته (إن وُجدت)، أو حدّده واضغط تعديل", font=(UI_FONT, 11), text_color="#aaaaaa").pack(pady=(0, 4))
+        HelpLabel(tab, text="اضغط مرتين على أي سطر لمعاينة فاتورته (إن وُجدت)، أو حدّده واضغط تعديل", font=(UI_FONT, 11), text_color="#aaaaaa").pack(pady=(0, 4))
 
         btns_row = ctk.CTkFrame(tab, fg_color="transparent")
         btns_row.pack(pady=(0, 12))
@@ -28589,9 +28600,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
     def build_monthly_report_tab(self):
         tab = self.tabview.tab("التقرير الشهري")
 
-        lbl_desc = ctk.CTkLabel(tab, text="📊 التقرير الشهري لرصيد الخزينة (نهاية الفترة = بداية الفترة − المبيعات/الصادر − الخياس + الوارد ± قيود الخزينة)", font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"), text_color="#1f77b4")
+        lbl_desc = ctk.CTkLabel(tab, text="📊 التقرير الشهري لرصيد الخزينة", font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"), text_color="#1f77b4")
         lbl_desc.pack(pady=(15, 2))
-        ctk.CTkLabel(tab, text="كل فترة تبدأ برصيد نهاية الفترة التي قبلها تلقائياً، والأرقام لا تتغيّر بتغيير الفترة المعروضة — ورصيد نهاية الفترة المعروضة = شريط رصيد الخزينة",
+        HelpLabel(tab, text="كل فترة تبدأ برصيد نهاية الفترة التي قبلها تلقائياً، والأرقام لا تتغيّر بتغيير الفترة المعروضة — ورصيد نهاية الفترة المعروضة = شريط رصيد الخزينة",
                      font=(UI_FONT, 12), text_color="#aaaaaa").pack(pady=(0, 10))
 
         t_frame = ttk.Frame(tab)
@@ -28979,7 +28990,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         in_table_frame.pack(fill="both", expand=True, padx=15, pady=(2, 4))
         self.tree_in.bind("<Double-1>", lambda e: self.edit_inout_record(self.tree_in))
 
-        ctk.CTkLabel(main_frame, text="اضغط مرتين على أي سطر لتعديله، أو حدّده واضغط معاينة", font=(UI_FONT, 11), text_color="#aaaaaa").pack(pady=(0, 4))
+        HelpLabel(main_frame, text="اضغط مرتين على أي سطر لتعديله، أو حدّده واضغط معاينة", font=(UI_FONT, 11), text_color="#aaaaaa").pack(pady=(0, 4))
         btn_preview_in_row = ctk.CTkButton(main_frame, text="👁️ معاينة السطر المحدد", font=(UI_FONT, 13, "bold"), fg_color="#1f77b4", hover_color="#144d75", height=36, command=self.preview_selected_inout_row)
         btn_preview_in_row.pack(pady=(0, 6))
 
@@ -29506,7 +29517,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.sale_set_number.bind("<FocusOut>", self.autofill_assembler_khayas, add="+")
         # مصدر خياس المركب تحت الخانات: العامل والصف والفترة التي جاء منها، أو أن
         # الرقم غير موجود في المركبين — فيُرى سبب أي قيمة بعينه (يختفي حين يفرغ)
-        self.lbl_assembler_source = ctk.CTkLabel(fields_row, text="", font=(UI_FONT, 12),
+        self.lbl_assembler_source = HelpLabel(fields_row, text="", font=(UI_FONT, 12),
                                                  text_color=(UI["muted"], "#9AA4B2"), anchor="e")
         self.lbl_assembler_source.grid(row=2, column=0, columnspan=n_cols, padx=6, pady=(4, 0), sticky="e")
         self.lbl_assembler_source.grid_remove()
@@ -29616,10 +29627,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         # ====== شريط أدوات الجدول ======
         pending_top = ctk.CTkFrame(tab, fg_color="transparent")
         pending_top.pack(fill="x", padx=18, pady=(2, 2))
-        ctk.CTkLabel(pending_top, text="📝 سطور الفاتورة الحالية (لم تُرحَّل بعد)",
+        ctk.CTkLabel(pending_top, text="📝 سطور الفاتورة الحالية",
                      font=ctk.CTkFont(family=UI_FONT, size=14, weight="bold"),
                      text_color=UI_TITLE).pack(side="right")
-        ctk.CTkLabel(pending_top, text="✏️ تعديل كل خانات الصف   ·   🗑️ حذفه — من العمود الأول (أو نقرتان على الصف)",
+        HelpLabel(pending_top, text="✏️ تعديل كل خانات الصف   ·   🗑️ حذفه — من العمود الأول (أو نقرتان على الصف)",
                      font=(UI_FONT, 12), text_color=(UI["muted"], "#9AA3AF")).pack(side="right", padx=14)
         self.btn_sales_sort = ctk.CTkButton(
             pending_top, text="⬇️ تنازلي", font=(UI_FONT, 13, "bold"),
@@ -29676,13 +29687,13 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.restore_sales_draft()
 
     def attach_before_after_hint(self, entry, host, compute, triggers=(), keys=("قبل", "بعد")):
-        """نافذة صغيرة تحت خانة ما دامت الخانة نشطة: خانات keys («قبل» و«بعد»، وقد تُضاف «خياس»)،
-        وسطر تنبيه عند الحاجة. compute() ← قيمة لكل خانة بترتيب keys (رقم أو None حيث لا قيمة)
+        """نافذة صغيرة تحت خانة ما دامت الخانة نشطة: خانات keys («قبل» و«بعد»، وقد تُضاف «خياس») بأرقامها وحدها
+        (2.16: بلا سطر شرح). compute() ← قيمة لكل خانة بترتيب keys (رقم أو None حيث لا قيمة)
         ثم نص التنبيه أو "". تتحدّث مع كل حرف في الخانة وفي triggers، وتختفي بمغادرة الخانة."""
         box = ctk.CTkFrame(host, corner_radius=10, fg_color=(UI["surface"], "#1D232B"),
                            border_width=1, border_color=(UI["primary"], "#9CC0F5"))
         row = ctk.CTkFrame(box, fg_color="transparent")
-        row.pack(padx=2, pady=(2, 0))
+        row.pack(padx=3, pady=3)
         cells = {}
         for key in keys:
             cell = ctk.CTkFrame(row, corner_radius=8, fg_color=(UI["surface_alt"], "#232A33"))
@@ -29691,8 +29702,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                          text_color=(UI["muted"], "#9AA4B2")).pack(padx=10, pady=(3, 0))
             cells[key] = ctk.CTkLabel(cell, text="0.00", font=(UI_FONT, 15, "bold"), text_color=UI_TITLE)
             cells[key].pack(padx=10, pady=(0, 3))
-        warn = ctk.CTkLabel(box, text="", font=(UI_FONT, 11, "bold"), text_color=(UI["danger"], "#F08A8F"),
-                            wraplength=250, justify="center")
+        warn = HelpLabel(box, text="", font=(UI_FONT, 11, "bold"))      # (2.16) بلا نصوصٍ أسفل الخانات
         shown = {"on": False}
 
         def update(_e=None):
@@ -29705,20 +29715,19 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 return
             for key, value in zip(keys, values):
                 cells[key].configure(text="-" if value is None else f"{value:.2f}")
-            if note:
-                warn.configure(text=note)
-                warn.pack(padx=6, pady=(0, 5))
-            else:
-                warn.pack_forget()
+            warn.configure(text=note)
+            try:
+                if all(v is None for v in values):       # لا رقم يُعرض ← لا نافذة
+                    box.place_forget()
+                else:
+                    box.place(in_=entry, relx=0.5, rely=1.0, y=4, anchor="n")
+                    box.lift()
+            except tk.TclError:
+                pass
 
         def show(_e=None):
             shown["on"] = True
             update()
-            try:
-                box.place(in_=entry, relx=0.5, rely=1.0, y=4, anchor="n")
-                box.lift()
-            except tk.TclError:
-                pass
 
         def hide(_e=None):
             shown["on"] = False
@@ -29853,10 +29862,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
     # خانات سطر البيع المخفية لكل نوع عملية (1.93) — بمفاتيح السطر نفسه (SALE_EDIT_FIELDS):
     #   ذهب   : كل الخانات ما عدا الماس (الماس ضمن عملية الماس)
     #   الماس (2.01): خانات الذهب كلها والماس والبيان — إلا «الأحجار بعد الخصم» (لا خصم في الماس: SALE_KIND_DERIVED)
+    #   و(2.16) إلا «الفصوص»: لا فصوص في عملية الماس (فاتورةٌ أقدم فيها قيمة تبقى تعرضها وتحفظها)
     # الخانة المخفية لا تُقرأ عند «إضافة» (صفر)، ولا يُتنقّل إليها، وعمودها خارج جدول السطور ما لم يحمل قيمة
     SALE_KIND_HIDDEN_KEYS = {
         SALE_KIND_GOLD: ("الماس",),
-        SALE_KIND_DIAMOND: ("أحجار بعد الخصم",),
+        SALE_KIND_DIAMOND: ("فصوص", "أحجار بعد الخصم"),
     }
     # (2.01) ما يُحسب ولا يُكتب في نوع العملية: في الماس «الأحجار بعد الخصم» = «الأحجار» نفسها (لا خصم) — فالمقيد والصافي
     # والترحيل والفاتورة والتذاكر بالأحجار كاملة. خانتها وعمودها لا يظهران أبداً في الماس (ولو حملت قيمة)
@@ -29879,6 +29889,37 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         """مفاتيح خانات السطر المخفية في نوع العملية kind (الحالي افتراضياً)"""
         return set(self.SALE_KIND_HIDDEN_KEYS.get(kind or self.current_sale_kind(), ()))
 
+    # (2.16) نوع السطر نفسه في فاتورةٍ تُعدَّل: لكل سطرٍ يُضاف ذهبٌ أو ماس — والفاتورة تبقى واحدة بنوعها وترقيمها
+    SALE_ROW_KIND = "_kind"
+    # قيمة «خياس بوليش 2» كما عُرضت للتعديل لطقمٍ بوليشه 2 مُرحَّل من قالبه — فيُعرف هل غيّرها المستخدم
+    SALE_ROW_P2 = "_p2"
+
+    def sale_row_kind(self, row, invoice_kind=None):
+        """نوع سطر البيع: المختار له عند إضافته، وإلا من قيمه — أحجارٌ بخصم ← ذهب (الماس بلا خصم)، وماسٌ ← الماس، وإلا
+        نوع الفاتورة. فاتورةٌ أقدم فيها ماسٌ وأحجارٌ بخصم تبقى بخصمها كما سُجّلت"""
+        chosen = row.get(self.SALE_ROW_KIND)
+        if chosen in self.SALE_KINDS:
+            return chosen
+        raw, disc = self.safe_float(row.get("أحجار")), self.safe_float(row.get("أحجار بعد الخصم"))
+        if raw > 0 and abs(raw - disc) > 0.005:
+            return self.SALE_KIND_GOLD
+        if self.safe_float(row.get("الماس")) > 0:
+            return self.SALE_KIND_DIAMOND
+        return invoice_kind if invoice_kind in self.SALE_KINDS else self.SALE_KIND_GOLD
+
+    def sale_rows_for_edit(self, recs, kind):
+        """سطور فاتورةٍ مرحّلة كما تُعرض للتعديل (نافذة الجهاز والرابط): كما سُجّلت، ومع كل سطرٍ نوعُه — وطقمٌ خياس بوليش 2
+        له مُرحَّل من «قالب رقم التشغيل» تظهر قيمته في خانته (كانت الخانة فارغة وما يُكتب فيها يُهمل بصمت)"""
+        rows = self.sale_records_to_rows(recs)
+        for r in rows:
+            r[self.SALE_ROW_KIND] = self.sale_row_kind(r, kind)
+            p2 = self.sb_polish2_khayas(r.get("set_number"))
+            if p2 is not None:
+                if not r["خياس"] and not self.sb_p2_incomplete(r.get("set_number")):
+                    r["خياس"] = p2
+                r[self.SALE_ROW_P2] = r["خياس"]
+        return rows
+
     @staticmethod
     def sale_value_present(key, value):
         """هل في خانة السطر قيمة؟ النص (رقم التشغيل/البيان) غير فارغ، والرقم غير صفري"""
@@ -29900,6 +29941,13 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             if names:
                 out.append((row.get("row_number") or i + 1, names))
         return out
+
+    def sale_columns_for(self, rows, invoice_kind):
+        """مفاتيح الخانات التي لا يلزم عرضها لهذه السطور: مخفيةٌ في نوع كل سطرٍ منها، ولا قيمة لها في أيٍّ منها"""
+        kinds = {self.sale_row_kind(r, invoice_kind) for r in rows} or {invoice_kind}
+        hidden = set.intersection(*(self.sale_hidden_keys(k) for k in kinds))
+        return {k for k in hidden if k in self.SALE_KIND_DERIVED.get(self.SALE_KIND_DIAMOND, {})
+                or not any(self.sale_value_present(k, r.get(k)) for r in rows)}
 
     def sale_field_hidden(self, widget):
         """خانة من خانات سطر البيع مخفية في نوع العملية الحالي (يتخطاها Enter والأسهم)"""
@@ -30052,6 +30100,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             g = groups.setdefault(key, {
                 "manual_no": key[0], "date": dt, "name": key[2], "ids": [], "sets": set(),
                 "ذهب": 0.0, "فصوص": 0.0, "أحجار": 0.0, "أحجار بعد الخصم": 0.0, "الماس": 0.0, "خياس": 0.0,
+                "خياس البوليش": 0.0, "خياس المركب": 0.0, "p2_own": set(),
                 "البيان": "", "first_id": inv.get("رقم الفاتورة", 0),
                 # النوع كما حُفظ (جزء من المفتاح)، وأنواع الحركات لاستنتاج نوع الفاتورة الأقدم
                 "kind_raw": key[3], "types": set()})
@@ -30074,22 +30123,31 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             elif t == "مبيعات الماس":
                 g["الماس"] = round(g["الماس"] + w, 2)
             elif t == "خياس طقوم":
-                if (inv.get("trees_count", 0.0) or 0.0) in (KHAYAS_MARK_NET, KHAYAS_MARK_ASSEMBLER,
-                                                            KHAYAS_MARK_POLISH):
-                    continue      # سطور معلوماتية لا تُضاف لإجمالي خياس الصندوق
+                mark = inv.get("trees_count", 0.0) or 0.0
+                if mark in (KHAYAS_MARK_NET, KHAYAS_MARK_ASSEMBLER, KHAYAS_MARK_POLISH):
+                    # سطور معلوماتية لا تُضاف لإجمالي خياس الصندوق («خياس») — وتُعرض في أعمدتها (2.16)
+                    for m, k in ((KHAYAS_MARK_POLISH, "خياس البوليش"), (KHAYAS_MARK_ASSEMBLER, "خياس المركب")):
+                        if mark == m:
+                            g[k] = round(g[k] + w, 2)
+                    continue
                 g["خياس"] = round(g["خياس"] + w, 2)
+                g["p2_own"].add(inv.get("set_number"))
 
         result = list(groups.values())
         for g in result:
             g["kind"] = self.sale_kind_inferred(g["kind_raw"], g["types"])
             g["key"] = (g["manual_no"], g["date"], g["name"], g["kind_raw"])
+            # (2.16) «خياس بوليش 2» كما في الفاتورة المطبوعة: ما رُحِّل منها، وما رُحِّل لطقومها من «قالب رقم التشغيل»
+            # («خياس» وحدها ما رُحِّل من المبيعات — يقرؤها صندوق بوليش 2)
+            tpl = [self.sb_polish2_khayas(s) for s in g["sets"] if s not in g["p2_own"]]
+            g["خياس بوليش 2"] = round(g["خياس"] + sum(w for w in tpl if w is not None), 2) + 0.0
         result.sort(key=lambda g: (g["date"], g["first_id"]))
         return result
 
     def build_sales_ops_ui(self, parent):
         head = ctk.CTkFrame(parent, fg_color="transparent")
         head.pack(fill="x", padx=20, pady=(12, 4))
-        ctk.CTkLabel(head, text="📚 الفواتير المرحّلة (كل فاتورة في صف)", font=ctk.CTkFont(family=UI_FONT, size=18, weight="bold"), text_color="#d4af37").pack(side="right", padx=10)
+        ctk.CTkLabel(head, text="📚 الفواتير المرحّلة", font=ctk.CTkFont(family=UI_FONT, size=18, weight="bold"), text_color="#d4af37").pack(side="right", padx=10)
 
         ctk.CTkButton(head, text="🖨️ معاينة وطباعة", font=(UI_FONT, 14, "bold"), width=155, height=34,
                       fg_color="#1f77b4", hover_color="#144d75", command=self.preview_selected_sale_invoice).pack(side="left", padx=5)
@@ -30131,7 +30189,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         HoverTip(chk, "عند الترحيل والطباعة تكون صفحة التذاكر (تذكرة لكل رقم تشغيل) أول الملف، قبل الفاتورة وسندات التشغيل")
         ctk.CTkLabel(trow, text="الباركود الخطي:", font=(UI_FONT, 12, "bold")).pack(side="right", padx=(16, 4))
         modes = {label: key for key, label in self.SALE_BARCODE_MODES.items()}
-        example = ctk.CTkLabel(trow, text="", font=(UI_FONT, 12), text_color=UI["muted"])
+        example = HelpLabel(trow, text="", font=(UI_FONT, 12), text_color=UI["muted"])
 
         def show_example(key):
             sample = self.sale_ticket_barcode("88001", 40.25, key).replace(chr(9), " ⇥ ")
@@ -30158,7 +30216,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.lbl_sales_ops_totals = ctk.CTkLabel(parent, text="", font=(UI_FONT, 15, "bold"), text_color="#d4af37")
         self.lbl_sales_ops_totals.pack(fill="x", padx=20, pady=(0, 6))
 
-        ctk.CTkLabel(parent, text="اضغط مرتين على أي فاتورة لفتح نافذة تعديلها بكل سطورها",
+        HelpLabel(parent, text="اضغط مرتين على أي فاتورة لفتح نافذة تعديلها بكل سطورها",
                      font=(UI_FONT, 11), text_color="#aaaaaa").pack(pady=(0, 8))
 
     def switch_sales_ops_kind(self, kind):
@@ -30174,9 +30232,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             kind = self.sales_ops_kind = self.SALE_KIND_GOLD
 
         # البيان بعد الاسم (بيان الفاتورة كما سُجّل في شاشة المبيعات) — وفي الماس «الأحجار» كاملة بلا خصم (2.01)
+        # و(2.16) الخياسات الثلاثة كلٌّ في عموده: كان تعديل خياس البوليش أو المركب في الفاتورة لا يظهر هنا
         stones_col = "الأحجار" if "أحجار بعد الخصم" in self.sale_kind_derived(kind) else "الأحجار بعد الخصم"
-        cols = ("رقم الفاتورة", "التاريخ", "الاسم", "البيان", "الذهب", "الفصوص", stones_col,
-                "الماس", "خياس", "عدد الأسطر")
+        num_cols = [("الذهب", "ذهب"), ("الفصوص", "فصوص"), (stones_col, "أحجار بعد الخصم"), ("الماس", "الماس"),
+                    ("خياس بوليش 2", "خياس بوليش 2"), ("خياس البوليش", "خياس البوليش"), ("خياس المركب", "خياس المركب")]
+        cols = ("رقم الفاتورة", "التاريخ", "الاسم", "البيان") + tuple(c for c, _k in num_cols) + ("عدد الأسطر",)
         self.sales_ops_tree, _t, reused = self.reuse_or_create_tree(self.sales_ops_table_frame, cols, height=13)
         tree = self.sales_ops_tree
         tree.tag_configure("total_tag", foreground="#d4af37", font=(UI_FONT, 13, "bold"))
@@ -30184,7 +30244,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             tree.bind("<Double-1>", lambda e: self.edit_selected_sale_invoice())
 
         self.sales_ops_map = {}
-        tot = {k: 0.0 for k in ("ذهب", "فصوص", "أحجار بعد الخصم", "الماس", "خياس")}
+        tot = {k: 0.0 for _c, k in num_cols}
         all_groups = self.get_sale_invoice_groups(self.current_display_month)
         # كل شريط بفواتير نوعه وحده، وعدد فواتير كل نوع على زرّه
         groups = [g for g in all_groups if g["kind"] == kind]
@@ -30202,20 +30262,20 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 tot[k] = round(tot[k] + g[k], 2)
             item = tree.insert("", "end", values=(
                 g["manual_no"] or g["first_id"], g["date"], g["name"], g.get("البيان", "") or "-",
-                f"{g['ذهب']:.2f}" if g["ذهب"] else "-",
-                f"{g['فصوص']:.2f}" if g["فصوص"] else "-",
-                f"{g['أحجار بعد الخصم']:.2f}" if g["أحجار بعد الخصم"] else "-",
-                f"{g['الماس']:.2f}" if g["الماس"] else "-",
-                f"{g['خياس']:.2f}" if g["خياس"] else "-",
-                len(g["sets"]) or 1,
-            ))
+                *(f"{g[k]:.2f}" if g[k] else "-" for _c, k in num_cols), len(g["sets"]) or 1))
             self.sales_ops_map[item] = g["key"]
 
         if groups:
             tree.insert("", "end", values=(
-                f"إجمالي مبيعات {kind}", "-", "-", "-", f"{tot['ذهب']:.2f}", f"{tot['فصوص']:.2f}",
-                f"{tot['أحجار بعد الخصم']:.2f}", f"{tot['الماس']:.2f}", f"{tot['خياس']:.2f}", len(groups)
+                f"إجمالي مبيعات {kind}", "-", "-", "-", *(f"{tot[k]:.2f}" for _c, k in num_cols), len(groups)
             ), tags=("total_tag",))
+        # عمودٌ مخفي في هذا النوع لا يظهر ما لم تحمل فاتورةٌ قيمةً له (الفصوص في الماس — 2.16)
+        try:
+            hidden = self.sale_hidden_keys(kind) - {"أحجار بعد الخصم"}
+            tree.configure(displaycolumns=[c for c in cols if not any(
+                c == col and k in hidden and not tot[k] for col, k in num_cols)])
+        except Exception:
+            pass
 
         # الأعمدة بعرض الجدول تماماً على أي شاشة (لا تجاوز ولا فراغ)
         self.apply_column_labels(tree, "sales_ops")
@@ -30226,8 +30286,18 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             self.lbl_sales_ops_totals.configure(
                 text=(f"إجماليات مبيعات {kind} للفترة ({self.current_display_month}) — {len(groups)} فاتورة — "
                       f"الذهب: {tot['ذهب']:.2f}  |  "
-                      f"الفصوص: {tot['فصوص']:.2f}  |  {stones_col}: {tot['أحجار بعد الخصم']:.2f}  |  "
-                      f"الماس: {tot['الماس']:.2f}  |  الخياس: {tot['خياس']:.2f} جم"))
+                      + (f"الفصوص: {tot['فصوص']:.2f}  |  " if tot["فصوص"] or "فصوص" not in self.sale_hidden_keys(kind) else "")
+                      + f"{stones_col}: {tot['أحجار بعد الخصم']:.2f}  |  الماس: {tot['الماس']:.2f}  |  "
+                      f"خياس بوليش 2: {tot['خياس بوليش 2']:.2f} جم"))
+
+    def select_sale_invoice(self, key):
+        """يحدّد الفاتورة في «المبيعات الصادرة» — فيُرى صفّها بقيمه الجديدة بعد تعديلها"""
+        tree = getattr(self, "sales_ops_tree", None)
+        item = next((i for i, k in self.sales_ops_map.items() if k == key), None) if tree is not None else None
+        if item is not None:
+            tree.selection_set(item)
+            tree.see(item)
+        return item
 
     def get_selected_sale_invoice_key(self, action="تعديل"):
         if not (hasattr(self, 'sales_ops_tree') and self.sales_ops_tree):
@@ -30347,8 +30417,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             if self.save_invoice_to_db(record["رقم الفاتورة"], record) is False:
                 failed.append(record)         # (2.14.0) الفاتورة كلها أو لا شيء: من استدعى يُلغي ما حُفظ منها
         for row in rows:
-            # (2.01) ما يُحسب في نوع الفاتورة (الماس: الأحجار بعد الخصم = الأحجار) — من أي طريقٍ جاء السطر
-            row = self.sale_row_kind_apply(dict(row), kind)
+            # (2.01) ما يُحسب في نوع الفاتورة (الماس: الأحجار بعد الخصم = الأحجار) — من أي طريقٍ جاء السطر، و(2.16)
+            # بنوع السطر نفسه إن كان له نوع (سطر ذهبٍ بخصمه في فاتورة ماس، أو ماسٍ في فاتورة ذهب)
+            row_kind = row.get(self.SALE_ROW_KIND) if row.get(self.SALE_ROW_KIND) in self.SALE_KINDS else kind
+            row = self.sale_row_kind_apply(dict(row), row_kind)
             # بيان الطقم المكتوب في سطره (يدوياً عند «إضافة سطر») — وإلا بيان الفاتورة
             row_note = str(row.get("البيان") or "").strip() or note
             gold_v = row.get("ذهب", 0.0)
@@ -30380,7 +30452,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 (diamond_v, "مبيعات الماس", "مبيعات", 0.0, 0.0),
             ]
             for val, op_type, bayan, marker, raw_ref in line_items:
-                if val > 0:
+                if val > 0 or raw_ref > 0:         # (2.16) أحجارٌ بنسبة 0% تُسجَّل بوزنها الخام (كانت تختفي من الفاتورة)
                     self.invoice_counter += 1
                     inv_data = {
                         "رقم الفاتورة": self.invoice_counter, "التاريخ": full_dt, "الاسم": name, "النوع": op_type,
@@ -30443,7 +30515,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
             committed_groups.append((set_num, full_dt, name))
             try:
-                self.sb_sync_from_sale(row, name, full_dt, kind, period=period)   # قالب رقم التشغيل بقيم البيع نفسها
+                self.sb_sync_from_sale(row, name, full_dt, row_kind, period=period)   # قالب رقم التشغيل بقيم البيع نفسها
             except Exception as e:
                 log_cloud_error("تعذّر تحديث قالب رقم التشغيل من فاتورة البيع", e)
         return None if failed else committed_groups
@@ -30511,9 +30583,12 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if key:
             self.open_sale_invoice_editor(key)
 
-    def open_sale_invoice_editor(self, key):
+    def open_sale_invoice_editor(self, key, on_saved=None):
         """نافذة تعديل فاتورة مبيعات مرحّلة: نفس خانات العمليات + جدول سطورها مع تعديل/حذف/إضافة سطر،
-        وعند الحفظ تُعاد كتابة حركات الفاتورة بالكامل فتتحدث الخزينة وكل الحسابات محاسبياً."""
+        وعند الحفظ تُعاد كتابة حركات الفاتورة بالكامل فتتحدث الخزينة وكل الحسابات محاسبياً.
+        (2.16) ما سُجّل في الفاتورة يُعرض كما هو ولا تستبدله النافذة بقيمة قسمٍ آخر (كان خياس البوليش والمركب يعودان لقيمة
+        التتبع عند كل فتح فيضيع التعديل)، ولكل سطرٍ يُضاف نوعه (ذهب/الماس) بخانات «إصدار مبيعات» نفسها وتنقّلها.
+        on_saved: يُستدعى بعد الحفظ (نافذةٌ فُتحت منها تتحدّث)"""
         if not self.check_edit_permission():
             return
         recs = self.get_sale_invoice_records(key)
@@ -30525,7 +30600,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         old_kind = self.sale_kind_inferred(next((r.get("sale_kind") for r in recs if r.get("sale_kind")), ""),
                                            {r.get("النوع") for r in recs})
         # الفاتورة تبقى في فترتها الأصلية بعد الحفظ (rewrite_sale_invoice تأخذها من حركاتها)، حتى لو فُتحت من البحث
-        edit_rows = self.sale_records_to_rows(recs)
+        edit_rows = self.sale_rows_for_edit(recs, old_kind)
         # بيان الفاتورة = البيان الذي تشترك فيه أكثر سطورها؛ وسطرٌ كُتب له بيان خاص (عند «إضافة سطر»)
         # يبقى ببيانه — كان الحفظ يستبدل بيانات السطور كلها ببيان الفاتورة
         old_note = self.sale_invoice_note_split(edit_rows)
@@ -30534,7 +30609,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         win = ctk.CTkToplevel(self)
         win.title("تعديل فاتورة مبيعات مرحّلة")
         # بحجمها المريح ما دام يسع الشاشة، وإلا بحجم الشاشة (اللابتوب الصغير)
-        self.fit_dialog_to_screen(win, 1180, 720)
+        self.fit_dialog_to_screen(win, 1330, 740)
         win.transient(self)
         win.grab_set()
         win.focus_force()
@@ -30544,26 +30619,44 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         # نوع العملية في صفّه تحت العنوان، فيبقى لرأس الفاتورة (والبيان) عرضه كاملاً
         kind_row = ctk.CTkFrame(win, fg_color="transparent")
         kind_row.pack(fill="x", padx=18, pady=(0, 0))
-        ctk.CTkLabel(kind_row, text="نوع العملية:", font=(UI_FONT, 14, "bold"), text_color="#1f77b4").pack(side="right", padx=(10, 4))
+        ctk.CTkLabel(kind_row, text="نوع الفاتورة:", font=(UI_FONT, 14, "bold"), text_color="#1f77b4").pack(side="right", padx=(10, 4))
         kind_box = ctk.CTkFrame(kind_row, fg_color="transparent")
         kind_box.pack(side="right", padx=4)
 
         head = ctk.CTkFrame(win)
         head.pack(fill="x", padx=18, pady=6)
 
-        kind_state = {"kind": old_kind}
-        kind_buttons = {}
+        # kind نوع الفاتورة (شريطها وترقيمها)، و row نوع السطر الذي في الخانات (2.16: لكل سطرٍ نوعه)
+        kind_state = {"kind": old_kind, "row": old_kind}
+        kind_buttons, row_kind_buttons = {}, {}
+        disc_before = {}                          # خصم أحجار السطر قبل تحويله إلى الماس — يعود بالعودة إلى الذهب
 
         def pick_kind(k):
+            """نوع الفاتورة: سطورها من النوع السابق تتحوّل معه — إلا سطراً فيه قيمةٌ لا تظهر في النوع الجديد فيبقى بنوعه"""
+            before = kind_state["kind"]
             kind_state["kind"] = k
             self.style_segment_buttons(kind_buttons, k)
-            if kind_state.get("layout"):
-                kind_state["layout"]()           # (2.01) خانات النوع وأعمدته (الماس بلا «الأحجار بعد الخصم»)
+            if k != before:
+                for i, r in enumerate(edit_rows):
+                    if self.sale_row_kind(r, before) != before or self.sale_rows_hidden_values([r], k):
+                        continue
+                    r[self.SALE_ROW_KIND] = k
+                    if i == selected_idx["i"]:
+                        kind_state["pick_row"](k)        # السطر المحمّل في الخانات يتحوّل مع سطره
+                    if k == self.SALE_KIND_DIAMOND:
+                        disc_before[id(r)] = (r.get("أحجار"), r.get("أحجار بعد الخصم"))
+                        self.sale_row_kind_apply(r, k)
+                    elif disc_before.get(id(r), (None,))[0] == r.get("أحجار"):
+                        r["أحجار بعد الخصم"] = disc_before.pop(id(r))[1]
+            if kind_state.get("pick_row") and selected_idx["i"] is None:
+                kind_state["pick_row"](k)            # السطر الجديد بنوع الفاتورة (ويُختار غيره من زرّي نوع السطر)
+            elif kind_state.get("refresh_rows"):
+                kind_state["refresh_rows"]()
         for k, text in ((self.SALE_KIND_GOLD, "🟡 ذهب"), (self.SALE_KIND_DIAMOND, "💎 الماس")):
             kind_buttons[k] = ctk.CTkButton(kind_box, text=text, font=(UI_FONT, 13, "bold"), width=78, height=32,
                                             command=lambda k=k: pick_kind(k))
             kind_buttons[k].pack(side="right", padx=1)
-        pick_kind(old_kind)
+        self.style_segment_buttons(kind_buttons, old_kind)
 
         ctk.CTkLabel(head, text="رقم الفاتورة:", font=(UI_FONT, 14, "bold"), text_color="#1f77b4").pack(side="right", padx=(10, 4), pady=10)
         ent_manual = ctk.CTkEntry(head, justify="center", width=110, height=34)
@@ -30586,6 +30679,17 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if old_note:
             ent_note.insert(0, old_note)
         ent_note.pack(side="right", padx=(4, 10), pady=10, fill="x", expand=True)
+
+        # (2.16) نوع السطر — كزرّي «نوع العملية» في إصدار المبيعات: لكل سطرٍ يُضاف للفاتورة ذهبٌ أو ماس، وخاناته بنوعه
+        row_bar = ctk.CTkFrame(win, fg_color="transparent")
+        row_bar.pack(fill="x", padx=18, pady=(4, 0))
+        lbl_row_mode = ctk.CTkLabel(row_bar, text="➕ سطر جديد — نوعه:", font=(UI_FONT, 14, "bold"), text_color=UI_TITLE)
+        lbl_row_mode.pack(side="right", padx=(6, 6))
+        for k, text in ((self.SALE_KIND_GOLD, "🟡 ذهب"), (self.SALE_KIND_DIAMOND, "💎 الماس")):
+            row_kind_buttons[k] = ctk.CTkButton(row_bar, text=text, font=(UI_FONT, 13, "bold"), width=92, height=30,
+                                                command=lambda k=k: pick_row_kind(k, focus=True))
+            row_kind_buttons[k].pack(side="right", padx=2)
+        win.row_kind_buttons = row_kind_buttons           # للاختبار
 
         # خانات السطر بترتيب خانات شاشة المبيعات نفسه (الماس بعد الأحجار)، في شبكة
         # أعمدة متساوية تتمدّد وتنكمش مع عرض النافذة فلا تُقصّ على الشاشة الصغيرة
@@ -30616,14 +30720,24 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.lock_entry_typing(entries["أحجار بعد الخصم"])
         win.pct_picker = pct_pick                         # للاختبار
 
+        hidden_widgets = set()
+
         def layout_fields():
-            """(2.01) خانات نوع الفاتورة من اليمين بلا فراغ: الماس كالذهب (والبيان) بلا «الأحجار بعد الخصم» المحسوبة"""
-            derived = self.sale_kind_derived(kind_state["kind"])
-            shown = [w for w in field_widgets if w[0] not in derived
-                     and not (w[0] == "pct" and "أحجار بعد الخصم" in derived)]
-            for _k, lbl_w, ent in field_widgets:
+            """خانات نوع السطر من اليمين بلا فراغ — كخانات «إصدار مبيعات» لهذا النوع (الذهب بلا الماس، والماس بلا الفصوص
+            وبلا «الأحجار بعد الخصم» المحسوبة). وخانةٌ مخفية في نوعه وفيها قيمة تبقى ظاهرة: لا قيمة تُحفظ ولا تُرى"""
+            kind = kind_state["row"]
+            derived = self.sale_kind_derived(kind)
+            hidden = {k for k in self.sale_hidden_keys(kind)
+                      if k in derived or not self.sale_value_present(k, entries[k].get().strip())}
+            if "أحجار بعد الخصم" in derived:
+                hidden.add("pct")
+            shown = [w for w in field_widgets if w[0] not in hidden]
+            hidden_widgets.clear()
+            for k, lbl_w, ent in field_widgets:
                 lbl_w.grid_remove()
                 ent.grid_remove()
+                if k in hidden:
+                    hidden_widgets.add(ent)
             for c in range(n_fields):
                 fields_row.grid_columnconfigure(c, weight=1 if c < len(shown) else 0,
                                                 uniform="inv_edit_fields" if c < len(shown) else "")
@@ -30631,91 +30745,114 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 col = len(shown) - 1 - i            # من اليمين لليسار
                 lbl_w.grid(row=0, column=col, padx=4, pady=(8, 3), sticky="s")
                 ent.grid(row=1, column=col, padx=4, pady=(0, 10), sticky="ew")
-            lbl = kind_state.get("disc_label")
-            if lbl is not None:
-                if "أحجار بعد الخصم" in derived:
-                    lbl.grid_remove()
-                else:
-                    lbl.grid()
-            refresh = kind_state.get("refresh_rows")
-            if refresh is not None:
-                refresh()
 
-        lbl_state = ctk.CTkLabel(win, text="", font=(UI_FONT, 13, "bold"), text_color="#f1c40f")
-        lbl_state.pack(pady=(0, 2))
-        # مصدر خياس المركب للسطر المحمّل، وتنبيه إن خالف المسجّلُ كشفَ المركبين
-        lbl_asm = ctk.CTkLabel(win, text="", font=(UI_FONT, 12), text_color=(UI["muted"], "#9AA4B2"),
-                               wraplength=1000, justify="right")
-        lbl_asm.pack(padx=18, pady=(0, 2))
-        asm_state = {"set": ""}       # آخر رقم تشغيل جُلب له خياس المركب في هذه النافذة
+        def pick_row_kind(kind, focus=False):
+            """نوع السطر الذي في الخانات (جديدٌ أو محمّل للتعديل)"""
+            kind_state["row"] = kind if kind in self.SALE_KINDS else kind_state["kind"]
+            self.style_segment_buttons(row_kind_buttons, kind_state["row"])
+            if focus and selected_idx["i"] is None:
+                # ما ملأه القالب في خانةٍ لا تظهر في هذا النوع لا يبقى فيها
+                for k in self.sale_hidden_keys(kind_state["row"]):
+                    if still_auto(k):
+                        entries[k].delete(0, "end")
+            layout_fields()
+            if focus:
+                refill_from_template()
+                target = entries["set_number"] if not entries["set_number"].get().strip() else entries["ذهب"]
+                target.focus_set()
+        kind_state["pick_row"] = pick_row_kind
+        selected_idx = {"i": None}                        # موضع السطر المحمّل في edit_rows (None: سطر جديد)
+        auto_filled = {}                                  # ما ملأه قالب رقم التشغيل في السطر الجديد: {الخانة: نصّها}
+
+        def still_auto(k):
+            """خانةٌ فيها ما وضعه القالب كما هو (لم يكتب المستخدم فوقه)"""
+            text = entries[k].get().strip()
+            return bool(text) and auto_filled.get(k) == text
+
+        # خياس المركب أو البوليش المسجّل يخالف مصدره الآن: زرٌّ فيه قيمة المصدر، يضعها لمن أرادها (بلا نصوص شرح)
+        btn_source = ctk.CTkButton(row_bar, text="", font=(UI_FONT, 12, "bold"), width=130, height=28,
+                                   fg_color=UI["neutral"], hover_color=UI["neutral_hover"],
+                                   command=lambda: put_source_values())
+        asm_state = {"set": "", "source": {}, "p2": None}    # آخر رقم تشغيل جُلب له، وقيم مصدره، وخياس بوليش 2 من قالبه
+
+        def offer_source(source=None):
+            asm_state["source"] = source or {}
+            if source:
+                btn_source.configure(text="↻ " + "  ·  ".join(f"{k} {v:.2f}" for k, v in source.items()))
+                btn_source.pack(side="left", padx=4)
+            else:
+                btn_source.pack_forget()
+
+        def put(k, v):
+            entries[k].delete(0, "end")
+            if v is not None and abs(v) > 0.0001:
+                entries[k].insert(0, f"{v:g}")
+
+        def put_source_values():
+            for k, v in asm_state["source"].items():
+                put(k, v)
+            offer_source()
+
+        def refill_from_template():
+            """سطر جديد برقم طقمٍ مولَّد: خاناته من «قالب رقم التشغيل» كما في إصدار المبيعات — ما كُتب باليد لا يُمسّ"""
+            set_no = asm_state["set"]
+            if selected_idx["i"] is not None or not set_no:
+                return
+            hidden = self.sale_hidden_keys(kind_state["row"]) - {"أحجار بعد الخصم"}
+            fill = self.sb_sale_fill(set_no)
+            for k in ("ذهب", "فصوص", "أحجار", "الماس"):
+                if still_auto(k) or (fill and not entries[k].get().strip()):
+                    put(k, None if k in hidden or not fill else fill.get(k))
+                    auto_filled[k] = entries[k].get().strip()
+            recompute_disc()
 
         def fetch_assembler(event=None):
-            """رقم تشغيل جديد/معدَّل ← خياس المركب من كشف المركبين (كما في شاشة المبيعات)"""
+            """رقم تشغيل جديد/معدَّل ← خياساته من مصادرها وبقية خاناته من قالبه (كما في شاشة المبيعات) — مرةً لكل رقم:
+            ما يكتبه المستخدم بعدها يبقى"""
             set_no = self.normalize_set_number(entries["set_number"].get())
             if set_no == asm_state["set"]:
                 return
             asm_state["set"] = set_no
             try:
                 details = self.get_assembler_khayas_details(set_no)
-                entries["خياس المركب"].delete(0, "end")
-                if abs(details[0]) > 0.0001:
-                    entries["خياس المركب"].insert(0, f"{details[0]:g}")
-                lbl_asm.configure(text=self.describe_assembler_khayas(set_no, details),
-                                  text_color=(UI["muted"], "#9AA4B2"))
-                # وخياس البوليش من «تتبع رقم التشغيل» (قيمة الرقم السابق لا تبقى)
+                # وخياس البوليش من «تتبع رقم التشغيل». سطر جديد: قيمة الرقم السابق لا تبقى؛ وسطرٌ مسجّل يُصحَّح رقمه: ما
+                # ليس له مصدرٌ برقمه الجديد يبقى كما سُجّل (2.16: كان يُمسح بصمت)
                 polish = self.set_tracking_values(set_no)["polish_khayas"] if set_no else None
-                entries["خياس البوليش"].delete(0, "end")
-                if polish is not None and polish > 0.0001:
-                    entries["خياس البوليش"].insert(0, f"{polish:g}")
+                for k, v in (("خياس المركب", details[0]), ("خياس البوليش", polish)):
+                    v = v if v is not None and (v > 0.0001 or (k == "خياس المركب" and abs(v) > 0.0001)) else None
+                    if v is not None or selected_idx["i"] is None:
+                        put(k, v)
+                # وخياس بوليش 2 المُرحَّل من القالب
+                was = asm_state["p2"]
+                p2 = self.sb_polish2_khayas(set_no) if set_no and not self.sb_p2_incomplete(set_no) else None
+                asm_state["p2"] = p2
+                if p2 is not None or was is not None:
+                    put("خياس", p2)
+                refill_from_template()
+                offer_source()
             except Exception as e:
                 log_cloud_error("تعذّر جلب خياس المركب في نافذة تعديل الفاتورة", e)
 
         def check_loaded_assembler(r):
-            """سطر محمّل للتعديل: يقارن خياس المركب المسجّل بقيمته الصحيحة الآن"""
+            """سطر محمّل للتعديل: خاناته كما سُجّلت في الفاتورة — وإن خالف خياس المركب أو البوليش مصدره الآن ظهر زرٌّ بقيمة
+            المصدر يضعها إن أرادها (2.16: كانت توضع وحدها فيضيع ما عدّله المستخدم)"""
             set_no = self.normalize_set_number(r.get("set_number"))
             asm_state["set"] = set_no
-            if not set_no:
-                lbl_asm.configure(text="")
-                return
-            details = self.get_assembler_khayas_details(set_no)
-            correct, stored = details[0], round(r.get("خياس المركب", 0.0) or 0.0, 2)
-            source = self.describe_assembler_khayas(set_no, details)
-            # المطابق بلون هادئ، والمخالف بالأحمر (اللون المحجوز للأخطاء) ليُرى فوراً
-            calm, alert = (UI["muted"], "#9AA4B2"), (UI["danger"], "#F08A8F")
-            if abs(stored - correct) <= 0.005:
-                lbl_asm.configure(text="✔ " + source, text_color=calm)
-            elif correct > 0:
-                entries["خياس المركب"].delete(0, "end")
-                entries["خياس المركب"].insert(0, f"{correct:g}")
-                lbl_asm.configure(text=(f"⚠️ خياس المركب المسجّل {stored:.2f} والصحيح من كشف المركبين {correct:.2f} — "
-                                        f"وُضع الصحيح في الخانة: اضغط (حفظ السطر) ثم (حفظ تعديلات الفاتورة)\n{source}"),
-                                  text_color=alert)
-            else:
-                lbl_asm.configure(text=(f"⚠️ خياس المركب المسجّل {stored:.2f} لكن {source} — راجع الرقم "
-                                        "قبل الحفظ"), text_color=alert)
-            # خياس البوليش المسجّل مقابل «تتبع رقم التشغيل» (حين يكون فيه قيمة صحيحة للرقم)
-            polish = self.set_tracking_values(set_no)["polish_khayas"]
-            stored_p = round(r.get("خياس البوليش", 0.0) or 0.0, 2)
-            if polish is not None and polish >= 0 and abs(stored_p - polish) > 0.005:
-                entries["خياس البوليش"].delete(0, "end")
-                if polish > 0.0001:
-                    entries["خياس البوليش"].insert(0, f"{polish:g}")
-                lbl_asm.configure(text=lbl_asm.cget("text") + (
-                    f"\n⚠️ خياس البوليش المسجّل {stored_p:.2f} والصحيح من تتبع رقم التشغيل {polish:.2f} — "
-                    "وُضع الصحيح في الخانة: (حفظ تعديلات الفاتورة) يعتمده"), text_color=alert)
+            asm_state["p2"] = r.get(self.SALE_ROW_P2)
+            source = {}
+            if set_no:
+                correct = self.get_assembler_khayas_details(set_no)[0]
+                polish = self.set_tracking_values(set_no)["polish_khayas"]
+                if correct > 0 and abs(round(r.get("خياس المركب", 0.0) or 0.0, 2) - correct) > 0.005:
+                    source["خياس المركب"] = correct
+                if polish is not None and polish >= 0 and abs(round(r.get("خياس البوليش", 0.0) or 0.0, 2) - polish) > 0.005:
+                    source["خياس البوليش"] = polish
+            offer_source(source)
 
         entries["set_number"].bind("<FocusOut>", fetch_assembler, add="+")
         # (2.02) «الأحجار بعد الخصم» = الأحجار × نسبة السطر (كما سُجّلت، أو آخر نسبة لسطر جديد) — تُحسب مع كل تعديل في
         # «الأحجار» أو «النسبة» ولا تُكتب باليد؛ والنسبة تُختار بالنقر عليها
         disc_state = {"pct": self.pct_text(self.get_last_discount_percentage()) or "30"}
-        lbl_disc = ctk.CTkLabel(fields_row, text="", font=(UI_FONT, 11), text_color=(UI["muted"], "#9AA4B2"))
-        lbl_disc.grid(row=2, column=0, columnspan=n_fields, sticky="e", padx=8, pady=(0, 4))
-        kind_state["disc_label"] = lbl_disc
-
-        def show_disc_note():
-            lbl_disc.configure(text=f"نسبة خصم هذا السطر: {disc_state['pct']}% — «الأحجار بعد الخصم» = الأحجار × النسبة "
-                                    "(تُحسب ولا تُكتب)، وتُغيَّر النسبة بالنقر عليها")
-
         def recompute_disc():
             try:
                 raw = float(entries["أحجار"].get().strip() or 0)
@@ -30729,12 +30866,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             disc_state["pct"] = ((self.sale_row_pct(row) if row else "")
                                  or self.pct_text(self.get_last_discount_percentage()) or "30")
             pct_pick.show_pct(disc_state["pct"])
-            show_disc_note()
 
         def on_pct(p):
             disc_state["pct"] = p
             recompute_disc()
-            show_disc_note()
         kind_state["on_pct"] = on_pct
 
         def on_stones(_e=None):
@@ -30752,26 +30887,24 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         btns_row = ctk.CTkFrame(win, fg_color="transparent")
         btns_row.pack(fill="x", padx=18, pady=(2, 4))
 
-        # (2.02) «كم التعديل»: ما تغيّر في الفاتورة حتى الآن عمّا كانت عليه (ويُعرض كاملاً قبل الحفظ)
-        lbl_changes = ctk.CTkLabel(win, text="", font=(UI_FONT, 13, "bold"), text_color=(UI["primary"], "#9CC0F5"),
-                                   wraplength=1100, justify="right", anchor="e")
-        lbl_changes.pack(fill="x", padx=18, pady=(0, 2))
+        # (2.02) «كم التعديل»: في عمود «التعديل» لكل سطر، وكاملاً في رسالة الحفظ — لا سطر شرحٍ فوق الجدول (2.16)
+        lbl_changes = HelpLabel(win, text="")
         win.lbl_changes = lbl_changes                     # للاختبار
 
         table_frame = ttk.Frame(win)
         table_frame.pack(fill="both", expand=True, padx=18, pady=(4, 4))
 
-        cols = ("رقم الصف", "رقم التشغيل", "الذهب", "الفصوص", "الأحجار", "النسبة", "الأحجار بعد الخصم",
-                "الماس", "خياس بوليش 2", "خياس البوليش", "الصافي", "البيان", "التعديل")
+        # (2.16) النوع لكل سطر، و«خياس المركب» (كان يُعدَّل ولا يظهر في الجدول)
+        cols = ("رقم الصف", "رقم التشغيل", "النوع", "الذهب", "الفصوص", "الأحجار", "النسبة", "الأحجار بعد الخصم",
+                "الماس", "خياس بوليش 2", "خياس البوليش", "خياس المركب", "الصافي", "البيان", "التعديل")
         rows_tree = self.create_standard_treeview(table_frame, cols, height=9)
         rows_tree.tag_configure("total_tag", foreground="#d4af37", font=(UI_FONT, 13, "bold"))
 
-        selected_idx = {"i": None}
         # صورة الخانات عند آخر تحميل/تفريغ: ما تغيّر بعدها تعديلٌ لم يُحفظ بعد في السطر
         field_state = {"snap": None}
 
         def field_values():
-            return dict({k: e.get().strip() for k, e in entries.items()}, pct=disc_state["pct"])
+            return dict({k: e.get().strip() for k, e in entries.items()}, pct=disc_state["pct"], kind=kind_state["row"])
 
         def mark_clean():
             field_state["snap"] = field_values()
@@ -30779,10 +30912,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         def has_pending():
             """في الخانات سطر مكتوب أو تعديل لم يُضغط له (حفظ السطر)"""
             cur = field_values()
-            return cur != field_state["snap"] and any(v for k, v in cur.items() if k not in ("row_number", "pct"))
+            return cur != field_state["snap"] and any(v for k, v in cur.items() if k not in ("row_number", "pct", "kind"))
 
         def read_fields():
-            vals = {"set_number": entries["set_number"].get().strip(),
+            kind = kind_state["row"]
+            vals = {self.SALE_ROW_KIND: kind, "set_number": entries["set_number"].get().strip(),
                     "row_number": self.normalize_set_number(entries["row_number"].get())
                     or self.next_free_sale_row_number(
                         [r for i, r in enumerate(edit_rows) if i != selected_idx["i"]]),
@@ -30795,36 +30929,53 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 except ValueError:
                     messagebox.showerror("خطأ", f"القيمة المدخلة في خانة ({k}) ليست رقماً صحيحاً.", parent=win)
                     return None
-                if v < 0:
+                # خياس المركب قد يكون سالباً (معادلة قسمه)، وخياس بوليش 2 كما هو في القالب — كانت فاتورةٌ فيها أحدهما
+                # لا تُحفظ أبداً
+                if v < 0 and k != "خياس المركب" and not (k == "خياس" and v == asm_state["p2"]):
                     messagebox.showerror("خطأ", "لا يمكن إدخال أوزان بالسالب.", parent=win)
                     return None
                 vals[k] = v
+            # خانةٌ لا تظهر في نوع السطر لا تُحفظ منها قيمة (والمحسوبة تُحسب من مصدرها)
+            for k in ("فصوص", "الماس"):
+                if entries[k] in hidden_widgets:
+                    vals[k] = 0.0
             # (2.02) الأحجار بعد الخصم = الأحجار × نسبة السطر — والماس (2.01): الأحجار كاملة بلا خصم
             vals["أحجار بعد الخصم"] = round(vals["أحجار"] * float(disc_state["pct"]) / 100, 2)
-            self.sale_row_kind_apply(vals, kind_state["kind"])
-            if (vals["ذهب"] <= 0 and vals["فصوص"] <= 0 and vals["أحجار بعد الخصم"] <= 0
-                    and vals["الماس"] <= 0 and vals["خياس"] <= 0 and vals["خياس البوليش"] <= 0):
+            self.sale_row_kind_apply(vals, kind)
+            if asm_state["p2"] is not None:
+                vals[self.SALE_ROW_P2] = asm_state["p2"]
+            if (vals["ذهب"] <= 0 and vals["فصوص"] <= 0 and vals["أحجار"] <= 0
+                    and vals["الماس"] <= 0 and vals["خياس"] <= 0 and vals["خياس البوليش"] <= 0
+                    and vals["خياس المركب"] == 0):
                 messagebox.showwarning("تنبيه", "لا بد من قيمة واحدة على الأقل (ذهب/فصوص/أحجار/ماس/خياس).", parent=win)
+                return None
+            if selected_idx["i"] is None and self.sb_p2_incomplete(vals["set_number"]):
+                messagebox.showwarning("بوليش 2 غير مكتمل", f"رقم التشغيل ({self.normalize_set_number(vals['set_number'])}) "
+                                       "في «قالب رقم التشغيل» رُحِّل له «قبل» بوليش 2 ولم يُرحَّل «بعد».\nسجّل «بعد» بوليش 2 "
+                                       "في القالب أولاً (هو الوزن النهائي) ثم أضف السطر.", parent=win)
                 return None
             return vals
 
         def clear_fields():
+            added = selected_idx["i"] is None         # نوع آخر سطرٍ أُضيف يبقى للتالي؛ وبعد تعديل سطرٍ: نوع الفاتورة
             for ent in entries.values():
                 ent.delete(0, 'end')
             # السطر الجديد يأخذ أصغر رقم صف شاغر (سطر محذوف يعود برقمه ومكانه)
             entries["row_number"].insert(0, self.next_free_sale_row_number(edit_rows))
             set_disc_ratio()
             selected_idx["i"] = None
-            lbl_state.configure(text="")
-            lbl_asm.configure(text="")
-            asm_state["set"] = ""
+            auto_filled.clear()
+            lbl_row_mode.configure(text="➕ سطر جديد — نوعه:")
+            offer_source()
+            asm_state["set"], asm_state["p2"] = "", None
+            pick_row_kind(kind_state["row"] if added else kind_state["kind"])
             mark_clean()
 
         def refresh_rows_tree():
             for item in rows_tree.get_children():
                 rows_tree.delete(item)
             tot = {k: 0.0 for k in ("ذهب", "فصوص", "أحجار", "أحجار بعد الخصم", "الماس",
-                                    "خياس", "خياس البوليش")}
+                                    "خياس", "خياس البوليش", "خياس المركب")}
             tot_net = 0.0
             changes = {id(r): (what, ch) for what, r, ch in self.sale_invoice_changes(orig_rows, edit_rows)}
             for r in edit_rows:
@@ -30836,6 +30987,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 pct = self.sale_row_pct(r)
                 rows_tree.insert("", "end", values=(
                     r.get("row_number", "") or "-", r.get("set_number", "") or "-",
+                    self.sale_row_kind(r, kind_state["kind"]),
                     f"{r.get('ذهب', 0):.2f}" if r.get("ذهب") else "-",
                     f"{r.get('فصوص', 0):.2f}" if r.get("فصوص") else "-",
                     f"{r.get('أحجار', 0):.2f}" if r.get("أحجار") else "-",
@@ -30844,20 +30996,29 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                     f"{r.get('الماس', 0):.2f}" if r.get("الماس") else "-",
                     f"{r.get('خياس', 0):.2f}" if r.get("خياس") else "-",
                     f"{r.get('خياس البوليش', 0):.2f}" if r.get("خياس البوليش") else "-",
+                    f"{r.get('خياس المركب', 0):.2f}" if r.get("خياس المركب") else "-",
                     f"{net_r:.2f}", r.get("البيان", "") or "-",
                     "➕ سطر جديد" if what == "added" else ("، ".join(self.sale_change_text(*c) for c in ch) or "-"),
                 ))
             if edit_rows:
                 rows_tree.insert("", "end", values=(
-                    "الإجمالي", "-", f"{tot['ذهب']:.2f}", f"{tot['فصوص']:.2f}", f"{tot['أحجار']:.2f}", "-",
+                    "الإجمالي", "-", "-", f"{tot['ذهب']:.2f}", f"{tot['فصوص']:.2f}", f"{tot['أحجار']:.2f}", "-",
                     f"{tot['أحجار بعد الخصم']:.2f}", f"{tot['الماس']:.2f}", f"{tot['خياس']:.2f}",
-                    f"{tot['خياس البوليش']:.2f}", f"{tot_net:.2f}", "-", "-"), tags=("total_tag",))
+                    f"{tot['خياس البوليش']:.2f}", f"{tot['خياس المركب']:.2f}", f"{tot_net:.2f}", "-", "-"),
+                    tags=("total_tag",))
             lbl_changes.configure(text=self.sale_changes_brief(orig_rows, edit_rows))
-            # (2.01) الماس بلا عمود «الأحجار بعد الخصم» ولا «النسبة» (الأحجار كاملة بلا خصم)
-            derived = self.sale_kind_derived(kind_state["kind"])
+            # أعمدة أنواع سطورها: الماس (2.01) بلا «الأحجار بعد الخصم» ولا «النسبة» و(2.16) بلا «الفصوص»، والذهب بلا
+            # «الماس» — إلا وفي سطرٍ قيمةٌ لها
+            gone = self.sale_columns_for(edit_rows, kind_state["kind"])
+            col_keys = {"الفصوص": "فصوص", "الماس": "الماس", "الأحجار بعد الخصم": "أحجار بعد الخصم",
+                        "النسبة": "أحجار بعد الخصم"}
+            # «النوع» حين تختلف أنواع السطور، و«التعديل» حين يوجد تعديل: مكانهما لبقية الأعمدة
+            idle = {"النوع"} if {self.sale_row_kind(r, kind_state["kind"]) for r in edit_rows} <= {kind_state["kind"]} else set()
+            # وعلى الشاشة الضيقة تبقى الأرقام كاملة (تفصيل التعديل في رسالة الحفظ)
+            idle |= set() if changes and win.winfo_width() >= 1200 else {"التعديل"}
+            idle |= set() if any(r.get("البيان") for r in edit_rows) else {"البيان"}
             try:
-                rows_tree.configure(displaycolumns=[c for c in cols if not (
-                    c in ("الأحجار بعد الخصم", "النسبة") and "أحجار بعد الخصم" in derived)])
+                rows_tree.configure(displaycolumns=[c for c in cols if col_keys.get(c) not in gone and c not in idle])
             except Exception:
                 pass
             # أعمدة الجدول بعرض النافذة تماماً (لا تجاوز ولا فراغ)
@@ -30893,12 +31054,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 ent.insert(0, str(val or "") if k in ("set_number", "row_number", "البيان") else (f"{val:g}" if val else ""))
             set_disc_ratio(r)
             selected_idx["i"] = idx
-            # (2.02) وما عُدّل في هذا السطر حتى الآن كاملاً (عمود «التعديل» قد يضيق عنه)
-            done_ch = next((ch for _w, row_, ch in self.sale_invoice_changes(orig_rows, [r]) if row_ is r and ch), [])
-            lbl_state.configure(text=f"✏️ يتم الآن تعديل السطر رقم ({r.get('row_number') or idx + 1}) — "
-                                     "(حفظ السطر) أو Enter في آخر خانة؛ و(حفظ تعديلات الفاتورة) يحفظه أيضاً"
-                                     + ("\nعُدّل فيه حتى الآن: " + "، ".join(self.sale_change_text(*c) for c in done_ch)
-                                        if done_ch else ""))
+            auto_filled.clear()
+            lbl_row_mode.configure(text=f"✏️ تعديل السطر ({r.get('row_number') or idx + 1}) — نوعه:")
+            pick_row_kind(self.sale_row_kind(r, kind_state["kind"]))
             mark_clean()
             check_loaded_assembler(r)
 
@@ -30923,13 +31081,19 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             idx = get_sel_index()
             if idx is None:
                 return
-            if not messagebox.askyesno("تأكيد", "هل تريد حذف هذا السطر من الفاتورة؟", parent=win, default=messagebox.NO):
+            target = edit_rows[idx]
+            if not messagebox.askyesno("تأكيد", f"هل تريد حذف السطر ({target.get('row_number') or idx + 1})"
+                                       + (f" — رقم التشغيل ({target['set_number']})" if target.get("set_number") else "")
+                                       + " من الفاتورة؟", parent=win, default=messagebox.NO):
                 return
-            del edit_rows[idx]
+            # (2.16) تعديلٌ في الخانات لسطرٍ آخر (أو سطرٌ جديد) يُثبَّت أولاً: كان حذف سطرٍ غيره يمحوه بصمت
+            if has_pending() and selected_idx["i"] != idx and not save_row():
+                return
+            edit_rows[:] = [r for r in edit_rows if r is not target]
             clear_fields()
             refresh_rows_tree()
 
-        ctk.CTkButton(btns_row, text="💾 حفظ السطر (إضافة/تعديل)", font=(UI_FONT, 13, "bold"), width=205, height=34,
+        ctk.CTkButton(btns_row, text="⬇️ تثبيت السطر في الجدول", font=(UI_FONT, 13, "bold"), width=205, height=34,
                       fg_color="#1e8449", hover_color="#145a32", command=save_row).pack(side="right", padx=5)
         ctk.CTkButton(btns_row, text="✏️ تحميل السطر المحدد للتعديل", font=(UI_FONT, 13, "bold"), width=215, height=34,
                       fg_color="#b8860b", hover_color="#daa520", command=load_row_to_fields).pack(side="right", padx=5)
@@ -30940,24 +31104,46 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         rows_tree.bind("<Double-1>", lambda e: load_row_to_fields())
         kind_state["refresh_rows"] = refresh_rows_tree
-        kind_state["layout"] = layout_fields
-        layout_fields()                              # (2.01) خانات نوع الفاتورة وأعمدته — ثم الجدول
-        clear_fields()
+        clear_fields()                               # خانات نوع الفاتورة لسطرٍ جديد
+        refresh_rows_tree()
 
         # التنقل: Enter للخانة التالية (وفي آخر خانة يُحفظ السطر ويعود التركيز لأول
         # خانة لسطر جديد)، والأسهم يمين/يسار بين الخانات — من رقم الفاتورة حتى آخر خانة
         def save_row_and_continue():
             if save_row():
                 try:
-                    entries["row_number"].focus_set()
+                    entries["set_number"].focus_set()      # السطر التالي من رقم التشغيل كإصدار المبيعات (الصف يُرقَّم وحده)
                 except Exception:
                     pass
 
         nav = [ent_manual, ent_date, cmb_name, ent_note] + [entries[k] for _l, k in field_defs]
-        self.bind_enter_navigation(nav, on_last=save_row_and_continue)
-        self.bind_arrow_navigation(nav)
-        win.bind("<Escape>", lambda e: win.destroy())
-        win.after(120, lambda: entries["row_number"].focus_set())
+        # (2.16) لا يقف Enter ولا الأسهم على خانةٍ مخفية في نوع السطر، ولا Enter على خانةٍ محسوبة لا تُكتب (كان يقف على
+        # «الأحجار بعد الخصم» المقفلة بعد «الماس» فلا يُكتب شيء)
+        self.bind_enter_navigation(nav, on_last=save_row_and_continue, skip=lambda w: w in hidden_widgets)
+        self.bind_arrow_navigation(nav, skip=lambda w: w in hidden_widgets)
+
+        def unsaved():
+            """هل في النافذة تعديلٌ لم يُحفظ في الفاتورة؟"""
+            return (has_pending() or kind_state["kind"] != old_kind or bool(self.sale_invoice_changes(orig_rows, edit_rows))
+                    or (ent_manual.get().strip(), ent_date.get().strip(), cmb_name.get().strip(), ent_note.get().strip())
+                    != (old_manual_no, old_date[:10], old_name, old_note))
+
+        def close_editor(_e=None):
+            """(2.16) إغلاقٌ وفي النافذة تعديلٌ لم يُحفظ: يُسأل أولاً — كان يضيع بصمت لمن ثبّت السطر وأغلق النافذة"""
+            if unsaved():
+                answer = messagebox.askyesnocancel(
+                    "تعديلات لم تُحفظ", "عدّلت الفاتورة ولم تحفظها بعد.\n\nنعم: حفظ تعديلات الفاتورة\n"
+                    "لا: إغلاق بلا حفظ\nإلغاء: العودة إلى التعديل", parent=win)
+                if answer is None:
+                    return "break"
+                if answer:
+                    save_invoice_changes()
+                    return "break"
+            win.destroy()
+            return "break"
+        win.bind("<Escape>", close_editor)
+        win.protocol("WM_DELETE_WINDOW", close_editor)
+        win.after(120, lambda: entries["set_number"].focus_set())
 
         def save_invoice_changes():
             # آخر تعديل/إضافة في الخانات يُعتمد مع الفاتورة (كان يضيع إن لم يُضغط «حفظ السطر»)
@@ -30986,9 +31172,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             shown_lines = summary[:28] + ([f"… و{len(summary) - 28} سطراً غيرها"] if len(summary) > 28 else [])
             if not messagebox.askyesno(
                     "تأكيد الحفظ — كم التعديل",
-                    "ملخص التعديل على الفاتورة:\n" + "\n".join(shown_lines) +
-                    f"\n\nسيتم إعادة تسجيل الفاتورة بـ {len(edit_rows)} سطر/أسطر،\n"
-                    "وسيتم تحديث الخزينة وصندوق بوليش 2 وكل الحسابات المرتبطة تلقائياً.\n\nهل تريد المتابعة؟", parent=win):
+                    "\n".join(shown_lines) + "\n\nحفظ التعديل؟", parent=win):
                 return
 
             # (1.99) إعادة كتابة الفاتورة بالدالة نفسها التي يعدّل بها رابط المدير (rewrite_sale_invoice)
@@ -30997,11 +31181,15 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             if not ok:
                 messagebox.showerror("تعذّر الحفظ", msg, parent=win)
                 return
-            # الفاتورة تبقى ظاهرة في شريط نوعها في «المبيعات الصادرة»
+            # الفاتورة تبقى ظاهرة ومحدّدة في شريط نوعها في «المبيعات الصادرة» بقيمها الجديدة
             self.sales_ops_kind = kind_state["kind"]
             self.refresh_sales_ops_table()
+            self.select_sale_invoice(next((k for k in self.sales_ops_map.values()
+                                           if (k[0], str(k[1])[:10], k[2]) == (new_manual, new_date[:10], new_name)), None))
             win.destroy()
-            messagebox.showinfo("تم", "تم حفظ تعديلات الفاتورة وتحديث الخزينة وكل الحسابات المرتبطة.")
+            if on_saved is not None:
+                on_saved()
+            messagebox.showinfo("تم", "تم حفظ تعديلات الفاتورة.")
 
         btn_save_inv = ctk.CTkButton(win, text="✅ حفظ تعديلات الفاتورة", font=(UI_FONT, 16, "bold"), height=44,
                                      width=280, fg_color="#144d75", hover_color="#0d3350", command=save_invoice_changes)
@@ -31045,16 +31233,22 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
     def sale_invoice_changes(self, old_rows, new_rows):
         """[(«added»/«changed»/«removed»، السطر، التغييرات)] بين سطور الفاتورة كما كانت وكما هي الآن — يُطابَق السطر برقم
-        التشغيل، وإلا برقم الصف"""
+        التشغيل، وإلا برقم الصف (2.16: وسطرٌ صُحّح رقم تشغيله يُطابَق برقم صفّه)"""
         def key(r):
             return self.normalize_set_number(r.get("set_number")) or f"#{self.normalize_set_number(r.get('row_number'))}"
         old = {}
         for r in old_rows:
             old.setdefault(key(r), r)
         new_keys = {key(r) for r in new_rows}
-        out = []
+        left = {self.normalize_set_number(r.get("row_number")): r for r in old_rows
+                if key(r) not in new_keys and self.normalize_set_number(r.get("row_number"))}
+        out, renamed = [], set()
         for r in new_rows:
             o = old.get(key(r))
+            if o is None:
+                o = left.pop(self.normalize_set_number(r.get("row_number")), None)
+                if o is not None:
+                    renamed.add(key(o))
             if o is None:
                 out.append(("added", r, []))
             else:
@@ -31062,7 +31256,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 if ch:
                     out.append(("changed", r, ch))
         for r in old_rows:
-            if key(r) not in new_keys:
+            if key(r) not in new_keys and key(r) not in renamed:
                 out.append(("removed", r, []))
         return out
 
@@ -31109,6 +31303,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 lines.append(f"🗑️ حُذف {name(r)}")
             else:
                 lines.append(f"✏️ {name(r)}: " + "، ".join(self.sale_change_text(*c) for c in ch))
+                if r.get(self.SALE_ROW_P2) is not None and {c[0] for c in ch} & {"الذهب", "الفصوص", "الأحجار", "الماس",
+                                                                                 "خياس بوليش 2"}:
+                    lines.append("   ↳ بوليش 2 لهذا الرقم مُرحَّل من «قالب رقم التشغيل» — يُعدَّل فيه معه")
         o, n = self.sale_rows_totals(old_rows), self.sale_rows_totals(new_rows)
         tot = [f"   {label}: كان {o[k]:.2f} صار {n[k]:.2f} ({n[k] - o[k]:+.2f})" for k, label in self.SALE_TOTAL_LABELS
                if abs(n[k] - o[k]) > 0.0001]
@@ -31143,7 +31340,34 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         # توقيت الفاتورة لا يتغيّر بالتعديل (حتى لو صُحّح يومها): تتغيّر بياناتها وحدها
         old_time = old_date[11:] if len(old_date) > 11 else datetime.datetime.now().strftime('%H:%M:%S')
         new_full_dt = f"{date[:10]} {old_time}"
-        rows = sorted(rows, key=self.sale_row_order)
+        rows = [dict(r) for r in sorted(rows, key=self.sale_row_order)]
+        # (2.16) خياس بوليش 2 لطقمٍ بوليشه 2 مُرحَّل من «قالب رقم التشغيل»: التعديل يُعتمد في حركته هناك (كان يُهمل بصمت
+        # والرسالة «تم الحفظ») — ويُفحص قبل أي كتابة
+        old_rows = {self.normalize_set_number(r.get("set_number")): r for r in self.sale_records_to_rows(recs)
+                    if self.normalize_set_number(r.get("set_number"))}
+        polish2, linked = [], []
+        for r in rows:
+            sn = self.normalize_set_number(r.get("set_number"))
+            old = old_rows.get(sn)
+            if old:
+                r["_cleared"] = [k for k in ("فصوص", "أحجار", "الماس") if old.get(k) and not r.get(k)]
+            now = self.sb_polish2_khayas(sn) if sn else None
+            if now is None:
+                continue
+            want, shown = self.safe_float(r.get("خياس")), r.get(self.SALE_ROW_P2)
+            if self.sb_p2_incomplete(sn):
+                changed = abs(want - (shown or 0.0)) > 0.005
+            else:                                # ما ظهر في الخانة وحُفظ هو المعتمد؛ وخانةٌ لم تُعرض وتُركت فارغة ← القالب
+                changed = abs(want - now) > 0.005 and (want > 0 or shown is not None)
+            if changed:
+                ok, why = self.sb_polish2_set(sn, khayas=want, save=False)
+                if not ok:
+                    return False, why
+                polish2.append((sn, want))
+            # صافي القالب كان هو الذهب المبيع ← يبقى كذلك بعد تعديل الذهب أو الأجزاء
+            net = self.sb_values(sn)["net"] if old and not self.sb_p2_incomplete(sn) else None
+            if net is not None and old["ذهب"] > 0 and abs(net - old["ذهب"]) < 0.005:
+                linked.append((sn, self.safe_float(r.get("ذهب"))))
         # حذف الحركات القديمة ثم إعادة كتابتها بالكامل — يضمن تطابق الحسابات مع الفاتورة بعد التعديل
         # (الحذف وإعادة الكتابة خطوة تراجع واحدة تعيد الفاتورة كما كانت)
         step = self.push_undo(f"تعديل فاتورة المبيعات ({old_manual_no or '-'})")
@@ -31156,34 +31380,99 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                         log_cloud_error("تعذّر إعادة الفاتورة بعد منع تعديلها", e)
                 self.recalculate_all()
                 return False, "تم منع حذف إحدى الحركات القديمة، وأُلغي التعديل حفاظاً على سلامة الحسابات."
+        for sn, want in polish2:
+            ok, why = self.sb_polish2_set(sn, khayas=want)
+            if not ok:
+                self.abort_step(step)
+                return False, why + " — الفاتورة كما كانت."
         if self.post_sale_rows(rows, name, new_full_dt, manual_no, str(note or "").strip(), period=old_period,
                                kind=kind) is None:
             self.abort_step(step)             # (2.14.0) الفاتورة تعود كما كانت قبل التعديل
             return False, "تعذّر حفظ التعديل — الفاتورة كما كانت."
+        for sn, gold in linked:
+            final = self.sb_final_from_sale(sn, gold)
+            ok, why = (True, "") if final is None else self.sb_polish2_set(sn, after=final)
+            if not ok:
+                log_cloud_error("الوزن النهائي في القالب لم يتبع تعديل الفاتورة", why)
+        # (2.16) لا «تم» قبل التأكد: ما سُجّل يُقرأ من جديد ويُقارَن بما طُلب خانةً خانة
+        lost = self.sale_rewrite_missing((manual_no, new_full_dt, name, kind), rows)
+        if lost:
+            log_cloud_error("تعديل فاتورة لم يُعتمد كاملاً", lost)
+            self.abort_step(step)
+            return False, f"لم يُعتمد التعديل كاملاً ({lost}) — الفاتورة كما كانت."
+        kept = {self.normalize_set_number(r.get("set_number")) for r in rows}
+        for sn, old in old_rows.items():
+            if sn not in kept:
+                try:
+                    self.sb_forget_sale(sn, old, customer=key[2])
+                except Exception as e:
+                    log_cloud_error("تعذّر تحديث قالب رقمٍ خرج من الفاتورة", e)
         self.register_operation_period(date[:10])
         self.recalculate_all()
         return True, f"✔ عُدِّلت فاتورة المبيعات ({manual_no}) — {len(rows)} سطر"
 
-    def sale_rows_from_form(self, raw_rows, kind, allowed_pcts=None):
+    def sale_rewrite_missing(self, key, rows):
+        """(2.16) أول خانةٍ طُلبت في سطور الفاتورة ولم تُسجَّل كما طُلبت (نصٌّ يسمّيها) — أو «» والفاتورة كما طُلبت"""
+        def ident(r):
+            return str(r.get("set_number") or "").strip() or f"#{r.get('row_number') or ''}"
+        saved = {}
+        for r in self.sale_rows_for_edit(self.get_sale_invoice_records(key), key[3]):
+            saved.setdefault(ident(r), r)
+        for r in rows:
+            want, got = self.sale_row_kind_apply(dict(r), r.get(self.SALE_ROW_KIND) or key[3]), saved.get(ident(r))
+            name = f"السطر {r.get('row_number') or '-'}"
+            if got is None:
+                return name
+            for k in self.SALE_ROW_NUM_KEYS:
+                if k == "خياس" and got.get(self.SALE_ROW_P2) is not None and (
+                        not want.get(k) or self.sb_p2_incomplete(r.get("set_number"))):
+                    continue                     # خياس بوليش 2 من القالب ولم يُكتب هنا (أو لم يكتمل بوليشه 2 بعد)
+                if abs(self.safe_float(want.get(k)) - self.safe_float(got.get(k))) > 0.005:
+                    return f"{name}: {dict((k_, l_) for l_, k_ in self.SALE_EDIT_FIELDS).get(k, k)}"
+        return ""
+
+    def sale_rows_from_form(self, raw_rows, kind, allowed_pcts=None, orig=()):
         """(1.99) سطور فاتورة من نموذج (الرابط): [{المفتاح: النص}] ← سطور post_sale_rows، أو (None، الخطأ). السطر الفارغ
-        يُحذف، ولا سالب، ولكل سطرٍ قيمة، والأحجار بعد الخصم الفارغة تُحسب بالنسبة المختارة كما في الشاشة"""
-        hidden = set(self.sale_hidden_keys(kind))
+        يُحذف، ولا سالب، ولكل سطرٍ قيمة، والأحجار بعد الخصم الفارغة تُحسب بالنسبة المختارة كما في الشاشة.
+        orig (2.16): سطور الفاتورة قبل التعديل (sale_rows_for_edit) — كل سطرٍ يبقى بنوعه وبخياسه من القالب، وما لم يكن له
+        عمودٌ في الصفحة يبقى كما هو؛ وقيمةٌ كُتبت في خانةٍ لا تدخل في نوعه تُرفض برسالة ولا تُهمل"""
+        labels = {k: label for label, k in self.SALE_EDIT_FIELDS}
         last = self.pct_text(self.get_last_discount_percentage()) or "30"
+        by_set = {self.normalize_set_number(r.get("set_number")): r for r in orig or ()
+                  if self.normalize_set_number(r.get("set_number"))}
+        by_row = {self.normalize_set_number(r.get("row_number")): r for r in orig or ()
+                  if self.normalize_set_number(r.get("row_number"))}
         out = []
         for n, raw in enumerate(raw_rows, 1):
             raw = {k: str(v or "").strip().translate(self._SET_DIGITS) for k, v in raw.items()}
             if not any(raw.get(k) for k in self.SALE_ROW_NUM_KEYS + ("set_number",)):
                 continue
+            sn, row_no = self.normalize_set_number(raw.get("set_number")), self.normalize_set_number(raw.get("row_number", ""))
+            was = by_set.get(sn) if sn else None
+            was = was or by_row.get(row_no) or {}
+            row_kind = was.get(self.SALE_ROW_KIND) or kind
+            hidden = set(self.sale_hidden_keys(row_kind))
             row = {"set_number": raw.get("set_number", ""), "row_number": "", "البيان": raw.get("البيان", "")}
+            if was:
+                row[self.SALE_ROW_KIND] = row_kind
             for k in self.SALE_ROW_NUM_KEYS:
-                text = "" if k in hidden else raw.get(k, "")
+                text = raw.get(k, "")
+                if k in hidden and k not in self.SALE_KIND_DERIVED.get(row_kind, {}):
+                    if k not in raw and was:
+                        text = str(was.get(k) or "")
+                    elif text and not was.get(k) and self.sale_value_present(k, text):
+                        return None, f"السطر ({n}): ({labels.get(k, k)}) لا تدخل في عملية {row_kind}"
                 try:
                     v = round(float(text.replace("٫", ".")), 2) if text else 0.0
                 except ValueError:
                     return None, f"السطر ({n}): ({k}) ليس رقماً"
-                if v < 0 or v != v or v in (float("inf"), float("-inf")):
+                if v != v or v in (float("inf"), float("-inf")) or (
+                        v < 0 and k != "خياس المركب" and not (k == "خياس" and v == was.get(self.SALE_ROW_P2))):
                     return None, f"السطر ({n}): لا قيمة بالسالب"
                 row[k] = v
+            if was and sn and sn == self.normalize_set_number(was.get("set_number")) \
+                    and was.get(self.SALE_ROW_P2) is not None:
+                row[self.SALE_ROW_P2] = was[self.SALE_ROW_P2]
             if "pct" in raw and "أحجار بعد الخصم" not in hidden:
                 # (2.02) الأحجار بعد الخصم = الأحجار × «النسبة %» — من النسب المحفوظة أو نسبة السطر كما سُجّلت
                 pct = self.pct_text(raw["pct"]) if raw["pct"] else last
@@ -31192,11 +31481,14 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 row["أحجار بعد الخصم"] = round(row["أحجار"] * float(pct or 0) / 100, 2)
             elif row["أحجار"] and not row["أحجار بعد الخصم"] and "أحجار بعد الخصم" not in hidden:
                 row["أحجار بعد الخصم"] = round(row["أحجار"] * float(last) / 100, 2)
-            self.sale_row_kind_apply(row, kind)          # الماس (2.01): الأحجار كاملة بلا خصم
-            if (row["ذهب"] <= 0 and row["فصوص"] <= 0 and row["أحجار بعد الخصم"] <= 0 and row["الماس"] <= 0
-                    and row["خياس"] <= 0 and row["خياس البوليش"] <= 0):
+            self.sale_row_kind_apply(row, row_kind)          # الماس (2.01): الأحجار كاملة بلا خصم
+            if (row["ذهب"] <= 0 and row["فصوص"] <= 0 and row["أحجار"] <= 0 and row["الماس"] <= 0
+                    and row["خياس"] <= 0 and row["خياس البوليش"] <= 0 and row["خياس المركب"] == 0):
                 return None, f"السطر ({n}): لا بد من قيمة واحدة على الأقل (ذهب/فصوص/أحجار/ماس/خياس)"
-            row["row_number"] = self.normalize_set_number(raw.get("row_number", "")) or self.next_free_sale_row_number(out)
+            row["row_number"] = row_no or self.next_free_sale_row_number(out)
+            for r in out:
+                if r["row_number"] == row["row_number"] or (sn and self.normalize_set_number(r["set_number"]) == sn):
+                    return None, f"السطر ({n}): رقم الصف أو رقم التشغيل مكرر في الفاتورة"
             out.append(row)
         return out, None
 
@@ -31626,7 +31918,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         ctk.CTkLabel(win, text="🔍 تدقيق خياس المركب في فواتير المبيعات المرحّلة",
                      font=(UI_FONT, 17, "bold"), text_color=(UI["ink"], "#E6EDF3")).pack(pady=(12, 2))
-        ctk.CTkLabel(win, text=("يقارن «خياس المركب» المسجّل في كل سطر برقم تشغيل بقيمته الصحيحة الآن في كشف "
+        HelpLabel(win, text=("يقارن «خياس المركب» المسجّل في كل سطر برقم تشغيل بقيمته الصحيحة الآن في كشف "
                                 "المركبين (مسموح/٨ لصفوف رقم التشغيل). لا يغيّر شيئاً — التصحيح من نافذة تعديل الفاتورة."),
                      font=(UI_FONT, 12), text_color=(UI["muted"], "#9AA4B2"), wraplength=1000).pack(padx=18)
         lbl_result = ctk.CTkLabel(win, text="", font=(UI_FONT, 14, "bold"))
@@ -31665,7 +31957,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             if not key:
                 messagebox.showwarning("تنبيه", "حدّد سطراً من الجدول أولاً.", parent=win)
                 return
-            self.open_sale_invoice_editor(key)
+            self.open_sale_invoice_editor(key, on_saved=lambda: win.winfo_exists() and run())
 
         tree.bind("<Double-1>", open_selected)
         btns = ctk.CTkFrame(win, fg_color="transparent")
@@ -31779,6 +32071,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 self.pct_text(fill.get("stones_pct"))
             if tpl and chosen and tpl != chosen and "أحجار بعد الخصم" not in self.sale_kind_derived():
                 pct_note = f" — نسبة خصم الأحجار في القالب {tpl}% والمعتمد النسبة المختارة {chosen}%"
+        for label, k in self.SALE_EDIT_FIELDS:
+            # (2.16) فصوصٌ في القالب ولا خانة لها في عملية الماس (وهي من الوزن المقيد): تُذكر ولا تُرحَّل
+            if k == "فصوص" and k in self.sale_hidden_keys() and fill.get(k):
+                self.toast(f"⚠️ {label} {fill[k]:.2f} في قالب الطقم {key} لا تدخل في عملية {self.current_sale_kind()}", "warn")
         self._polish_set_fetched = key          # خياس البوليش من القالب — لا يستبدله التتبع
         self._sb_sale_filled = True
         p2 = fill.get("p2_khayas")
@@ -31902,7 +32198,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         def go(i):
             j = i + 1
-            while j < len(widgets) and skip is not None and skip(widgets[j]):
+            while j < len(widgets) and (getattr(widgets[j], "typing_locked", False)      # محسوبةٌ لا تُكتب (2.16)
+                                        or (skip is not None and skip(widgets[j]))):
                 j += 1
             if j < len(widgets):
                 target = widgets[j]
@@ -32389,6 +32686,13 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             self.sale_row_kind_apply(new_row, self.current_sale_kind())     # الماس (2.01): الأحجار بلا خصم
             if "أحجار بعد الخصم" not in hidden_keys:
                 new_row["أحجار بعد الخصم"] = disc_value()                  # (2.02) الأحجار × نسبة السطر
+            sb_p2 = self.sb_polish2_khayas(new_row["set_number"])
+            if sb_p2 is not None and not self.sb_p2_incomplete(new_row["set_number"]):
+                # (2.16) كما عند «إضافة»: خياس بوليش 2 المُرحَّل من القالب هو المعتمد — لا يظهر هنا رقمٌ ويُرحَّل غيره
+                if new_row["خياس"] > 0 and abs(new_row["خياس"] - sb_p2) > 0.005:
+                    messagebox.showinfo("خياس بوليش 2", f"خياس بوليش 2 لرقم التشغيل ({new_row['set_number']}) من «قالب رقم "
+                                        f"التشغيل»: {sb_p2:.2f} — هو المعتمد (مُرحَّل منه، لا يُرحَّل مرة ثانية).", parent=win)
+                new_row["خياس"] = sb_p2
             self.pending_sale_rows[idx] = new_row
             self.refresh_pending_sales_table()
             try:
@@ -32406,14 +32710,12 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         ctk.CTkButton(btns, text="إلغاء", font=(UI_FONT, 14, "bold"), height=40, width=110,
                       fg_color=UI["neutral"], hover_color=UI["neutral_hover"],
                       command=win.destroy).pack(side="right", padx=8)
-        ctk.CTkLabel(btns, text="Enter: التالي ثم الحفظ   ·   Esc: إلغاء", font=(UI_FONT, 12),
+        HelpLabel(btns, text="Enter: التالي ثم الحفظ   ·   Esc: إلغاء", font=(UI_FONT, 12),
                      text_color=(UI["muted"], "#9AA3AF")).pack(side="left")
 
         order = [entries[key] for _l, key in shown_fields]
         self.bind_arrow_navigation(order)
-        for i, ent in enumerate(order[:-1]):
-            ent.bind("<Return>", lambda e, nxt=order[i + 1]: nxt.focus_set() or "break")
-        order[-1].bind("<Return>", save_row)
+        self.bind_enter_navigation(order, on_last=save_row)        # (2.16) ولا يقف على المحسوبة
         win.bind("<Escape>", lambda e: win.destroy())
 
         # نافذة أفقية بعرض يتسع للخانات كلها، في منتصف النظام
@@ -35312,9 +35614,12 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         return [("النسبة %", "pct") if k == "أحجار بعد الخصم" else (label, k) for label, k in self.SALE_EDIT_FIELDS
                 if k not in self.sale_hidden_keys(kind)]
 
-    def live_sale_edit_cols(self, kind):
-        """أعمدة سطور الفاتورة في صفحة تعديلها: الصف ثم خانات نوعها (كما في نافذة التعديل)"""
-        return [("الصف", "row_number")] + self.live_sale_cols(kind)
+    def live_sale_edit_cols(self, kind, rows=()):
+        """أعمدة سطور الفاتورة في صفحة تعديلها: الصف ثم خانات نوعها — و(2.16) كل خانةٍ في سطورها قيمةٌ لها (كنافذة التعديل):
+        كانت قيمةٌ لا تظهر في نوع الفاتورة تُحذف بالحفظ من الرابط"""
+        gone = self.sale_columns_for(rows, kind)
+        return [("الصف", "row_number")] + [("النسبة %", "pct") if k == "أحجار بعد الخصم" else (label, k)
+                                           for label, k in self.SALE_EDIT_FIELDS if k not in gone]
 
     def live_do_sale_edit(self, params):
         inv = self.invoices.get(self._live_mid(params) or -1)
@@ -35324,14 +35629,20 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         recs = self.get_sale_invoice_records(key)
         kind = self.sale_kind_inferred(next((r.get("sale_kind") for r in recs if r.get("sale_kind")), ""),
                                        {r.get("النوع") for r in recs})
-        cols = self.live_sale_edit_cols(kind)
+        orig = self.sale_rows_for_edit(recs, kind)
+        cols = self.live_sale_edit_cols(kind, orig)
+        # أعمدة الصفحة كما فُتحت (فاتورةٌ عُدّلت على الجهاز بعدها قد تتغيّر أعمدتها — ولا تُقرأ قيمةٌ من غير عمودها)
+        sent = [k for k in str(params.get("cols") or "").split(",") if k]
+        labels = dict({k: label for label, k in self.SALE_EDIT_FIELDS}, pct="النسبة %", row_number="الصف")
+        if sent and all(k in labels for k in sent):
+            cols = [(labels[k], k) for k in sent]
         raw_rows = []
-        for i in range(self.LIVE_SALE_EDIT_MAX):
+        for i in range(max(self.LIVE_SALE_EDIT_MAX, len(orig) + 4)):
             if not any(f"r{i}_{j}" in params for j in range(len(cols))):
                 continue
             raw_rows.append({k: params.get(f"r{i}_{j}", "") for j, (_l, k) in enumerate(cols)})
         rows, err = self.sale_rows_from_form(raw_rows, kind, allowed_pcts={
-            self.sale_row_pct(r) for r in self.sale_records_to_rows(recs)} - {""})
+            self.sale_row_pct(r) for r in orig} - {""}, orig=orig)
         if err:
             return {"ok": False, "lines": [f"✖ {err}"]}
         (ok, msg), lines, new_ids = self.live_run(
@@ -35339,7 +35650,7 @@ function(){O.innerHTML='<div class="note">📴</div>'});
             params.get("note"), kind=kind, force=True)
         return {"ok": bool(ok), "lines": [msg] + self.live_lines(lines), "ids": new_ids}
 
-    LIVE_SALE_EDIT_MAX = 60          # سطور فاتورة واحدة في صفحة تعديلها (الموجودة وأربعة فارغة للإضافة)
+    LIVE_SALE_EDIT_MAX = 60          # سطور فاتورة واحدة في صفحة تعديلها (أو أكثر: كل الموجودة وأربعة فارغة للإضافة)
 
     def live_view_sedit(self, period, params):
         """✏️ تعديل فاتورة مبيعات من الرابط: رأسها (الاسم والرقم والتاريخ والبيان) وكل سطورها، وسطورٌ فارغة للإضافة —
@@ -35355,9 +35666,9 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         recs = self.get_sale_invoice_records(key)
         kind = self.sale_kind_inferred(next((r.get("sale_kind") for r in recs if r.get("sale_kind")), ""),
                                        {r.get("النوع") for r in recs})
-        rows = self.sale_records_to_rows(recs)
+        rows = self.sale_rows_for_edit(recs, kind)
         note = self.sale_invoice_note_split(rows)
-        cols = self.live_sale_edit_cols(kind)
+        cols = self.live_sale_edit_cols(kind, rows)
         message = params.get("_message") or {}
         values = dict(message.get("values") or {}) if message and not message.get("ok") else {}
         if not values:
@@ -35369,9 +35680,9 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         fields = [("name", "الاسم", "select", list(self.get_supplier_name_values_no_mustarja()), key[2]),
                   ("invoice", "رقم الفاتورة", "text", None, key[0]), ("date", "التاريخ", "date", None, str(key[1])[:10]),
                   ("note", "البيان", "text", None, "")]
-        count = min(self.LIVE_SALE_EDIT_MAX, len(rows) + 4)
+        count = len(rows) + 4            # (2.16) كل السطور دائماً: ما زاد على 60 كان لا يظهر فيُحذف بالحفظ
         form = self.live_form_html(params, {"a": "sale_save", "v": "sedit", "id": params.get("id"),
-                                            "mid": inv.get("رقم الفاتورة")},
+                                            "mid": inv.get("رقم الفاتورة"), "cols": ",".join(k for _l, k in cols)},
                                    fields, values, rows=cols, row_count=count, submit="💾 حفظ الفاتورة")
         head = (f'<div class="mv"><div class="mvh"><b>فاتورة مبيعات {esc(kind)} ({esc(key[0] or "-")})</b> · '
                 f'{esc(key[2])} · فترة {esc(self.inv_period(inv))}</div></div>')
@@ -36528,7 +36839,7 @@ margin-left:4px}
         win.focus_force()
         ctk.CTkLabel(win, text=f"🔢 ترقيم فواتير مبيعات {kind} تلقائياً", font=(UI_FONT, 18, "bold"),
                      text_color="#d4af37").pack(pady=(16, 4))
-        ctk.CTkLabel(win, text="اكتب الرقم الذي يبدأ منه الترقيم (مثل 1001 أو F-0001) واحفظه —\n"
+        HelpLabel(win, text="اكتب الرقم الذي يبدأ منه الترقيم (مثل 1001 أو F-0001) واحفظه —\n"
                                f"ثم تأخذ كل فاتورة {kind} جديدة الرقم التالي تلقائياً، ولا يتكرر رقم مستخدم.\n"
                                "لكل نوع ترقيمه: اختر النوع من «نوع العملية» لضبط ترقيمه",
                      font=(UI_FONT, 12), text_color="#8b8f95", justify="center", wraplength=520).pack(pady=(0, 12))
@@ -36690,7 +37001,7 @@ margin-left:4px}
     def build_sales_suspended_ui(self, parent):
         head = ctk.CTkFrame(parent, fg_color="transparent")
         head.pack(fill="x", padx=20, pady=(12, 4))
-        ctk.CTkLabel(head, text="⏸️ الفواتير المعلّقة (لم تُرحَّل — بلا أثر على الأرصدة)",
+        ctk.CTkLabel(head, text="⏸️ الفواتير المعلّقة",
                      font=ctk.CTkFont(family=UI_FONT, size=18, weight="bold"),
                      text_color="#d4af37").pack(side="right", padx=10)
         ctk.CTkButton(head, text="حذف 🗑️", font=(UI_FONT, 14, "bold"), width=120, height=34,
@@ -36707,7 +37018,7 @@ margin-left:4px}
 
         self.lbl_suspended_totals = ctk.CTkLabel(parent, text="", font=(UI_FONT, 15, "bold"), text_color="#d4af37")
         self.lbl_suspended_totals.pack(fill="x", padx=20, pady=(0, 6))
-        ctk.CTkLabel(parent, text="اضغط مرتين على أي فاتورة (أو Enter) لفتحها في «إصدار مبيعات» "
+        HelpLabel(parent, text="اضغط مرتين على أي فاتورة (أو Enter) لفتحها في «إصدار مبيعات» "
                                   "واستكمالها من حيث توقفت — وعند ترحيلها تنتقل إلى «المبيعات الصادرة»",
                      font=(UI_FONT, 11), text_color="#aaaaaa").pack(pady=(0, 8))
 
@@ -36756,7 +37067,7 @@ margin-left:4px}
                 text=(f"عدد الفواتير المعلّقة: {len(recs)}  |  الذهب: {grand['ذهب']:.2f}  |  "
                       f"الفصوص: {grand['فصوص']:.2f}  |  الأحجار بعد الخصم: {grand['أحجار بعد الخصم']:.2f}  |  "
                       f"الماس: {grand['الماس']:.2f}  |  الخياس: {grand['خياس']:.2f} جم") if recs
-                else "لا توجد فواتير معلّقة — «⏸️ تعليق الفاتورة» في «إصدار مبيعات» يحفظها هنا")
+                else "لا توجد فواتير معلّقة")
         self.update_suspended_count()
 
     def refresh_sales_table(self):
@@ -36791,7 +37102,8 @@ margin-left:4px}
             elif t == "مبيعات فصوص وأحجار":
                 if inv.get("trees_count") == 3.0:
                     data["stones"] += inv.get("قبل", 0.0)  # الوزن الخام قبل الخصم (للعرض على الفاتورة)
-                    data["stones_discount"] = f"{inv['الوزن']:.2f}"  # القيمة بعد الخصم (٣٠٪) وهي المعتمدة محاسبياً
+                    # القيمة بعد الخصم (٣٠٪) وهي المعتمدة محاسبياً — مجموعُ سطورها كبقية الأعمدة (2.16)
+                    data["stones_discount"] = f"{float(data['stones_discount'] or 0) + inv['الوزن']:.2f}"
                     data["voucher"] = data["voucher"] or inv.get("البيان", "")
                 else:
                     data["gems"] += inv["الوزن"]
@@ -37344,19 +37656,23 @@ margin-left:4px}
         for d in out.values():
             for k in ("gold", "gems", "stones", "stones_discount", "diamond", "khayas", "khayas_polish", "khayas_assembler"):
                 d[k] = round(d[k], 2)
+            if d["kind"]:                       # (2.16) نوع سطره في فاتورته (سطر ماسٍ في فاتورة ذهب)
+                d["kind"] = self.sale_row_kind({"أحجار": d["stones"], "أحجار بعد الخصم": d["stones_discount"],
+                                                "الماس": d["diamond"]}, d["kind"])
         self.__dict__["_sb_sale_idx"] = (sig, out)
         return out
 
-    def sb_apply_sale(self, rec, gems, stones, disc, diamond, name, date, kind, period=None):
+    def sb_apply_sale(self, rec, gems, stones, disc, diamond, name, date, kind, period=None, cleared=()):
         """قيم فاتورة البيع في سجل القالب: الفصوص والأحجار ونسبة خصمها والماس (ما بيع فعلاً)، والنوع، والعميل والتاريخ
         إن لم يُكتبا — ويصير الطقم مولَّداً. period: فترة فاتورة البيع — خانةٌ لم تُكتب في القالب تُختم بها في تفصيل
         الخزينة (sb_set_kind_mark).
         خانةٌ لا تظهر في نوع البيع (1.93: الماس في عملية الذهب، والفصوص والأحجار في عملية الماس) وليس لها قيمة في
         الفاتورة لا تُكتب: قيمة القالب فيها تبقى كما هي — فبيع طقمٍ بالذهب لا يمسح ماسه من القالب (ولا يتغيّر صافيه).
-        وفاتورةٌ أقدم فيها قيمة لتلك الخانة (قبل 1.93) تُكتب كما كانت"""
+        وفاتورةٌ أقدم فيها قيمة لتلك الخانة (قبل 1.93) تُكتب كما كانت
+        cleared (2.16): خاناتٌ كانت لها قيمة في الفاتورة ومسحها تعديلها — تُمسح من القالب ولو كانت مخفية"""
         hidden = self.sale_hidden_keys(kind) if kind in self.SALE_KINDS else set()
         for field, sale_key, val in (("gems", "فصوص", gems), ("stones", "أحجار", stones), ("diamond", "الماس", diamond)):
-            if sale_key in hidden and not val:
+            if sale_key in hidden and not val and sale_key not in cleared:
                 continue
             rec[field] = round(val, 2) if val else None
             self.sb_set_kind_mark(rec, field, at=date, period=period)
@@ -37392,11 +37708,83 @@ margin-left:4px}
             rec = self.sb_new_record(key)
             rec["source"] = "sale"
         self.sb_apply_sale(rec, num("فصوص"), num("أحجار"), num("أحجار بعد الخصم"), num("الماس"), name, full_dt, kind,
-                           period=period)
+                           period=period, cleared=row.get("_cleared") or ())
         step = getattr(self, "_undo_open", None)
         if step is not None:
             step.setdefault("settings", {}).setdefault(skey, old_raw)
         return self.sb_save(rec)
+
+    # ── (2.16) تعديل الفاتورة ينعكس على القالب: بوليش 2 المُرحَّل منه، ووزنه النهائي، وقالب رقمٍ خرج من الفاتورة ──
+    def sb_polish2_set(self, set_number, khayas=None, after=None, save=True):
+        """يعدّل حركتي بوليش 2 المُرحَّلتين من القالب لرقم التشغيل: khayas خياسه الجديد (يتغيّر «قبل» و«بعد» كما هو — الوزن
+        النهائي لا يتغيّر بالخياس)، و after وزنه النهائي الجديد («قبل» يتبعه بالخياس نفسه). الحركة نفسها تُعدَّل: لا حركة
+        جديدة ولا حذف. save=False: فحصٌ قبل أي كتابة. يرجع (تمّ؟، سبب المنع)"""
+        key = self.normalize_set_number(set_number)
+        moves = self.sb_moves_index().get(key, {})
+        ins, outs = moves.get("p2_before") or [], moves.get("p2_after") or []
+        if not ins or not outs:
+            return False, (f"خياس بوليش 2 لرقم التشغيل ({key}) مصدره «قالب رقم التشغيل» وبوليشه 2 غير مكتمل فيه "
+                           f"(«{'بعد' if ins else 'قبل'}» لم يُرحَّل) — أكمله في القالب ثم عدّل الفاتورة")
+        now_in, now_out = (sum(i.get("الوزن", 0.0) or 0.0 for i in lst) for lst in (ins, outs))
+        khayas = round(now_in - now_out, 2) if khayas is None else khayas
+        new_out = now_out if after is None else after
+        plan = []
+        for lst, now, new in ((outs, now_out, new_out), (ins, now_in, new_out + khayas)):
+            weight = round((lst[-1].get("الوزن", 0.0) or 0.0) + new - now, 2)
+            if abs(new - now) < 0.005:
+                continue
+            if weight <= 0:
+                return False, f"خياس بوليش 2 لرقم التشغيل ({key}): الوزن الناتج في القالب غير صحيح ({weight:.2f})"
+            plan.append((lst[-1], weight))
+        for inv, _w in plan:
+            if self.is_period_locked(self.inv_period(inv)):
+                return False, (f"بوليش 2 لرقم التشغيل ({key}) مُرحَّل من القالب في فترة مقفلة ({self.inv_period(inv)}) — "
+                               "افتح الفترة أولاً")
+        if save:
+            for inv, weight in plan:
+                inv["الوزن"] = weight
+                if self.save_invoice_to_db(inv["رقم الفاتورة"], inv) is False:
+                    return False, f"تعذّر حفظ بوليش 2 لرقم التشغيل ({key}) في القالب"
+        return True, ""
+
+    def sb_final_from_sale(self, set_number, gold):
+        """وزن الطقم النهائي في القالب (بعد بوليش 2) حين كان صافيه هو الذهب المبيع وعُدِّل الذهب أو الأجزاء في الفاتورة:
+        الذهب الجديد + فصوص القالب وأحجاره وماسه — فيبقى الصافي = الذهب المبيع كما كان. حسابٌ فقط (None: لا قالب أو لا ذهب)"""
+        rec = self.sb_load(set_number)
+        if rec is None or not gold or gold <= 0:
+            return None
+        return round(gold + sum(self.sb_num(rec.get(f)) or 0.0 for f in ("gems", "stones", "diamond")), 2)
+
+    def sb_forget_sale(self, set_number, old_row, customer=""):
+        """رقمٌ خرج من الفاتورة بالتعديل (حُذف سطره أو صُحّح رقمه) ولم يعد مباعاً: قالبٌ أنشأه البيع وحده (source «sale»)
+        تُمسح منه قيم ذلك البيع — وإن لم يبق فيه شيء ولا للرقم شغلٌ في الأقسام يُزال، فلا يبقى طقمٌ «جاهز للبيع» لا وجود
+        له. قالبٌ بناه المستخدم لا يُمسّ. خطوة التراجع نفسها تعيده"""
+        key = self.normalize_set_number(set_number)
+        rec = self.sb_load(key)
+        if rec is None or rec.get("source") != "sale" or self.sb_is_sold(key):
+            return False
+        for field, k in (("gems", "فصوص"), ("stones", "أحجار"), ("diamond", "الماس")):
+            if abs((self.sb_num(rec.get(field)) or 0.0) - self.safe_float(old_row.get(k))) < 0.005:
+                rec[field] = None
+                self.sb_set_kind_mark(rec, field)
+        if customer and rec.get("customer") == customer:
+            rec["customer"] = ""
+        skey = self.SB_PREFIX + key
+        self._sb_undo_setting(skey)
+        kept = any(self.sb_num(rec.get(f)) is not None for f in self.SB_NUMBER_FIELDS if f != "stones_pct") \
+            or rec.get("pieces") or any(str(rec.get(f) or "").strip() for f in self.SB_TEXT_FIELDS
+                                        if f not in ("date", "kind"))
+        worked = (key in self.sb_moves_index() or key in self.assembler_set_index() or key in self.polish_before_map()
+                  or key in self.sb_mfg_receipts())
+        if kept or worked:
+            rec["status"], rec["produced"] = "", ""
+            return self.sb_save(rec)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM settings WHERE key = ?", (skey,))
+            conn.commit()
+        self._sb_all_cache = None
+        self.mark_backup_dirty()
+        return True
 
     def sb_is_sold(self, set_number):
         """هل لرقم التشغيل فاتورة بيع؟ — الأرقام المباعة تُجمع مرة ما دامت الحركات لم تتغيّر (كشف كل الطقوم
@@ -38510,7 +38898,7 @@ margin-left:4px}
                           command=lambda k=key: self.open_set_number_screen(k),
                           **BUTTON_STYLES["secondary"]).pack(fill="x", padx=8, pady=(0, 4))
         if not key:
-            ctk.CTkLabel(panel, text="ابحث برقم التشغيل لتظهر هنا مراحله التي تمّت: المصنعين والمركبين والبوليش",
+            HelpLabel(panel, text="ابحث برقم التشغيل لتظهر هنا مراحله التي تمّت: المصنعين والمركبين والبوليش",
                          text_color=muted, font=(UI_FONT, 13), wraplength=self.SB_STAGES_W - 30, justify="right",
                          anchor="e").pack(fill="x", padx=8, pady=6)
             return
@@ -40168,7 +40556,8 @@ margin-left:4px}
             return round(v, 2) if sold else None
         return {
             "mfg": (None, track.get("polish_before"), None),            # ٠٫٠٨٪، ٠٫٠٤٪، خياس
-            "polish": (track.get("polish_before"), track.get("polish_after"), track.get("polish_khayas")),
+            "polish": (track.get("polish_before"), track.get("polish_after"),
+                       round(num("khayas_polish"), 2) if sold and num("khayas_polish") > 0 else track.get("polish_khayas")),
             "assembly": (track.get("asm_before"), a_after, track.get("asm_khayas")),
             "gems": sale(gems), "stones": sale(stones), "diamond": sale(diamond),
             "stones_pct": round(disc / stones * 100, 2) if (sold and stones > 0 and disc > 0) else None,
@@ -40185,12 +40574,41 @@ margin-left:4px}
             "date": str(data.get("date") or "")[:10] if sold else "",
         }
 
+    def sb_values_sold(self, v, data):
+        """(2.16) قيم قالب الطقم لسنده في فاتورة بيعه: ما في الفاتورة هو المعتمد (الذهب والأجزاء وخصمها وخياس بوليش 2
+        والبوليش) — كان السند يطبع قيم القالب القديمة بعد تعديل الفاتورة. وجزءٌ لا خانة له في نوع البيع من القالب"""
+        def num(k):
+            return self.safe_float(data.get(k))
+        out, gold = dict(v), num("gold")
+        if num("khayas_polish") > 0:
+            out["p1_khayas"] = round(num("khayas_polish"), 2)
+        if gold <= 0:
+            return out
+        kind = data.get("kind")
+        hidden = self.sale_hidden_keys(kind) if kind in self.SALE_KINDS else set()
+        parts = {f: round(num(f), 2) if num(f) > 0 else (v.get(f) if k in hidden else None)
+                 for f, k in (("gems", "فصوص"), ("stones", "أحجار"), ("diamond", "الماس"))}
+        final, khayas = round(gold + sum(w or 0.0 for w in parts.values()), 2), round(num("khayas"), 2)
+        disc = num("stones_discount")
+        out.update(parts, net=round(gold, 2), final=final, p2_after=final, p2_before=round(final + khayas, 2),
+                   p2_khayas=khayas)
+        if num("stones") > 0:
+            out["stones_disc"] = round(disc, 2)
+            out["stones_pct"] = round(disc / num("stones") * 100, 2)
+        out["bound"] = sale_bound_weight(gold, parts["gems"], out["stones_disc"] if parts["stones"] else 0.0)
+        for f, w in (("gems_ct", parts["gems"]), ("stones_ct", parts["stones"])):
+            if w is None or abs((v.get(f) or 0.0) / self.CARAT_PER_GRAM - w) > 0.006:
+                out[f] = round(w * self.CARAT_PER_GRAM, 2) if w is not None else None
+        return out
+
     def sb_voucher_sections(self, data, rec):
         """أقسام سند رقم التشغيل من قالبه (1.79): مفاتيح set_voucher_sections نفسها، ومعها model وlabel وpieces
         (جدول القطع) وpieces_totals (أوزانه حسب النوع) وfinal_values (جدول «الوزن النهائي»)"""
         key = self.normalize_set_number(data.get("set_number"))
         v = self.sb_values(key, rec)
         sold = data.get("invoice_no") is not None
+        if sold:
+            v = self.sb_values_sold(v, data)
         kind = rec.get("kind") or (data.get("kind") if sold else "") or ("الماس" if v["diamond"] else "ذهب")
         return {
             "mfg": (v["p08"], v["p04"], v["mfg_khayas"]),
@@ -40625,7 +41043,7 @@ margin-left:4px}
         body.pack(fill="both", expand=True)
         muted = (UI["muted"], "#9AA4B2")
         ctk.CTkLabel(body, text="🏷️ هوية المصنع", font=(UI_FONT, 20, "bold"), text_color=UI_TITLE).pack(pady=(14, 2))
-        ctk.CTkLabel(body, text="الشعار وبيانات المصنع في كل المطبوعات (الترويسة، وقالب رقم التشغيل، والتذاكر) وفي "
+        HelpLabel(body, text="الشعار وبيانات المصنع في كل المطبوعات (الترويسة، وقالب رقم التشغيل، والتذاكر) وفي "
                                 "الواجهة — لهذا المصنع وحده", font=(UI_FONT, 13), text_color=muted).pack(padx=16)
         state = {"mode": "keep", "orig": None, "clean": None}
 
@@ -40723,7 +41141,7 @@ margin-left:4px}
             ent.insert(0, current.get(key, ""))
             ent.grid(row=row, column=2 - col, padx=6, pady=5, sticky="ew")
             entries[key] = ent
-        ctk.CTkLabel(form, text="الأسطر الفارغة لا تُطبع. رقم السجل يُكتب في الترويسة بالعربية والإنجليزية.",
+        HelpLabel(form, text="الأسطر الفارغة لا تُطبع. رقم السجل يُكتب في الترويسة بالعربية والإنجليزية.",
                      font=(UI_FONT, 12), text_color=muted).grid(row=9, column=0, columnspan=4, pady=(2, 10))
 
         def form_data():
@@ -40814,10 +41232,15 @@ margin-left:4px}
     SALES_SUMMARY_TEXT_COLS = ("البيان",)     # نص لا رقم: لا يدخل صف الإجمالي
     SALES_SUMMARY_RATIOS = (0.35, 0.95, 0.9, 0.8, 0.8, 0.9, 0.75, 0.9, 0.8, 0.95, 0.95, 1.5)
 
-    def sales_summary_columns(self, kind=None):
-        """(2.01) أعمدة فاتورة المبيعات ونِسَب عرضها لنوعها: في الماس بلا «الأحجار بعد الخصم» (لا خصم) — والبيان في
-        النوعين"""
-        drop = {"الأحجار بعد الخصم"} if "أحجار بعد الخصم" in self.SALE_KIND_DERIVED.get(kind, {}) else set()
+    def sales_summary_columns(self, kind=None, rows=()):
+        """(2.01) أعمدة فاتورة المبيعات ونِسَب عرضها لنوعها: في الماس بلا «الأحجار بعد الخصم» (لا خصم) و(2.16) بلا
+        «الفصوص» — إلا وفي rows (صفوف الفاتورة) سطرٌ بخصم أو بفصوص؛ والبيان في النوعين"""
+        drop = set()
+        if "أحجار بعد الخصم" in self.SALE_KIND_DERIVED.get(kind, {}):
+            if not any(abs((r.get("الأحجار") or 0.0) - (r.get("الأحجار بعد الخصم") or 0.0)) > 0.005 for r in rows):
+                drop.add("الأحجار بعد الخصم")
+            if not any(r.get("الفصوص") for r in rows):
+                drop.add("الفصوص")
         pairs = [(c, r) for c, r in zip(self.SALES_SUMMARY_COLS, self.SALES_SUMMARY_RATIOS) if c not in drop]
         return tuple(c for c, _r in pairs), tuple(r for _c, r in pairs)
 
@@ -40917,7 +41340,7 @@ margin-left:4px}
         date_part = str(date_str or "")[:10]
         time_part = str(date_str or "")[11:16]
 
-        cols, ratios = self.sales_summary_columns(next((d.get("kind") for d in rows_data if d.get("kind")), None))
+        cols, ratios = self.sales_summary_columns(next((d.get("kind") for d in rows_data if d.get("kind")), None), rows)
         table_w = PW - 2 * M
         col_ws = [table_w * r / sum(ratios) for r in ratios]
         lefts = [PW - M - sum(col_ws[:i + 1]) for i in range(len(cols))]   # الحافة اليسرى لكل عمود
@@ -41198,9 +41621,12 @@ margin-left:4px}
 
             # الأوزان: الصف الأول أربع خانات، والثاني الماس والقائم ثم المقيد عريضاً — وفي الماس (2.01) لا خصم:
             # الأحجار كاملة والماس في الصف الأول، والقائم والمقيد عريضين في الثاني
-            if "أحجار بعد الخصم" in self.SALE_KIND_DERIVED.get(t.get("kind"), {}):
-                rows = ([("الذهب", t["gold"], 1), ("الفصوص", t["gems"], 1), ("الأحجار", t["stones"], 1),
-                         ("الماس", t["diamond"], 1)],
+            if "أحجار بعد الخصم" in self.SALE_KIND_DERIVED.get(t.get("kind"), {}) \
+                    and abs(t["stones"] - t["stones_after"]) <= 0.005:
+                # (2.16) الماس بلا خانة الفصوص (إلا تذكرة فاتورةٍ أقدم فيها فصوص)
+                first = [("الذهب", t["gold"]), ("الفصوص", t["gems"]), ("الأحجار", t["stones"]), ("الماس", t["diamond"])]
+                first = [c_ for c_ in first if c_[0] != "الفصوص" or c_[1]]
+                rows = ([(lbl, val, 4 / len(first)) for lbl, val in first],
                         [("الوزن القائم", t["standing"], 2), ("الوزن المقيد", t["bound"], 2)])
             else:
                 rows = ([("الذهب", t["gold"], 1), ("الفصوص", t["gems"], 1), ("الأحجار", t["stones"], 1),
@@ -41980,7 +42406,7 @@ margin-left:4px}
         win.focus_force()
         ctk.CTkLabel(win, text="📊 أداء العمال — نسبة الفاقد إلى الإنتاج (بالألف)", font=(UI_FONT, 19, "bold"),
                      text_color=UI_TITLE).pack(pady=(14, 2))
-        ctk.CTkLabel(win, text="الفاقد = ذهب/صافي − المرجع ٧٥٠ (بعد المسموح ٨/٤)  ·  النسبة = الفاقد ÷ الإنتاج × ١٠٠٠  "
+        HelpLabel(win, text="الفاقد = ذهب/صافي − المرجع ٧٥٠ (بعد المسموح ٨/٤)  ·  النسبة = الفاقد ÷ الإنتاج × ١٠٠٠  "
                                "·  الاتجاه من آخر فترتين منتهيتين  ·  السالب زيادة لصالح العامل",
                      font=(UI_FONT, 12), text_color=UI["muted"]).pack(pady=(0, 6))
         bar = ctk.CTkFrame(win, fg_color="transparent")
@@ -41998,7 +42424,7 @@ margin-left:4px}
         trend_box.pack(side="bottom", fill="x", padx=18, pady=(2, 4))
         trend_head = ctk.CTkFrame(trend_box, fg_color="transparent")
         trend_head.pack(fill="x", padx=12, pady=(6, 0))
-        trend_title = ctk.CTkLabel(trend_head, text="حدّد عاملاً لرؤية اتجاهه مقابل متوسط القسم",
+        trend_title = ctk.CTkLabel(trend_head, text="",
                                    font=(UI_FONT, 13, "bold"), text_color=UI_TITLE)
         trend_title.pack(side="right")
         for si, name in enumerate(("العامل", "متوسط القسم")):
@@ -42247,7 +42673,7 @@ margin-left:4px}
         tiles["ratio"][0].configure(text="\n".join(
             f"{self.get_display_label(sec)}: " + (f"{rs[sec]:,.2f} ‰" if rs[sec] is not None else "—")
             for sec in self.WORKER_SECTIONS), font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"))
-        tiles["ratio"][1].configure(text="الفاقد ÷ الإنتاج × ١٠٠٠ — الفترة المعروضة")
+        tiles["ratio"][1].configure(text=f"فترة {data['month']}")
         tiles["sales"][0].configure(text=f"{en(k['sales'])} جم")
         tiles["sales"][1].configure(text=delta(k["sales"], k["prev_sales"]) or f"الوارد {en(k['inbound'])} جم")
         P = data["periods"]
@@ -42443,7 +42869,10 @@ margin-left:4px}
                 if not self._PERIOD_RE.match(self.inv_period(inv) or ""):
                     problems.append(f"فترة غير صالحة «{self.inv_period(inv)}»")
                 w = inv.get("الوزن")
-                if not isinstance(w, (int, float)) or w < 0:
+                # (2.16) صافي الطقم (خسارة) وخياس المركب سطران معلوماتيان قد يكونان سالبين: ليسا خطأً
+                info = inv.get("settled_status") == MEMO_STATUS and (inv.get("trees_count") or 0.0) in (
+                    KHAYAS_MARK_NET, KHAYAS_MARK_ASSEMBLER)
+                if not isinstance(w, (int, float)) or (w < 0 and not info):
                     problems.append(f"وزن غير صالح {w!r}")
                 check("سلامة الحركات", not problems,
                       f"حركة {inv.get('رقم الفاتورة')} ({inv.get('الاسم')} — {inv.get('النوع')}): "
@@ -42731,7 +43160,7 @@ margin-left:4px}
         win.focus_force()
         ctk.CTkLabel(win, text="🔎 مراجعة الفترة", font=(UI_FONT, 20, "bold"),
                      text_color=(UI["title"], "#C9D6E8")).pack(pady=(12, 0))
-        ctk.CTkLabel(win, text=("من أين جاءت أرقام الفترة: خياس كل صندوق، والحركات التي أُضيفت بعد إقفال خياسها "
+        HelpLabel(win, text=("من أين جاءت أرقام الفترة: خياس كل صندوق، والحركات التي أُضيفت بعد إقفال خياسها "
                                 "أو تاريخها خارج الفترة، وسجل كل إضافة وتعديل وحذف بوقته"),
                      font=(UI_FONT, 12), text_color=UI["muted"]).pack(pady=(0, 6))
         top = ctk.CTkFrame(win, fg_color="transparent")
@@ -42768,7 +43197,7 @@ margin-left:4px}
         log_tree = self.create_standard_treeview(f2, cols2, height=8)
         for c, w in zip(cols2, (140, 110, 80, 120, 110, 60, 80, 330, 110)):
             log_tree.column(c, width=w, anchor="center")
-        ctk.CTkLabel(win, text=("السجل يبدأ من الإصدار 1.77 — وما قبله تكشفه القائمة الأولى من أرقام الحركات وتواريخها. "
+        HelpLabel(win, text=("السجل يبدأ من الإصدار 1.77 — وما قبله تكشفه القائمة الأولى من أرقام الحركات وتواريخها. "
                                 "«نقل المحدد إلى فترة تاريخه» خطوة تراجع واحدة (Ctrl+Z)."),
                      font=(UI_FONT, 11), text_color=UI["muted"]).pack(pady=(0, 2))
 
@@ -42843,7 +43272,7 @@ margin-left:4px}
 
         ctk.CTkLabel(win, text="🩺 فحص سلامة الحسابات", font=(UI_FONT, 20, "bold"),
                      text_color=(UI["title"], "#C9D6E8")).pack(pady=(14, 0))
-        ctk.CTkLabel(win, text="يطابق الخزينة والصناديق والكشوف والمبيعات والمواد والقيود في كل فترة — قراءة فقط",
+        HelpLabel(win, text="يطابق الخزينة والصناديق والكشوف والمبيعات والمواد والقيود في كل فترة — قراءة فقط",
                      font=(UI_FONT, 12), text_color=UI["muted"]).pack(pady=(0, 6))
         summary = ctk.CTkLabel(win, text="جاري الفحص…", font=(UI_FONT, 16, "bold"), corner_radius=10,
                                fg_color=(UI["surface_alt"], "#1D232B"), height=40)
@@ -43789,7 +44218,7 @@ margin-left:4px}
         tab = self.tabview.tab("الحسابات")
 
         ctk.CTkLabel(tab, text="🌳 الحسابات", font=ctk.CTkFont(family=UI_FONT, size=18, weight="bold"), text_color="#d4af37").pack(pady=(15, 8))
-        ctk.CTkLabel(tab, text="اضغط مرتين على أي حساب فرعي لفتح كشف حسابه مباشرة", font=(UI_FONT, 12), text_color="#aaaaaa").pack(pady=(0, 8))
+        HelpLabel(tab, text="اضغط مرتين على أي حساب فرعي لفتح كشف حسابه مباشرة", font=(UI_FONT, 12), text_color="#aaaaaa").pack(pady=(0, 8))
 
         tree_frame = ttk.Frame(tab)
         tree_frame.pack(fill="both", expand=True, padx=20, pady=10)
@@ -44437,7 +44866,7 @@ margin-left:4px}
         entry = ctk.CTkEntry(win, font=(UI_FONT, 17, "bold"), justify="center", width=320, height=42)
         entry.insert(0, old)
         entry.pack(pady=4)
-        ctk.CTkLabel(win, text=f"يتغيّر في كل حركاته ({n}) وكل الشاشات — والأرقام والأرصدة كما هي",
+        HelpLabel(win, text=f"يتغيّر في كل حركاته ({n}) وكل الشاشات — والأرقام والأرصدة كما هي",
                      font=(UI_FONT, 12), text_color=(UI["muted"], "#9AA4B2")).pack(pady=(4, 0))
 
         def save(_e=None):
@@ -44539,7 +44968,7 @@ margin-left:4px}
         win.configure(fg_color=(UI["canvas"], "#10141A"))
         ctk.CTkLabel(win, text=f"📅 نقل ({name}) — {label}", font=(UI_FONT, 19, "bold"),
                      text_color=UI_TITLE).pack(pady=(14, 2))
-        ctk.CTkLabel(win, text=f"من فترة {source} — اختر السنة ثم الشهر الذي ينتقل إليه بكل حركاته",
+        ctk.CTkLabel(win, text=f"من فترة {source}",
                      font=(UI_FONT, 13), text_color=(UI["muted"], "#9AA4B2")).pack(pady=(0, 8))
         recorded = set(self.get_recorded_periods())
         state = {"target": "", "year": source[:4]}
@@ -44555,7 +44984,7 @@ margin-left:4px}
         year_menu.pack(side="right")
         grid = ctk.CTkFrame(win, fg_color="transparent")
         grid.pack(pady=8)
-        ctk.CTkLabel(win, text="• الشهر الذي فيه حركات مسجّلة", font=(UI_FONT, 11),
+        HelpLabel(win, text="• الشهر الذي فيه حركات مسجّلة", font=(UI_FONT, 11),
                      text_color=(UI["muted"], "#9AA4B2")).pack()
         preview = ctk.CTkLabel(win, text="", font=(UI_FONT, 14), justify="right", anchor="e", wraplength=700,
                                text_color=(UI["ink"], "#E5E7EB"))
@@ -44656,7 +45085,7 @@ margin-left:4px}
         if selected_branch:
             ctk.CTkLabel(win, text=f"الفرع المحدد: {selected_branch}", font=(UI_FONT, 12, "bold"), text_color="#aaaaaa").pack(pady=(0, 6))
         if is_khayas_branch:
-            ctk.CTkLabel(win, text="سيُضاف كصندوق خياس فعّال بصرف/قبض خاص به\nويظهر في مراحل التصنيع وصناديق الخياس وشاشة الخسائر", font=(UI_FONT, 11), text_color="#2ecc71").pack(pady=(0, 6))
+            HelpLabel(win, text="سيُضاف كصندوق خياس فعّال بصرف/قبض خاص به\nويظهر في مراحل التصنيع وصناديق الخياس وشاشة الخسائر", font=(UI_FONT, 11), text_color="#2ecc71").pack(pady=(0, 6))
 
         ctk.CTkLabel(win, text="اسم الحساب:", font=(UI_FONT, 13, "bold"), text_color="#1f77b4").pack(pady=(5, 3))
         entry = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="right", width=280, height=38)
@@ -44843,7 +45272,7 @@ margin-left:4px}
         # ====== لوحة إجراءات الفاتورة المحددة ======
         action_bar = ctk.CTkFrame(tab, corner_radius=10, fg_color=(UI["surface_alt"], "#1D232B"))
         action_bar.pack(fill="x", padx=20, pady=(0, 15))
-        self.lbl_archive_selected = ctk.CTkLabel(action_bar, text="اختر فاتورة من الجدول أعلاه لعرض إجراءاتها", font=(UI_FONT, 13, "bold"), text_color="#aaaaaa")
+        self.lbl_archive_selected = ctk.CTkLabel(action_bar, text="", font=(UI_FONT, 13, "bold"), text_color="#aaaaaa")
         self.lbl_archive_selected.pack(side="right", padx=15, pady=12)
 
         ctk.CTkButton(action_bar, text="إغلاق ✖️", font=(UI_FONT, 13, "bold"), fg_color="#8b0000", hover_color="#a52a2a", width=110, height=38, command=lambda: self.navigate_to_screen("أرشيف الفواتير")).pack(side="left", padx=8, pady=10)
@@ -45411,7 +45840,7 @@ margin-left:4px}
         entry_note.pack(pady=8)
         entries_edit.append(entry_note)
         if partner is not None:
-            ctk.CTkLabel(win, text=f"قيد يومي ({inv.get('set_number') or '-'}): المبلغ والتاريخ والبيان والحذف تُطبَّق "
+            HelpLabel(win, text=f"قيد يومي ({inv.get('set_number') or '-'}): المبلغ والتاريخ والبيان والحذف تُطبَّق "
                                    f"على طرفيه معاً — والطرف الآخر «{partner.get('الاسم')}»",
                          font=(UI_FONT, 12), wraplength=440, text_color=(UI["muted"], "#9AA4B2")).pack(pady=(0, 4))
 
@@ -45714,7 +46143,7 @@ class RestoreWindow(ctk.CTkToplevel):
         self.configure(fg_color=(UI["canvas"], "#10141A"))
         ctk.CTkLabel(self, text="↩️ استعادة البيانات من فلاشة أو قرص", font=(UI_FONT, 20, "bold"),
                      text_color=UI_TITLE).pack(pady=(14, 2))
-        ctk.CTkLabel(self, text="صِل الفلاشة واختر النسخة: تعود كل البيانات كما كانت على الجهاز الذي أُخذت منه."
+        HelpLabel(self, text="صِل الفلاشة واختر النسخة: تعود كل البيانات كما كانت على الجهاز الذي أُخذت منه."
                      + (f"\n{note}" if note else ""), font=(UI_FONT, 13), justify="center", wraplength=740,
                      text_color=(UI["muted"], "#9AA4B2")).pack(pady=(0, 6))
         foot = ctk.CTkFrame(self, fg_color="transparent")
@@ -47240,7 +47669,7 @@ class AdminPanel(StableWindowMixin, ctk.CTk):
         body.pack(fill="both", expand=True)
         ctk.CTkLabel(body, text=f"🌐 الرابط المباشر — {business_name}", font=(UI_FONT, 19, "bold"),
                      text_color=UI_TITLE).pack(pady=(14, 4))
-        ctk.CTkLabel(body, text="الرابط يظهر هنا وحده: مفتاحه يُنشأ على جهازك، وجهاز المصنع يعرف بصمته فقط فلا يراه ولا "
+        HelpLabel(body, text="الرابط يظهر هنا وحده: مفتاحه يُنشأ على جهازك، وجهاز المصنع يعرف بصمته فقط فلا يراه ولا "
                                 "يُكوّنه. افتحه من هنا، أو انسخه أو امسح رمزه بجوالك.", font=(UI_FONT, 13), wraplength=720,
                      justify="right", text_color=UI["muted"]).pack(padx=16)
         status = ctk.CTkLabel(body, text="⏳ جارٍ الفحص…", font=(UI_FONT, 15, "bold"), wraplength=720, justify="right")
@@ -47260,7 +47689,7 @@ class AdminPanel(StableWindowMixin, ctk.CTk):
                                   placeholder_text="desktop-xxxx.tailxxxx.ts.net")
         manual_box.pack(side="right", padx=4)
         manual_box.insert(0, (self.client_live_manual_address(client_id) or "").replace("https://", ""))
-        ctk.CTkLabel(body, text="موقع Tailscale ← Machines ← جهاز المصنع ← انسخ اسمه الكامل (ينتهي بـ ts.net) والصقه هنا "
+        HelpLabel(body, text="موقع Tailscale ← Machines ← جهاز المصنع ← انسخ اسمه الكامل (ينتهي بـ ts.net) والصقه هنا "
                                 "ثم «💾 حفظ العنوان». المفتاح يُنشأ هنا ويُضاف للعنوان فيصير هو الرابط.",
                      font=(UI_FONT, 12), wraplength=720, justify="right", text_color=UI["muted"]).pack(padx=16)
         qr = tk.Canvas(body, width=200, height=200, highlightthickness=0, bg="#FFFFFF")
@@ -47532,14 +47961,14 @@ class AdminPanel(StableWindowMixin, ctk.CTk):
         ent_day = ctk.CTkEntry(day_row, width=150, height=36, justify="center", font=(UI_FONT, 14),
                                placeholder_text="YYYY-MM-DD")
         ent_day.pack(side="right")
-        ctk.CTkLabel(day_row, text="(يعمل الحساب حتى نهاية هذا اليوم)", font=(UI_FONT, 12),
+        HelpLabel(day_row, text="(يعمل الحساب حتى نهاية هذا اليوم)", font=(UI_FONT, 12),
                      text_color=UI["muted"]).pack(side="right", padx=8)
 
         quick = ctk.CTkFrame(period, fg_color="transparent")
         quick.pack(anchor="e", padx=16, pady=(6, 2))
         lbl_preview = ctk.CTkLabel(period, text="", font=(UI_FONT, 13, "bold"), text_color=UI["primary"])
         lbl_preview.pack(anchor="e", padx=16, pady=(4, 2))
-        ctk.CTkLabel(period, text="التمديد يبدأ من نهاية المدة الحالية — أو من اليوم إن كانت منتهية.",
+        HelpLabel(period, text="التمديد يبدأ من نهاية المدة الحالية — أو من اليوم إن كانت منتهية.",
                      font=(UI_FONT, 12), text_color=UI["muted"]).pack(anchor="e", padx=16, pady=(0, 4))
 
         def entered_day():
@@ -47626,9 +48055,9 @@ class AdminPanel(StableWindowMixin, ctk.CTk):
                                 font=(UI_FONT, 14), justify="center")
         combo.set(str(saved["max"]) if saved["max"] else ACCESS_UNLIMITED)
         combo.pack(side="right")
-        ctk.CTkLabel(lim_row, text="(اختر أو اكتب أي رقم)", font=(UI_FONT, 12),
+        HelpLabel(lim_row, text="(اختر أو اكتب أي رقم)", font=(UI_FONT, 12),
                      text_color=UI["muted"]).pack(side="right", padx=8)
-        ctk.CTkLabel(dev_card, text="المسموح أقدم الأجهزة دخولاً بقدر العدد. أزل جهازاً ليحلّ مكانه جهاز آخر — "
+        HelpLabel(dev_card, text="المسموح أقدم الأجهزة دخولاً بقدر العدد. أزل جهازاً ليحلّ مكانه جهاز آخر — "
                                     "والجهاز المُزال إن كان مفتوحاً يتوقف خلال ٣٠ ثانية.",
                      font=(UI_FONT, 12), text_color=UI["muted"], wraplength=600, justify="right").pack(anchor="e", padx=16)
         dev_list = ctk.CTkFrame(dev_card, fg_color="transparent")
@@ -47788,7 +48217,7 @@ class AdminPanel(StableWindowMixin, ctk.CTk):
         ent_pass = ctk.CTkEntry(win, width=250, height=40, justify="center")
         ent_pass.pack()
 
-        ctk.CTkLabel(win, text="ملاحظة: هذا المستخدم هيقدر بس يدخل كأي عميل (انتحال شخصية)،\nمن غير ما يقدر يفتح حسابات جديدة أو يتحكم بصلاحية التعديل.",
+        HelpLabel(win, text="ملاحظة: هذا المستخدم هيقدر بس يدخل كأي عميل (انتحال شخصية)،\nمن غير ما يقدر يفتح حسابات جديدة أو يتحكم بصلاحية التعديل.",
                      font=(UI_FONT, 11), text_color="#aaaaaa", justify="center").pack(pady=12)
 
         lbl_msg = ctk.CTkLabel(win, text="", font=(UI_FONT, 12), text_color="#e74c3c")

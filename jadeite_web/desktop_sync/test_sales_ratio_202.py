@@ -38,7 +38,7 @@ ns = {"json": __import__("json"), "datetime": datetime, "SALE_READ_STATUSES": ("
 for fn in ("sale_standing_weight", "sale_bound_weight"):
     exec(module_src(fn), ns)
 MEMBERS = ("ADD_PCT_LABEL", "RECENT_PCTS_SETTING", "pct_text", "recent_discount_pcts", "discount_pct_choices",
-           "note_recent_pct", "discount_pct_menu", "sale_row_pct", "SALE_CHANGE_FIELDS", "sale_row_changes",
+           "note_recent_pct", "discount_pct_menu", "sale_row_pct", "SALE_CHANGE_FIELDS", "SALE_EDIT_FIELDS", "sale_value_present", "sale_row_changes",
            "sale_change_text", "sale_invoice_changes", "sale_rows_totals", "SALE_TOTAL_LABELS", "sale_changes_brief",
            "sale_edit_summary", "_SET_DIGITS", "normalize_set_number", "inv_period", "ASSEMBLER_KHAYAS_STATUSES",
            "SALE_TYPES", "set_worker_groups", "set_worker_index", "set_manufacturer_names", "set_sale_info", "set_sale_lines",
@@ -64,6 +64,8 @@ exec("class App:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in MEMB
 
     def sb_polish2_khayas(self, sn):
         return None
+
+    SALE_ROW_P2, SALE_ROW_KIND = "_p2", "_kind"
 
     def sale_hidden_keys(self, kind=None):
         return ("الماس",) if kind == "ذهب" else ("أحجار بعد الخصم",)

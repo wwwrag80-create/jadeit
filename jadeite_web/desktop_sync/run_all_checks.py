@@ -129,6 +129,8 @@ CHECKS = [
     ("حذف صندوق خياس: حركاته وحده بلا بوليش 1، والأساسي يُخفى — 2.13", [PY, "test_box_delete_213.py", TARGET]),
     ("زرّ «مباشر» بحاله، والرابط بلا رسائل ولا إشعارات — 2.13.3 / 2.14.0", [PY, "test_link_silent_2133.py", TARGET]),
     ("لا صفّ يُحذف من شهرٍ آخر، ولا حفظٌ يفشل بصمت، والاستعادة — 2.14.0", [PY, "test_row_loss_2140.py", TARGET]),
+    ("تعديل الفاتورة المرحّلة يُعتمد في كل خانة وكل مكان، والماس بلا فصوص — 2.16", [PY, "test_sale_edit_216.py", TARGET]),
+    ("لا نصوص توضيحية في النظام — 2.16", [PY, "test_no_help_texts_216.py", TARGET]),
     ("فتح الشاشات فوراً",        [PY, "test_instant_screens.py", TARGET]),
     ("زر تحديث البرنامج",        [PY, "test_app_update.py", TARGET]),
     ("التحديث السريع .jup",      [PY, "test_hot_update.py", TARGET]),

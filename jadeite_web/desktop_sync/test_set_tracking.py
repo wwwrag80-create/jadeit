@@ -392,7 +392,7 @@ assert 'keys=("قبل", "بعد", "خياس")' in member("attach_assembler_hint"
 editor = member("open_sale_invoice_editor")
 assert 'self.attach_polish_hint(entries["خياس البوليش"], win, entries["set_number"])' in editor
 assert 'self.attach_assembler_hint(entries["خياس المركب"], win, entries["set_number"])' in editor
-assert "خياس البوليش المسجّل" in editor and 'self.set_tracking_values(set_no)["polish_khayas"]' in editor
+assert "offer_source(source)" in editor and 'self.set_tracking_values(set_no)["polish_khayas"]' in editor
 assert "self.autofill_polish_khayas(key)" in member("autofill_assembler_khayas")
 assert "self.set_tracking_values(" in member("set_voucher_sections")
 print("✔ لوحة «🔎 تتبع رقم التشغيل» في شريط الأقسام؛ «قبل البوليش» يُكتب في خانته، وEnter ← رسالة تأكيد "

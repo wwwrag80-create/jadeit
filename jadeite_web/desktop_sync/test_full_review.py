@@ -109,6 +109,7 @@ class Rec:
     """تجربة سلوكية: post_sale_rows يختم الفترة الممرَّرة على كل الحركات"""
     POLISH2_SALE_BAYAN = "خياس بوليش 2"
     SALE_KINDS = ("ذهب", "الماس")
+    SALE_ROW_KIND = "_kind"
 
     def sb_polish2_khayas(self, k): return None
 

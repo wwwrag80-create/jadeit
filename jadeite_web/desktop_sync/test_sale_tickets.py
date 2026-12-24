@@ -154,8 +154,9 @@ assert 'code = t.get("barcode") or t["set_number"]' in draw and "max(0.6, room /
 for label in ("الذهب", "الفصوص", "الأحجار", "بعد الخصم", "الماس", "الوزن القائم", "الوزن المقيد", "الفاتورة", "التاريخ"):
     assert f'"{label}"' in draw, label
 # الماس (2.01): لا «بعد الخصم» في تذكرته — الأحجار كاملة والماس في الصف الأول، والقائم والمقيد عريضين
-dia = draw[draw.index('if "أحجار بعد الخصم" in self.SALE_KIND_DERIVED.get(t.get("kind"), {}):'):draw.index("else:")]
-assert '"بعد الخصم"' not in dia and '("الماس", t["diamond"], 1)]' in dia
+dia = draw[draw.index('if "أحجار بعد الخصم" in self.SALE_KIND_DERIVED.get(t.get("kind"), {})'):draw.index("else:")]
+assert '"بعد الخصم"' not in dia and '("الماس", t["diamond"])]' in dia
+assert 'c_[0] != "الفصوص" or c_[1]' in dia, "(2.16) تذكرة الماس بلا فصوص إلا وفيها فصوص"
 assert '[("الوزن القائم", t["standing"], 2), ("الوزن المقيد", t["bound"], 2)]' in dia
 assert '"kind": d.get("kind") or ""' in body("sale_ticket_data")
 for gone in ("صافي الطقم", "خياس التلميع", "البوليش", "المركب", "العميل", "الصانع", '"الصف"'):

@@ -76,7 +76,7 @@ METHODS = [
     # كل ترحيل وتعديل خطوة تراجع (1.71)
     "push_undo", "_close_undo_step", "update_undo_buttons", "can_undo", "undo_step_label",
 ]
-ATTRS = ["MOVEMENT_NUMBER_FIELDS", "MOVEMENT_NUMBER_LIMIT", "LOCKED_PERIODS_KEY", "CHANGE_LOG_SQL", "CHANGE_LOG_FIELDS", "UNDO_LIMIT", "INVOICE_COLUMNS", "SALE_KIND_GOLD", "SALE_KIND_DIAMOND", "SALE_KINDS", "SALE_KIND_HIDDEN_KEYS", "SALE_KIND_DERIVED", "SALE_DIAMOND_TYPES", "SUSPENDED_KIND_KEY",
+ATTRS = ["SALE_ROW_KIND", "SALE_ROW_P2", "MOVEMENT_NUMBER_FIELDS", "MOVEMENT_NUMBER_LIMIT", "LOCKED_PERIODS_KEY", "CHANGE_LOG_SQL", "CHANGE_LOG_FIELDS", "UNDO_LIMIT", "INVOICE_COLUMNS", "SALE_KIND_GOLD", "SALE_KIND_DIAMOND", "SALE_KINDS", "SALE_KIND_HIDDEN_KEYS", "SALE_KIND_DERIVED", "SALE_DIAMOND_TYPES", "SUSPENDED_KIND_KEY",
          "SALE_NO_START_KEYS", "SALE_NO_DEFAULT_START", "SALE_TYPES", "SALE_NOTE_SEP", "POLISH2_SALE_BAYAN", "SALE_NO_START_KEY", "SUSPENDED_TABLE_SQL", "SALE_DRAFT_FIELDS", "COMPACT_HEADERS",
          "SHRINKABLE_COLUMNS", "_SET_DIGITS", "_DATE_DIGITS"]
 
@@ -262,7 +262,7 @@ assert back == {"S7": "طقم العروس", "S8": "طلبية"}, back
 print("✔ بيان كل سطر يعود مع سطره عند تعديل الفاتورة المرحّلة (طقم العروس)، والباقي ببيان الفاتورة")
 
 ops = seg("refresh_sales_ops_table")
-assert '"الاسم", "البيان", "الذهب"' in ops and 'g.get("البيان", "")' in ops
+assert '"الاسم", "البيان") + tuple(c for c, _k in num_cols)' in ops and 'g.get("البيان", "")' in ops
 assert 'self.fit_columns_to_content(tree, "sales_ops"' in ops
 editor = seg("open_sale_invoice_editor")
 rewrite = seg("rewrite_sale_invoice")          # (1.99) إعادة الكتابة دالةٌ واحدة للنافذة ولرابط المدير
@@ -438,9 +438,9 @@ assert ("nav_fields = [self.sale_date, self.sale_invoice_num, self.sale_name, se
         in build) and "self.bind_enter_navigation(nav_fields, on_last=self.stage_sale_row, skip=self.sale_field_hidden)" in build
 assert "self.bind_arrow_navigation(nav_fields, skip=self.sale_field_hidden)" in build
 assert "nav = [ent_manual, ent_date, cmb_name, ent_note] + [entries[k] for _l, k in field_defs]" in editor
-assert "self.bind_enter_navigation(nav, on_last=save_row_and_continue)" in editor
-assert "self.bind_arrow_navigation(nav)" in editor
-assert "self.fit_dialog_to_screen(win, 1180, 720)" in editor
+assert "self.bind_enter_navigation(nav, on_last=save_row_and_continue, skip=lambda w: w in hidden_widgets)" in editor
+assert "self.bind_arrow_navigation(nav, skip=lambda w: w in hidden_widgets)" in editor
+assert "self.fit_dialog_to_screen(win, 1330, 740)" in editor
 assert 'btn_save_inv.pack(side="bottom", pady=10, before=table_frame)' in editor
 print("✔ شاشة المبيعات (والمعلّقة المفتوحة فيها) من التاريخ حتى آخر خانة، ونافذة تعديل الفاتورة المرحّلة كذلك")
 
@@ -538,7 +538,7 @@ print("✔ المعلّقة تُحفظ بنوعها وتُفتح به (ورقم�
 ops_ui = seg("build_sales_ops_ui")
 assert "self.sales_ops_kind_buttons[kind] = b" in ops_ui and "self.switch_sales_ops_kind(k)" in ops_ui
 assert 'groups = [g for g in all_groups if g["kind"] == kind]' in ops and 'self.sales_ops_map[item] = g["key"]' in ops
-assert 'kind=kind_state["kind"]' in editor and "pick_kind(old_kind)" in editor
+assert 'kind=kind_state["kind"]' in editor and 'kind_state = {"kind": old_kind, "row": old_kind}' in editor
 print("✔ «المبيعات الصادرة»: شريط «مبيعات ذهب» وشريط «مبيعات الماس» كلٌّ بفواتيره؛ ونافذة التعديل تحفظ نوع الفاتورة")
 
 assert not errors, errors
