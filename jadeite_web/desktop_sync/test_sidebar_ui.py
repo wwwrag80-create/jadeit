@@ -16,9 +16,10 @@ print("✔ الشريط الجانبي على **اليمين**، وحاوية ا
 assert "self.sidebar.pack_propagate(False)" in lay
 print("✔ عرض الشريط ثابت لا ينكمش")
 
-# الشاشات لم تُمسّ: ما زالت داخل main_shell
-assert "ScreenRouter(self.main_shell" in lay
-print("✔ الشاشات لم تُمسّ — تُبنى داخل main_shell كما كانت")
+# (2.17) الشاشات في طبقةٍ مستقلة فوق الرئيسية — والشريط والرئيسية لا يُرفعان من مكانهما عند فتح شاشة
+assert "ScreenRouter(self.screens_layer" in lay
+assert "sidebar.pack_forget()" not in src and "top_frame.pack_forget()" not in src
+print("✔ الشاشات في طبقةٍ مستقلة، والشريط الجانبي ثابتٌ في مكانه تحتها")
 
 # ═══ ٢) الترتيب المطلوب ═══
 prim = None

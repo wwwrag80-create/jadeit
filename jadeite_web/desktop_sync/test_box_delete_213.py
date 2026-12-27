@@ -18,7 +18,7 @@ def member(name):
 
 
 WANT = ["get_stage_config", "get_box_account_name", "get_all_stage_categories", "get_display_label",
-        "get_account_label", "box_related_invoices", "count_box_transactions", "box_related_summary",
+        "get_account_label", "box_related_invoices", "journal_partner", "journal_partner_index", "count_box_transactions", "box_related_summary",
         "get_deletable_khayas_boxes", "hidden_boxes", "box_hidden", "set_box_hidden"]
 body = "\n".join(textwrap.indent(member(n), "    ") for n in WANT)
 ns = {"json": json}
@@ -78,6 +78,19 @@ assert 1 not in own and 2 not in own
 print("✔ صندوق «التلميع/البف»: صرفه وقبضه وقيده اليومي ومسترجعه — ولا شيء من بوليش 1")
 for k in (10, 11, 12, 13):
     del app.invoices[k]
+
+# ٤ب) (2.17) صندوقٌ أُقفل خياسه: قيد الإقفال يُحذف بطرفيه — كان يبقى طرف حساب الفاقد وحده (قيدٌ غير متوازن)
+app.invoices.update({
+    20: dict(inv(20, "قيد يومي دائن", 1.0, "التلميع/البف"), set_number="JE-20"),
+    21: dict(inv(21, "قيد يومي مدين", 1.0, "فاقد التلميع/البف"), set_number="JE-20"),
+    22: dict(inv(22, "قيد يومي مدين", 9.0, "مورد"), set_number="JE-22"),
+})
+app._inv_version = getattr(app, "_inv_version", 0) + 1
+assert {i["رقم الفاتورة"] for i in app.box_related_invoices("التلميع")} == {20, 21}
+print("✔ قيد الإقفال يُحذف مع صندوقه بطرفيه، ولا يُمسّ قيدٌ لا يخصه")
+for k in (20, 21, 22):
+    del app.invoices[k]
+app._inv_version += 1
 
 # ٥) الحذف يستعمل الدالة نفسها (لا شرطٌ مكرّر قد يختلف)
 dele = member("perform_khayas_box_deletion")

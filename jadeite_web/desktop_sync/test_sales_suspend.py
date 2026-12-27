@@ -398,7 +398,7 @@ assert build.index("btn_commit.pack(side=\"right\"") < build.index("self.btn_sus
 assert 'text="البيان:"' in build and build.index('head_label("الاسم:")') < build.index('text="البيان:"')
 assert "tk.Misc.bind(head, \"<Configure>\", on_head_resize, \"+\")" in build
 assert 'note_lbl.pack(in_=target, side="right"' in build and "self.sale_note.pack(in_=target" in build
-sw = seg("switch_sales_subtab")
+sw = seg("_switch_sales_subtab")
 assert 'key == "المعلقات"' in sw and "self.refresh_suspended_sales_table()" in sw
 rs = seg("refresh_suspended_sales_table")
 assert '"الاسم", "البيان", "الذهب"' in rs and '"إجمالي المعلقات"' in rs

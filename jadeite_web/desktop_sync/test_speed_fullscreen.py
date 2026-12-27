@@ -466,7 +466,7 @@ print("✔ رأس كل شاشة يُبنى عند أول فتح لها لا لل
 ops = seg("build_operations_tab")
 assert "self._stage_builders" in ops and "self.build_mfg_ui(" not in ops
 assert "self.build_casting_ui(" not in ops and "self.build_polish_ui(" not in ops
-assert "self.build_stage_on_demand(stage)" in seg("switch_op_stage")
+assert "self.build_stage_on_demand(stage)" in seg("_switch_op_stage")
 S = build(["build_stage_on_demand"])
 s = S()
 box, calls = object(), []

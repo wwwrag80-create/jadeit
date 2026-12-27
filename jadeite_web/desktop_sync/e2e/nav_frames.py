@@ -52,14 +52,25 @@ CID = "11111111-2222-3333-4444-555555555555"
 os.makedirs(os.path.dirname(mod.client_db_path(CID)), exist_ok=True)
 app = G(client_id=CID, client_name="مصنع", initial_can_edit=True)
 app.geometry(f"{W}x{H}+0+0")
-raised = [0, 0]                                # كم مرة رُفعت الستارة، وكم مرة ظهرت فعلاً
+raised, phases = [0, 0], {"تصوير": [], "انتقال": [], "رسم": [], "المجموع": []}      # كم مرة رُفعت الستارة وظهرت فعلاً، وأزمنتها
 if hasattr(mod, "ScreenCurtain"):
-    _raise = mod.ScreenCurtain.raise_
+    _raise, _lower, _drop = mod.ScreenCurtain.raise_, mod.ScreenCurtain.lower, mod.ScreenCurtain.drop
 
     def _count(self):
-        had = self.hwnd
+        had, t = self.hwnd, time.perf_counter()
         _raise(self); raised[0] += 1; raised[1] += self.hwnd is not None and had is None
-    mod.ScreenCurtain.raise_ = _count
+        if self.depth == 1: self._t = (t, time.perf_counter()); phases["تصوير"].append(self._t[1] - t)
+
+    def _low(self):
+        t = time.perf_counter()
+        if self.depth == 1 and hasattr(self, "_t"): phases["انتقال"].append(t - self._t[1]); self._t2 = t
+        _lower(self)
+
+    def _dr(self):
+        if self.hwnd is not None and hasattr(self, "_t2"):
+            t = time.perf_counter(); phases["رسم"].append(t - self._t2); phases["المجموع"].append(t - self._t[0])
+        _drop(self)
+    mod.ScreenCurtain.raise_, mod.ScreenCurtain.lower, mod.ScreenCurtain.drop = _count, _low, _dr
 random.seed(5)
 MFG, ASM = [f"مصنّع {i}" for i in range(1, 13)], [f"مركّب {i}" for i in range(1, 7)]
 for cat, names in (("المصنعين", MFG), ("المركبين", ASM), ("الموردين", ["مورد 1", "مورد 2"])):
@@ -77,6 +88,14 @@ with sqlite3.connect(app.db_path) as c:
                   "set_number, row_number, manual_no, period, sale_kind) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
 app.load_data_from_db(); app.recalculate_all()
 SCREENS = [s[0] for s in app.SIDEBAR_PRIMARY + app.SIDEBAR_SECONDARY]
+# (الاسم، دخول/خروج/داخل، الفعل): كل شاشة دخولاً وخروجاً، ثم التنقل داخل الشاشات (الأقسام والتبويبات)
+ACTS = [x for n in SCREENS for x in ((n, "in", lambda n=n: app.navigate_to_screen(n)), (n, "out", lambda: app.tabview._go_home()))]
+ACTS += [("مراحل التصنيع", "in", lambda: app.navigate_to_screen("مراحل التصنيع"))]
+ACTS += [(f"قسم {c}", "inner", lambda c=c: app.switch_op_stage(c)) for c in ("الكاستنج", "المركبين", "التلميع", "التلميع/البف", "المصنعين")]
+ACTS += [("صناديق الخياس", "in", lambda: app.navigate_to_screen("صناديق الخياس"))]
+ACTS += [(f"خياس {c}", "inner", lambda c=c: app.switch_category_view(c)) for c in ("المركبين", "الكاستنج", "المصنعين")]
+ACTS += [("المبيعات", "in", lambda: app.navigate_to_screen("المبيعات"))]
+ACTS += [(f"المبيعات/{c}", "inner", lambda c=c: app.switch_sales_subtab(c)) for c in ("العمليات", "المعلقات", "المبيعات")]
 marks, GAP = [], 750
 out = os.path.join(TMP, "frames.pkl")
 grab = None
@@ -91,7 +110,7 @@ def begin(tries=0):
     if not warmed() and tries < 200:
         return app.after(150, begin, tries + 1)
     print(f"WARM {warmed()} بعد {tries * 0.15:.1f} ث", flush=True)
-    grab = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--grab", str(W), str(H), str(len(SCREENS) * 2 * GAP / 1000 + 15), out],
+    grab = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--grab", str(W), str(H), str(len(ACTS) * GAP / 1000 + 15), out],
                             env=dict(os.environ))
     app.after(200, wait_grab)
 
@@ -103,17 +122,17 @@ def wait_grab(tries=0):
 
 
 def step(k):
-    if k >= len(SCREENS) * 2:
+    if k >= len(ACTS):
         open(out + ".stop", "w").close()
         return app.after(300, app.quit)
-    name = SCREENS[k // 2]
-    marks.append((time.time(), name, "in" if k % 2 == 0 else "out"))
-    (lambda: app.navigate_to_screen(name))() if k % 2 == 0 else app.tabview._go_home()
+    name, way, act = ACTS[k]
+    marks.append((time.time(), name, way))
+    act()
     app.after(GAP, step, k + 1)
 
 
 app.after(500, begin)
-app.after(110000, app.quit)
+app.after(130000, app.quit)
 app.mainloop()
 if grab is not None:
     grab.wait(40)
@@ -126,7 +145,7 @@ def diff(a, b):
     return sum(1 for x, y in zip(a[:use:3], b[:use:3]) if abs(x - y) > 24) / (use / 3)
 
 
-res, bad_all, t_all, dumped = {}, 0, [], 0
+res, bad_all, t_all, dumped = {}, {"nav": 0, "inner": 0}, {"nav": [], "inner": []}, 0
 
 
 def dump(tag, raw):
@@ -147,9 +166,11 @@ for j, (t, name, way) in enumerate(marks):
     mids = [(ft, f) for ft, f in win if diff(f, start) > 0.006 and diff(f, final) > 0.006]
     done = next((ft for n_, (ft, f) in enumerate(win) if all(diff(g, final) <= 0.006 for _x, g in win[n_:n_ + 6])), win[-1][0])
     res.setdefault(name, {})[way] = (round((done - t) * 1000), len(mids))
-    if j < 6 or len(mids) > 2:
+    kind = "inner" if way == "inner" else "nav"
+    if way == "inner": print(f"NAVIN {name}: {round((done - t) * 1000)} م.ث ({len(mids)} وسيطة)", flush=True)
+    if j < 4 or mids:
         print(f"  {j:02d} {way}: " + " ".join(f"{(ft - t) * 1000:.0f}:{diff(f, start) * 100:.0f}/{diff(f, final) * 100:.0f}" for ft, f in win[:14]), flush=True)
-    bad_all += len(mids); t_all.append((done - t) * 1000)
+    bad_all[kind] += len(mids); t_all[kind].append((done - t) * 1000)
     if os.environ.get("NAV_DUMP") and mids and dumped < 6:
         dumped += 1; dump(f"{j:02d}_{way}_mid", mids[len(mids) // 2][1]); dump(f"{j:02d}_{way}_end", final)
     if OUT and mids:
@@ -160,6 +181,10 @@ for name in SCREENS:
     a, b = res.get(name, {}).get("in", ("—", 0)), res.get(name, {}).get("out", ("—", 0))
     print(f"NAV {name}: دخول {a[0]} م.ث ({a[1]} وسيطة) | خروج {b[0]} م.ث ({b[1]} وسيطة)", flush=True)
 rate = len(frames)
-print(f"NAVSUM {BUILD}: الصور الوسيطة {bad_all} في {len(marks)} انتقالاً، الوسط {sorted(t_all)[len(t_all) // 2]:.0f} م.ث، الأبطأ "
-      f"{max(t_all):.0f} م.ث، صورٌ مختلفة {rate}، الستارة {raised[1]}/{raised[0]} باقية={getattr(getattr(app, '_curtain', None), 'hwnd', None)}", flush=True)
+med = lambda x: sorted(x)[len(x) // 2] if x else 0
+for kind, label in (("nav", "دخول وخروج"), ("inner", "داخل الشاشات")):
+    print(f"NAVSUM {label}: الصور الوسيطة {bad_all[kind]} في {len(t_all[kind])} انتقالاً، الوسط {med(t_all[kind]):.0f} م.ث، الأبطأ "
+          f"{max(t_all[kind] or [0]):.0f} م.ث", flush=True)
+print(f"NAVSUM الستارة {raised[1]}/{raised[0]} باقية={getattr(getattr(app, '_curtain', None), 'hwnd', None)}، صورٌ مختلفة {rate} — أزمنتها (م.ث): "
+      + "، ".join(f"{k} {med(v) * 1000:.0f} (الأقصى {max(v or [0]) * 1000:.0f})" for k, v in phases.items()), flush=True)
 os._exit(0)

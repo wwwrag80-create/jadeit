@@ -83,8 +83,7 @@ P = build(["WARM_FIRST", "WARM_STEP_MS", "_note_user_input", "warm_order", "scre
 
 
 class TV:
-    def __init__(self): self.current_screen, self.mapped = None, False
-    def winfo_ismapped(self): return self.mapped
+    def __init__(self): self.current_screen, self.visible = None, False       # visible: الشاشات أمام المستخدم
 
 
 class W(P):
@@ -154,7 +153,7 @@ print("✔ وشاشة تعذّر بناؤها لا تُعاد محاولتها �
 
 # بعد ترحيل: كل الشاشات بحاجة لتحديث — الظاهرة لا تُلمس، والبقية تُحدَّث وتُرسم
 w.log.clear()
-w.tabview.current_screen, w.tabview.mapped = "الوارد", True
+w.tabview.current_screen, w.tabview.visible = "الوارد", True
 w.mark_all_screens_dirty()
 w.warm_screens()
 first_job = w._warm_job
@@ -181,7 +180,7 @@ print("✔ لا خطوة تجهيز والمستخدم يكتب أو ينقر (�
 # تغيّر مقاس النافذة ← تُرسم الشاشات من جديد بالمقاس الجديد
 w._last_user_input = 0.0
 w.jobs.clear()
-w.tabview.mapped = False
+w.tabview.visible = False
 w._dirty_screens = set()
 w.size = (1200, 700)
 assert all(w.screen_needs_warm(n) for n in ("الحسابات", "لوحة المؤشرات"))
@@ -204,22 +203,15 @@ nav = body("navigate_to_screen")
 assert nav.index("self.tabview.show(name)") < nav.index("self._rendered_size[name] = size")
 print("✔ الحساب الشامل يحدّث الظاهرة فوراً ثم يجهّز البقية، والدخول يبدأ التجهيز بعد ظهور النظام")
 
-# الرسم المسبق: خارج حدود النافذة، ويُعاد كل شيء لمكانه دائماً
-pr = body("prerender", router)
-assert "tk.Place.place_configure(self, x=-(w + 400)" in pr
-assert "tk.Place.place_configure(wrapper, x=-(w + 400)" in pr
-assert "finally:" in pr and "tk.Place.place_forget(widget)" in pr
+# (2.17) الشاشة لا تُخفى أبداً: تُركن خارج حدود النافذة بمقاسها، وفتحها نقلُ إطارٍ واحد — لا بناء ولا إظهارٌ أداةً أداة
+park, show, pr = body("_park", router), body("show", router), body("prerender", router)
+assert "tk.Place.place_configure(wrapper, x=-(w + self.PARK_GAP)" in park
+for part in (show, pr, body("show_home_screen"), body("close_screens_layer"), body("open_screens_layer")):
+    assert "pack_forget" not in part and "place_forget" not in part
 assert "self.update_idletasks()" in pr and "self.update()" not in pr.replace("self.update_idletasks()", "")
-assert re.search(r"if router_mapped and self\.current_screen == name:\s+return False", pr)
-show = body("show", router)
-assert 'target.winfo_manager() != "pack"' in show
-print("✔ الرسم المسبق خارج حدود النافذة (مقصوص لا يُرى)، بلا معالجة أحداث المستخدم في منتصفه، "
-      "ويُعاد كل شيء لمكانه حتى عند الخطأ")
-
-sz = body("screen_area_size")
-assert "shell.winfo_width() + extra_w" in sz and "shell.winfo_height() + shell.winfo_y()" in sz
-assert "saved[0] == win" in sz
-print("✔ مقاس منطقة الشاشات: الفعلي داخل الشاشات، ومحسوباً من الرئيسية قبل أول فتح")
+assert show.index("self._park(target, size)") < show.index("tk.Place.place_configure(target, x=0")
+assert "self.sync_screens_layer()" in body("screen_area_size") and "self.tabview.area()" in body("screen_area_size")
+print("✔ الشاشة تُركن خارج حدود النافذة ولا تُخفى، وتُرصّ هناك كاملةً قبل أن تُنقل أمام المستخدم")
 
 # ═══ ٤) الفهارس: النتائج مطابقة حرفياً للمسح الكامل ═══
 SALE_TYPES = ("مبيعات ذهب", "مبيعات فصوص وأحجار", "قيد يومي مدين", "وارد ذهب (عيار 18)", "قيد يومي دائن")

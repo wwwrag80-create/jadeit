@@ -3004,6 +3004,7 @@ class ScreenCurtain:
     الصورة نافذةٌ لا تأخذ تركيزاً ولا نقراً (النقر يصل لما تحتها)، ولا تبقى أبداً أكثر من MAX_MS ولو حدث خطأ. وعلى غير
     ويندوز (أو إن تعذّرت) لا ستارة، والانتقال يعمل كما هو"""
     MAX_MS = 900
+    PASSES = 2
 
     def __init__(self, root):
         self.root, self.hwnd, self.depth, self.jobs = root, None, 0, []
@@ -3016,7 +3017,7 @@ class ScreenCurtain:
         try:
             import ctypes
             from ctypes import wintypes as wt
-            u, g, d = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32"), ctypes.WinDLL("dwmapi")
+            u, g = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
             H = ctypes.c_void_p
             for lib, name, res, args in (
                     (u, "GetDC", H, [H]), (u, "ReleaseDC", ctypes.c_int, [H, H]), (u, "GetAncestor", H, [H, wt.UINT]),
@@ -3029,10 +3030,10 @@ class ScreenCurtain:
                     (g, "SelectObject", H, [H, H]), (g, "DeleteObject", wt.BOOL, [H]), (g, "DeleteDC", wt.BOOL, [H]),
                     (g, "BitBlt", wt.BOOL, [H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, H, ctypes.c_int,
                                             ctypes.c_int, wt.DWORD]),
-                    (d, "DwmFlush", ctypes.c_long, [])):
+                    (g, "GdiFlush", wt.BOOL, [])):
                 fn = getattr(lib, name)
                 fn.restype, fn.argtypes = res, args
-            return {"c": ctypes, "wt": wt, "u": u, "g": g, "d": d}
+            return {"c": ctypes, "wt": wt, "u": u, "g": g}
         except Exception as e:
             log_cloud_error("ستارة الانتقال غير متاحة على هذا الجهاز", e)
             return None
@@ -3106,14 +3107,18 @@ class ScreenCurtain:
             return
         self.paint_now()
         if self.hwnd is not None:
-            # أحداث الرسم التي وصلت الآن تُعالَج أولاً (المؤقّت بعدها دائماً)، ثم رسمٌ أخير ثم الرفع
-            self.jobs.append(self.root.after(1, self._finish))
+            self.jobs.append(self.root.after(0, self._finish, self.PASSES))
 
-    def _finish(self):
+    def _finish(self, left):
+        """الرسم في Tk على مرحلتين: ويندوز يطلب الرسم (RedrawWindow) فتدخل أحداثه الطابور، ثم تُرسم الأدوات بعد معالجتها.
+        المؤقّت الفوري يأتي بعدها دائماً — فتُعاد الدورة PASSES مرة حتى لا يبقى إطارٌ بلا خلفيته، ثم تُرفع الستارة"""
         self.paint_now()
+        if left > 1:
+            self.jobs.append(self.root.after(0, self._finish, left - 1))
+            return
         try:
             self.root.update_idletasks()
-            self.api["d"].DwmFlush()
+            self.api["g"].GdiFlush()
         except Exception:
             pass
         self.drop()
@@ -14066,7 +14071,11 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
                 # (2.14.0) حركةٌ جديدة أخذت رقم حركةٍ قائمة لا تعرفها الذاكرة: لا تُستبدل القائمة أبداً (كان INSERT OR
                 # REPLACE يمحوها بصمت ولا تراها المحذوفات) — الجديدة تأخذ رقماً آخر
-                if fresh and existing_row and (existing_row[1], existing_row[2], existing_row[3]) != (
+                # (2.17) ونافذة تعديلٍ تحفظ **نسخةً** من حركةٍ تعرفها الذاكرة: تعديلٌ لا إضافة — كان تغيير اسمها أو
+                # تاريخها يُسجَّل حركةً ثانية بالوزن نفسه وتبقى الأصلية (من 2.14.0)
+                known = self.invoices.get(inv_id)
+                known = known is not None and known is not inv_data
+                if fresh and not known and existing_row and (existing_row[1], existing_row[2], existing_row[3]) != (
                         inv_data.get("التاريخ"), inv_data.get("الاسم"), inv_data.get("النوع")):
                     top = cursor.execute("SELECT MAX(invoice_id) FROM invoices").fetchone()[0] or 0
                     log_cloud_error("رقم حركةٍ مستخدم", f"{inv_id}: الجديدة تأخذ رقماً آخر ولا تُستبدل القائمة")
@@ -15233,6 +15242,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             except sqlite3.IntegrityError:
                 pass
         self.mark_backup_dirty()
+        self.mark_all_screens_dirty()          # (2.17) الاسم الجديد يظهر في شجرة الحسابات وكل شاشة عند فتحها
 
     def get_setting(self, key, default=None):
         with sqlite3.connect(self.db_path) as conn:
@@ -19628,6 +19638,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         with self.frozen_redraw():
             self.ensure_screen_built(name)
             self.refresh_pending_screen(name)
+            self.sync_name_lists(name)
             self.tabview.show(name)
             self.open_screens_layer()
             self.refresh_screen_info_bar()
@@ -20043,8 +20054,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         dialog = ctk.CTkInputDialog(text="أدخل رمز الشهر الجديد (مثال: 2026-08):", title="إضافة فترة محاسبية جديدة")
         new_p = dialog.get_input()
         if new_p:
-            new_p = new_p.strip()
-            if len(new_p) == 7 and new_p[4] == '-':
+            m = re.fullmatch(r"(20\d{2})[-/. ]?(0?[1-9]|1[0-2])", new_p.strip().translate(self._DATE_DIGITS))
+            if m:                                        # (2.17) كان يقبل شهراً غير موجود (2026-13) فتُسجَّل الحركات في فترةٍ لا تظهر
+                new_p = f"{m.group(1)}-{int(m.group(2)):02d}"
                 self.current_display_month = new_p
                 self.update_period_selector()
                 self.combo_active_period.set(new_p)
@@ -20178,6 +20190,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if not messagebox.askyesno("تأكيد الترحيل", "هل أنت متأكد من ترحيل هذا القيد الافتتاحي؟"):
             return
 
+        self.push_undo("", auto=True)
         if name != "المصنع" and not self.check_name_exists(name):
             self.categories["الموردين"].append(name)
             self.save_name_to_db(name, "الموردين")
@@ -21494,14 +21507,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         date_val = self.read_entry_date(w["date"].get().strip())
         if not date_val:
             return
-
-        def num(entry):
-            try:
-                return round(float(entry.get().strip()), 2) if entry.get().strip() else 0.0
-            except ValueError:
-                return 0.0
+        if self.reject_bad_weights((("الصرف", w["sarf"]), ("القبض", w["qabd"]))):
+            return
         sarf_box, kind_box = w.get("sarf_kind"), w.get("qabd_kind")
-        ok = self.post_generic_stage(stage_name, w["row_num"].get().strip(), num(w["sarf"]), num(w["qabd"]),
+        ok = self.post_generic_stage(stage_name, w["row_num"].get().strip(), self._read_weight(w["sarf"]), self._read_weight(w["qabd"]),
                                      sarf_kind=sarf_box.get() if sarf_box is not None else "",
                                      qabd_kind=kind_box.get() if kind_box is not None else "",
                                      note=w["note"].get().strip(), date_val=date_val)
@@ -21709,9 +21718,21 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if not text:
             return 0.0
         try:
-            return round(float(text), 2)
+            return round(float(text.replace("٫", ".")), 2)          # الفاصلة العشرية العربية؛ والأرقام العربية يقرؤها float
         except ValueError:
             return None
+
+    def reject_bad_weights(self, fields):
+        """(2.17) خانةٌ كُتب فيها ما ليس رقماً (مثل 12..5): لا يُرحَّل شيء ويقف المؤشر عليها — كان الباقي يُرحَّل وتُمسح
+        هذه القيمة بصمت. fields: [(اسم الخانة، الخانة)]. يرجع True إن رُفض الترحيل"""
+        for label, entry in fields:
+            if entry is not None and self._read_weight(entry) is None:
+                messagebox.showwarning("قيمة غير صحيحة", f"المكتوب في خانة «{label}» ليس رقماً صحيحاً: {entry.get().strip()}\n\n"
+                                                         "لم يُرحَّل شيء.")
+                entry.focus_set()
+                entry.select_range(0, "end")
+                return True
+        return False
 
     def submit_casting_op(self):
         if self.get_cast_operation() in self.CAST_ANALYSIS_OPS:
@@ -21722,6 +21743,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         """عملية «فاقد» من مراحل التصنيع: خاناتها ← post_casting_loss (المحرّك نفسه الذي يرحّل منه قالب رقم التشغيل)"""
         date_val = self.read_entry_date(self.cast_date.get().strip())
         if not date_val:
+            return
+        if self.reject_bad_weights((("الصرف", self.cast_sarf), ("القبض", self.cast_qabd), ("عدد الأشجار", self.cast_trees),
+                                    ("مسترجع الأشجار", getattr(self, "cast_recover", None)))):
             return
         kind_w = getattr(self, "cast_sarf_kind", None)
         ok = self.post_casting_loss(
@@ -22247,14 +22271,12 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             messagebox.showwarning("رقم الصف مطلوب", "لازم تسجل رقم الصف أولاً قبل ترحيل أي عملية.")
             return
 
-        try:
-            sarf_v = round(float(self.polish_sarf.get().strip()), 2) if self.polish_sarf.get().strip() else 0.0
-        except ValueError:
-            sarf_v = 0.0
-        try:
-            qabd_v = round(float(self.polish_qabd.get().strip()), 2) if self.polish_qabd.get().strip() else 0.0
-        except ValueError:
-            qabd_v = 0.0
+        if self.reject_bad_weights((("الصرف", self.polish_sarf), ("القبض", self.polish_qabd))):
+            return
+        sarf_v, qabd_v = self._read_weight(self.polish_sarf), self._read_weight(self.polish_qabd)
+        if sarf_v < 0 or qabd_v < 0:
+            messagebox.showwarning("تنبيه", "لا تُدخل قيماً بالسالب.")
+            return
 
         if sarf_v <= 0 and qabd_v <= 0:
             messagebox.showwarning("تنبيه", "الرجاء إدخال قيمة الصرف أو القبض أولاً.")
@@ -22730,13 +22752,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 # صرف المصنّع بنوعه المختار: كل نوع خانته في الصف (صرف / صرف لحام / صرف واير)
                 op_type = self.MFG_SARF_SLOTS.get(getattr(self, "selected_sarf_type", "ذهب"), "صرف ذهب")
             widget = ent[0] if isinstance(ent, tuple) else ent
-            raw = widget.get().strip()
-            if not raw:
+            if not widget.get().strip():
                 continue
-            try:
-                val = round(float(raw), 2)
-            except ValueError:
-                continue
+            val = self._read_weight(widget)
+            if val is None:
+                continue                                # رُفض قبلها في submit_unified_op (reject_bad_weights)
             if val <= 0 and op_type != "العيار بعد الفحص":
                 continue
             if op_type in existing:
@@ -22976,6 +22996,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         #    فلا حاجة لكتابة رقم الصف (مثلاً: سجّلنا الصرف، ثم نكمل القبض).
         #  • ولا يجوز تكرار رقم التشغيل في صف آخر أو لعامل آخر.
         # ══════════════════════════════════════════════════════════════
+        labels = getattr(self, "current_win_labels", {})
+        if self.reject_bad_weights([(str(labels.get(k, k)).strip(" :"), e[0] if isinstance(e, tuple) else e)
+                                    for k, e in self.current_win_entries.items() if k not in ("رقم التشغيل", "رقم الصف")]):
+            return
         row_resolved, row_new = "", False      # (2.13.4) الصف الذي تُرحَّل إليه العملية
         if cat in ("المصنعين", "المركبين"):
             set_entry = self.current_win_entries.get("رقم التشغيل")
@@ -24156,13 +24180,14 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         
         f_prod = ctk.CTkFrame(self.dash_frame, fg_color="transparent")
         f_prod.pack(side="right", padx=15, pady=10)
-        self.lbl_dash_production = ctk.CTkLabel(f_prod, text="إنتاج المكينة (مفنش 4): 0.00 جم", font=ctk.CTkFont(family=UI_FONT, size=16, weight="bold"), text_color="#2ecc71")
+        self.lbl_dash_production = ctk.CTkLabel(f_prod, text="إنتاج المكينة (مفنش 4 للمصنعين): 0.00 جم", font=ctk.CTkFont(family=UI_FONT, size=16, weight="bold"), text_color="#2ecc71")
         self.lbl_dash_production.pack(side="right", padx=8)
         
         f_loss = ctk.CTkFrame(self.dash_frame, fg_color="transparent")
         f_loss.pack(side="right", padx=15, pady=10)
-        self.lbl_dash_loss = ctk.CTkLabel(f_loss, text="إجمالي خياس الورشة: 0.00 جم", font=ctk.CTkFont(family=UI_FONT, size=16, weight="bold"), text_color="#ff7f0e")
+        self.lbl_dash_loss = ctk.CTkLabel(f_loss, text="إجمالي فواقد الورشة: 0.00 جم", font=ctk.CTkFont(family=UI_FONT, size=16, weight="bold"), text_color="#ff7f0e")
         self.lbl_dash_loss.pack(side="right", padx=8)
+        self.refresh_workshop_totals()
         btn_loss_details = ctk.CTkButton(f_loss, text="👁️ تفاصيل", width=80, height=30, font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"), fg_color="#ff7f0e", hover_color="#b85c0a", command=self.show_losses_details)
         btn_loss_details.pack(side="right", padx=2)
 
@@ -25273,6 +25298,21 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         running_balance -= self.get_workers_khayas(month)
         return opening, rows, round(running_balance, 2)
 
+    def refresh_workshop_totals(self):
+        """إنتاج المكينة وإجمالي فواقد الورشة فوق «صناديق الخياس» — مع كل حسابٍ شامل، وعند أول بناء الشاشة (2.17: كانت تُبنى
+        في الخلفية بـ 0.00 وتبقى كذلك حتى أول ترحيل)"""
+        if not hasattr(self, 'lbl_dash_production'):
+            return
+        total_mufanish_4 = sum(self.calculate_single_ledger(n, "المصنعين").get("المفنش ٤ بالالف", 0.0)
+                               for n in self.categories.get("المصنعين", []))
+        # الخياس الحي (غير المُقفل بعد) يبقى معروضاً بلوحة "إجمالي فواقد الورشة" لأنه معلومة لحظية مفيدة
+        total_losses = self.get_actual_section_khayas("المصنعين") + self.get_actual_section_khayas("المركبين")
+        for cat in self.get_all_stage_categories():
+            madin, daen = self.get_stage_totals_for_month(cat, self.current_display_month)
+            total_losses += round(madin - daen, 2)
+        self.lbl_dash_production.configure(text=f"إنتاج المكينة (مفنش 4 للمصنعين): {total_mufanish_4:.2f} جم")
+        self.lbl_dash_loss.configure(text=f"إجمالي فواقد الورشة: {total_losses:.2f} جم")
+
     def recalculate_all(self):
         if hasattr(self, 'treasury_tree') and self.treasury_tree:
             for item in self.treasury_tree.get_children():
@@ -25280,8 +25320,6 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         opening, ledger_rows, treasury_balance = self.treasury_ledger(self.current_display_month)
         self.current_opening_balance = opening
-
-        total_mufanish_4 = 0.0
 
         for inv, bucket, amount, running_balance in ledger_rows:
             if hasattr(self, 'treasury_tree') and self.treasury_tree:
@@ -25313,19 +25351,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if hasattr(self, 'lbl_diamond_balance'):
             self.lbl_diamond_balance.configure(text=f"رصيد الألماس الحالي: {self.get_material_balance('الماس'):.2f}")
 
-        # المفنش ٤ للمصنعين وحدهم (كان يُحسب دفتر كل اسم في كل الأقسام بلا استخدام)
-        for n in self.categories.get("المصنعين", []):
-            total_mufanish_4 += self.calculate_single_ledger(n, "المصنعين").get("المفنش ٤ بالالف", 0.0)
-
-        # الخياس الحي (غير المُقفل بعد) يبقى معروضاً بلوحة "إجمالي فواقد الورشة" لأنه معلومة لحظية مفيدة، بصرف النظر عن الإقفال
-        total_losses = self.get_actual_section_khayas("المصنعين") + self.get_actual_section_khayas("المركبين")
-        for cat in self.get_all_stage_categories():
-            madin, daen = self.get_stage_totals_for_month(cat, self.current_display_month)
-            total_losses += round(madin - daen, 2)
-
-        if hasattr(self, 'lbl_dash_production'):
-            self.lbl_dash_production.configure(text=f"إنتاج المكينة (مفنش 4 للمصنعين): {total_mufanish_4:.2f} جم")
-            self.lbl_dash_loss.configure(text=f"إجمالي فواقد الورشة: {total_losses:.2f} جم")
+        self.refresh_workshop_totals()
 
         # تحديث الشاشة المعروضة فقط، وتأجيل البقية إلى أول فراغ (أو لحظة فتحها).
         # الأرصدة أعلاه حُسبت كاملة، فالأرقام صحيحة دائماً — المؤجَّل هو
@@ -29320,6 +29346,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             if not messagebox.askyesno("تأكيد الترحيل", confirm_msg):
                 return
 
+            # الخطوة تُفتح قبل تسجيل الاسم: مورّدٌ محذوف عاد ظاهراً بهذا الوارد يعود محذوفاً بالتراجع عنه (2.17)
+            self.push_undo("", auto=True)
             if supplier != "المصنع" and supplier not in fixed_names and not self.check_name_exists(supplier):
                 self.categories["الموردين"].append(supplier)
                 self.save_name_to_db(supplier, "الموردين")
@@ -32517,13 +32545,15 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         # خانة مخفية في نوع العملية الحالي (1.93) لا تُقرأ: صفر — ولو مُلئت تلقائياً من القالب أو التتبع
         hidden = self.sale_hidden_keys()
 
+        # (2.17) خانةٌ مكتوبة خطأ لا يُضاف معها السطر (كانت تُحسب صفراً بصمت)
+        if self.reject_bad_weights([(key, entry) for key, entry in (
+                ("ذهب", self.sale_gold), ("فصوص", self.sale_gems), ("أحجار", self.sale_stones), ("الماس", self.sale_diamond),
+                ("خياس", self.sale_khayas), ("خياس البوليش", self.sale_khayas_polish),
+                ("خياس المركب", self.sale_khayas_assembler)) if key not in hidden]):
+            return
+
         def safe_val(entry, key):
-            if key in hidden:
-                return 0.0
-            try:
-                return round(float(entry.get().strip()), 2) if entry.get().strip() else 0.0
-            except ValueError:
-                return 0.0
+            return 0.0 if key in hidden else (self._read_weight(entry) or 0.0)
 
         gold_v = safe_val(self.sale_gold, "ذهب")
         gems_v = safe_val(self.sale_gems, "فصوص")
@@ -43149,12 +43179,36 @@ margin-left:4px}
             known = set(self.get_journal_entry_account_options())
             unknown = sorted({i.get("الاسم") for i in active if i.get("النوع") in self.JOURNAL_TYPES
                               and i.get("الاسم") not in known})
+            for a, b in self.edit_copies(active):
+                notes.append(f"⚠️ حركةٌ مكررة على الأغلب: رقم {b['رقم الفاتورة']} ({b.get('الاسم')} — {b.get('النوع')} "
+                             f"{b.get('الوزن') or 0:.2f} — {str(b.get('التاريخ'))[:10]}) نسخةٌ من رقم {a['رقم الفاتورة']} "
+                             f"({a.get('الاسم')} {a.get('الوزن') or 0:.2f} — {str(a.get('التاريخ'))[:10]})، "
+                             f"فاتورة {a.get('set_number') or '-'}: احذف الزائدة منهما")
             if unknown:
                 notes.append("أسماء في القيود اليومية غير مسجّلة في شجرة الحسابات: " + "، ".join(unknown[:8])
                              + (" …" if len(unknown) > 8 else ""))
         finally:
             self.current_display_month = saved_month
         return results, notes
+
+    def edit_copies(self, active):
+        """(2.17) نسخٌ تركها عيب 2.14–2.16: تعديل اسم حركةٍ أو تاريخها من «تعديل الفاتورة» سجّلها ثانيةً وأبقى الأصلية.
+        علامتها: النوع ورقم الفاتورة والصف نفسها، والساعة نفسها بالثانية، والاسم أو اليوم مختلف — ولا يجتمع ذلك في إدخالٍ عادي.
+        يرجع [(الأصلية، النسخة)] ولا يغيّر شيئاً"""
+        groups = {}
+        for inv in active:
+            clock, ref, row = str(inv.get("التاريخ") or "")[11:19], str(inv.get("set_number") or ""), str(inv.get("row_number") or "")
+            if len(clock) == 8 and (ref or row) and inv.get("النوع") not in self.SALE_TYPES and inv.get("النوع") != "خياس طقوم" \
+                    and "إقفال" not in str(inv.get("البيان") or ""):
+                groups.setdefault((inv.get("النوع"), ref, row, clock), []).append(inv)
+        out = []
+        for same in groups.values():
+            same.sort(key=lambda i: i.get("رقم الفاتورة") or 0)
+            for other in same[1:]:
+                first = same[0]
+                if (first.get("الاسم"), str(first.get("التاريخ"))[:10]) != (other.get("الاسم"), str(other.get("التاريخ"))[:10]):
+                    out.append((first, other))
+        return out
 
     def integrity_report_text(self, results, notes, seconds=None):
         bad = sum(len(v[1]) for v in results.values())
@@ -44608,6 +44662,13 @@ margin-left:4px}
             name = inv.get("الاسم")
             if t in own or (mustarja and name == mustarja) or (name in names and t not in others):
                 related.append(inv)
+        # (2.17) القيد اليومي بطرفيه: كان حذف صندوقٍ أُقفل خياسه يحذف طرفه ويترك طرف حساب الفاقد وحده (قيدٌ غير متوازن)
+        have = {id(inv) for inv in related}
+        for leg in [inv for inv in related if inv.get("النوع") in self.JOURNAL_TYPES]:
+            partner = self.journal_partner(leg)
+            if partner is not None and id(partner) not in have:
+                have.add(id(partner))
+                related.append(partner)
         return related
 
     def count_box_transactions(self, stage_name):
@@ -44899,23 +44960,38 @@ margin-left:4px}
                     getattr(self, fn)()
                 except Exception as e:
                     log_cloud_error(f"تعذّر تحديث {fn} بعد حذف الحساب", e)
-        combos = (("sale_name", self.get_supplier_name_values_no_mustarja),
-                  ("in_supplier", self.get_supplier_name_values),
-                  ("opening_name", self.get_supplier_name_values_no_mustarja),
-                  ("kh_account_name", self.get_account_statement_options),
-                  ("je_from_name", self.get_journal_entry_account_options),
-                  ("je_to_name", self.get_journal_entry_account_options))
-        deleted = self.deleted_account_names()
-        for attr, getter in combos:
-            combo = getattr(self, attr, None)
-            if combo is None:
+        self.sync_name_lists()
+
+    # قوائم الأسماء في كل شاشة ← مصدرها
+    SCREEN_NAME_LISTS = {
+        "المبيعات": (("sale_name", "get_supplier_name_values_no_mustarja"),),
+        "الوارد": (("in_supplier", "get_supplier_name_values"),),
+        "الرصيد الافتتاحي": (("opening_name", "get_supplier_name_values_no_mustarja"),),
+        "كشف حساب": (("kh_account_name", "get_account_statement_options"),),
+        "القيود اليومية": (("je_from_name", "get_journal_entry_account_options"), ("je_to_name", "get_journal_entry_account_options")),
+    }
+
+    def sync_name_lists(self, screen=None):
+        """قوائم الأسماء بما هو مسجّل الآن (كل الشاشات، أو شاشة واحدة عند فتحها) — (2.17) كان المورد المضاف من شاشةٍ لا يظهر
+        في قوائم غيرها (المبيعات، الرصيد الافتتاحي…) حتى يُعاد فتح البرنامج"""
+        deleted, values = None, {}
+        for name, lists in self.SCREEN_NAME_LISTS.items():
+            if screen not in (None, name):
                 continue
-            try:
-                combo.configure(values=getter())
-                if combo.get() in deleted:          # الاسم المحذوف لا يبقى مختاراً في خانة
-                    combo.set("")
-            except Exception:
-                continue
+            for attr, getter in lists:
+                combo = getattr(self, attr, None)
+                if combo is None:
+                    continue
+                try:
+                    want = values.setdefault(getter, None) or getattr(self, getter)()
+                    values[getter] = want
+                    if list(combo.cget("values")) != list(want):
+                        combo.configure(values=want)
+                    deleted = self.deleted_account_names() if deleted is None else deleted
+                    if combo.get() in deleted:          # الاسم المحذوف لا يبقى مختاراً في خانة
+                        combo.set("")
+                except Exception:
+                    continue
 
     # ═══ تعديل اسم حساب (مورد، مصنّع، مركّب، حساب مضاف…): الاسم الجديد في كل حركاته وكل الشاشات ═══
     # الجداول التي تحمل اسم الحساب: شجرة الأسماء، والحركات (المبيعات والوارد والقيود والمراحل…)، وأرشيف إقفال
@@ -45682,9 +45758,11 @@ margin-left:4px}
             if not name:
                 messagebox.showerror("خطأ", "الرجاء إدخال اسم صحيح.", parent=win)
                 return
-            if not self.check_name_exists(name):
-                self.categories["الموردين"].append(name)
-                self.save_name_to_db(name, "الموردين")
+            if self.check_name_exists(name):
+                messagebox.showerror("خطأ", "الاسم مسجل مسبقاً!", parent=win)      # (2.17) كان يقول «تمت الإضافة» ولم يُضف شيء
+                return
+            self.categories["الموردين"].append(name)
+            self.save_name_to_db(name, "الموردين")
             if hasattr(self, 'in_supplier'):
                 self.in_supplier.configure(values=self.get_supplier_name_values())
             self.refresh_suppliers_table()
@@ -45979,10 +46057,42 @@ margin-left:4px}
 
         tree.bind("<Double-1>", lambda e: open_record())
 
+    def confirm_movement_rename(self, inv, new_name, partner=None, parent=None):
+        """(2.17) تغيير اسم حركةٍ واحدة من نافذة تعديلها: لا يُقبل ما يُخفيها من شاشتها — اسمٌ فارغ، أو اسمٌ ليس في قسم صاحبها
+        (المصنّع إلى مصنّع والمركّب إلى مركّب)، أو طرفا القيد باسمٍ واحد. واسمٌ جديد في القيد يُؤكَّد كما عند تسجيله"""
+        if not new_name:
+            messagebox.showerror("خطأ", "الاسم مطلوب.", parent=parent)
+            return False
+        op_type, old_name = str(inv.get("النوع") or ""), str(inv.get("الاسم") or "")
+        if op_type in self.JOURNAL_TYPES:
+            if partner is not None and new_name == partner.get("الاسم"):
+                messagebox.showwarning("تنبيه", "لا يمكن أن يكون حساب المدين وحساب الدائن نفس الاسم.", parent=parent)
+                return False
+            if new_name not in set(self.get_journal_entry_account_options()):
+                return messagebox.askyesno("اسم غير مسجّل", f"({new_name}) غير مسجّل في شجرة الحسابات.\n\n"
+                                                            "هل تريد المتابعة وإنشاء حساب جديد بهذا الاسم؟", parent=parent)
+            return True
+        if op_type.startswith("وارد") or op_type.startswith("رصيد"):
+            return True                                  # موردٌ جديد يُسجَّل باسمه (register_movement_name) كما في شاشة الوارد
+        mates = next((names for names in self.categories.values() if old_name in names), ())
+        if new_name in mates:
+            return True
+        messagebox.showwarning("اسم غير مسجّل", f"({new_name}) ليس من أسماء القسم نفسه الذي فيه ({old_name}).\n"
+                                                "اكتب الاسم كما هو مسجّل في قسمه.", parent=parent)
+        return False
+
+    def register_movement_name(self, inv, name):
+        """الاسم الجديد لحركة وارد: يُضاف للموردين إن لم يكن مسجّلاً (كما يفعل تسجيل الوارد)، والحساب المحذوف يعود ظاهراً"""
+        if str(inv.get("النوع") or "").startswith("وارد") and name != "المصنع" and not self.check_name_exists(name) \
+                and name not in set(self.get_supplier_name_values()):
+            self.categories["الموردين"].append(name)
+            self.save_name_to_db(name, "الموردين")
+        self.revive_deleted_accounts((name,))
+
     def open_edit_invoice_ui(self, inv_id, is_archived=False, arch_meta=None):
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT invoice_id, date_time, name, op_type, weight, before_w, after_w, note, settled_status, trees_count, set_number, row_number, manual_no, sale_kind FROM invoices WHERE invoice_id = ?", (inv_id,))
+            cursor.execute("SELECT invoice_id, date_time, name, op_type, weight, before_w, after_w, note, settled_status, trees_count, set_number, row_number, manual_no, sale_kind, period FROM invoices WHERE invoice_id = ?", (inv_id,))
             row = cursor.fetchone()
 
         if not row: return
@@ -45997,7 +46107,8 @@ margin-left:4px}
             "set_number": row[10] if len(row) > 10 and row[10] else "",
             "row_number": row[11] if len(row) > 11 and row[11] else "",
             "رقم الفاتورة اليدوي": row[12] if len(row) > 12 and row[12] else "",
-            "sale_kind": row[13] if len(row) > 13 and row[13] else ""
+            "sale_kind": row[13] if len(row) > 13 and row[13] else "",
+            "period": self.inv_period(mem) if mem else (row[14] or str(row[1] or "")[:7])    # (2.17) تبقى في فترتها
         }
 
         # حركة من فاتورة مبيعات ← نافذة الفاتورة كاملة: تعديل سطر واحد منها هنا كان يترك سطور
@@ -46109,8 +46220,11 @@ margin-left:4px}
             if not valid_date(entry_date.get()):
                 messagebox.showerror("خطأ", "الرجاء إدخال التاريخ بالصيغة YYYY-MM-DD.", parent=win)
                 return
+            old_name, new_name = str(inv["الاسم"]), entry_name.get().strip()
+            if new_name != old_name and not self.confirm_movement_rename(inv, new_name, partner, win):
+                entry_name.focus_set()
+                return
             try:
-                new_name = entry_name.get().strip()
                 if inv["النوع"] == "خياس الاله/المكائن":
                     if "الصب الداخلي" in new_name:
                         b = round(float(entry_before.get()), 2)
@@ -46128,6 +46242,9 @@ margin-left:4px}
                 elif inv["النوع"] == "وارد ذهب (عيار 18)":
                     raw_w = round(float(entry_before.get()), 2)
                     carat = round(float(entry_after.get()), 2)
+                    if raw_w <= 0 or carat <= 0:         # (2.17) كما في التسجيل: كان يقبل السالب والصفر فينقص رصيد الخزينة
+                        messagebox.showerror("خطأ", "الوزن والعيار أكبر من صفر.\n(لإلغاء الحركة: زر الحذف)", parent=win)
+                        return
                     inv["قبل"] = raw_w; inv["بعد"] = carat; inv["الوزن"] = round((raw_w * carat) / 18.0, 2)
                 else:
                     new_w = round(float(entry_weight.get()), 2)
@@ -46145,6 +46262,8 @@ margin-left:4px}
                 if not saved_ok:
                     return  # تم المنع (رسالة "غير مسموح" ظهرت بالفعل) — لا تحدّث أي حاجة ولا تقفل النافذة
                 if inv_id in self.invoices: self.invoices[inv_id] = inv
+                if new_name != old_name:
+                    self.register_movement_name(inv, new_name)
                 if partner is not None:
                     # الطرف الآخر بالمبلغ والتاريخ والبيان نفسها (اسمه يبقى كما هو)
                     partner["الوزن"] = inv["الوزن"]

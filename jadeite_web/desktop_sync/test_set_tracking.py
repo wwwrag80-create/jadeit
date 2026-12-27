@@ -363,7 +363,7 @@ print("✔ الترحيل: زر صرف/قبض ثم الوزن ثم العيار 
 assert 'stage_defs.append((self.SET_TRACK_KEY, f"🔎 {self.SET_TRACK_LABEL}"))' in member("refresh_stage_buttons")
 assert 'SET_TRACK_LABEL = "قبل وبعد البوليش"' in member("SET_TRACK_LABEL"), \
     "اسم اللوحة في مراحل التصنيع (1.95): «قبل وبعد البوليش» — والمفتاح الداخلي كما هو"
-assert "elif stage == self.SET_TRACK_KEY:" in member("switch_op_stage")
+assert "elif stage == self.SET_TRACK_KEY:" in member("_switch_op_stage")
 assert "self.refresh_set_track_table()" in member("refresh_current_stage")
 ui = member("build_set_track_ui")
 for key in ('("<Return>", 1, True)', '("<KP_Enter>", 1, True)', '("<Down>", 1, False)', '("<Up>", -1, False)'):
