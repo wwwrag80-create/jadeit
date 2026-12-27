@@ -45,3 +45,18 @@ for n in SCREENS:
     elif n == "المبيعات":
         for sub in SUBTABS: app.switch_sales_subtab(sub); check(n, sub)
     else: check(n)
+
+# (2.17.3) صف «الفترة» أعلى الرئيسية: كل أزراره ظاهرة كاملة ولا شيء تحت مختار الفترة — في الشهر الحالي، وفي شهرٍ مضى له صفوفٌ ناقصة
+def period_bar(what):
+    pump(0.3); bar = [w for w in walk(app.period_column) if isinstance(w, KIND + (ctk.CTkLabel,)) and w.winfo_manager()]
+    left, right = app.top_frame.winfo_rootx(), app.top_frame.winfo_rootx() + app.top_frame.winfo_width()
+    cut = [label(w) for w in bar if not w.winfo_viewable() or w.winfo_width() < w.winfo_reqwidth() - 1 or w.winfo_rootx() < left or w.winfo_rootx() + w.winfo_width() > right]
+    under = [label(w) for w in bar if w.winfo_rooty() >= app.combo_active_period.winfo_rooty() + app.combo_active_period.winfo_height()]
+    ok(not cut and not under, f"صف الفترة ({what}): كله ظاهر ولا شيء تحتها" if not cut and not under else f"صف الفترة ({what}): مقصوص {cut} — تحتها {under}")
+
+
+app.show_home_screen(); period_bar("الشهر الحالي"); shown = app.current_display_month
+G.missing_rows = lambda self, month=None: [] if self.current_display_month == shown else [{}] * 12
+app.combo_active_period.set("2025-01"); app.on_period_changed("2025-01"); period_bar("شهرٌ مضى له صفوفٌ ناقصة")
+x = lambda w: w.winfo_rootx(); clear = [w for w in walk(app.period_column) if isinstance(w, ctk.CTkButton) and "تصفير" in label(w)]
+ok(app.btn_missing_rows.winfo_manager() and (not clear or 0 < x(clear[0]) - x(app.btn_missing_rows) - app.btn_missing_rows.winfo_width() < 20), "و«صفوف ناقصة» يسار «تصفير البيانات» مباشرة")

@@ -34,7 +34,7 @@ MEMBERS = ("LOCKED_PERIODS_KEY", "locked_periods", "is_period_locked", "set_peri
            "undo_last_action", "invoice_from_row", "inv_period", "inv_in_period", "get_setting", "set_setting",
            "view_only_blocked", "clean_name", "check_name_exists", "invoices_by_name", "DELETED_ACCOUNTS_KEY",
            "deleted_account_names", "_store_deleted_accounts", "system_account_names", "SB_PREFIX", "SB_NAME",
-           "RENAME_TABLES", "account_rename_block", "account_name_taken", "_rename_in_db", "_rename_in_memory",
+           "RENAME_TABLES", "account_rename_block", "account_name_taken", "_rename_in_db", "RETIRED_WORKERS_KEY", "retired_workers", "_store_retired", "worker_names", "_rename_in_memory",
            "_rename_settings", "rename_account", "undo_account_rename", "after_account_rename")
 
 

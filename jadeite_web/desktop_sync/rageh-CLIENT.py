@@ -11655,6 +11655,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
             def guarded(*a, _orig=original, _name=name, _adds=name in self.PERIOD_ADD_ACTIONS, **k):
                 period = self.current_display_month
+                month = self.entry_date_month(_name, a) if _adds else ""
+                # المقفلة تُقال قبل أي سؤال (إلا تاريخاً من شهرٍ قبلها: قد يُسجَّل في فترته)
+                if not (month and period and month < period) and self.period_lock_blocked([period]):
+                    return None
                 if _adds:
                     period = self.entry_period(_name, a)                # (2.17.3) فترة التاريخ المكتوب أو المعروضة
                     if not period:
@@ -15152,7 +15156,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                       key=lambda g: (g["kind"], g["date"], g["name"]))
 
     def update_missing_button(self):
-        """زر «🔍 صفوف ناقصة» تحت «الفترة»: يظهر في شهرٍ مضى له صفوفٌ ليست فيه، وفي غيره لا يأخذ مكاناً"""
+        """زر «🔍 صفوف ناقصة» في صف «الفترة»: يظهر في شهرٍ مضى له صفوفٌ ليست فيه، وفي غيره لا يأخذ مكاناً"""
         btn = getattr(self, "btn_missing_rows", None)
         if btn is None:
             return
@@ -15163,9 +15167,12 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             n = 0
         if n:
             btn.configure(text=f"🔍 صفوف ناقصة: {n}")
-            btn.pack(side="right", padx=5)
+            btn.pack(side="right", padx=3, before=self.btn_period_lock)
         else:
             btn.pack_forget()
+        reflow = getattr(self, "_top_reflow", None)
+        if reflow is not None:
+            self.after(30, reflow)                       # بعد أن يُقاس الجديد: صفُّ الفترة اتّسع أو ضاق: ينزل كله لسطره إن لم يتسع بجانب غيره
 
     def bring_rows_back(self, groups, month):
         """يعيد الصفوف المختارة إلى فترة month (خطوة تراجع واحدة): تُنقل، أو تُستعاد من المحذوفات، أو يعود اسم عاملها.
@@ -16205,27 +16212,19 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             self.after(30000, self.refresh_live_date_fields)   # كل ٣٠ ثانية
 
     def update_period_warning(self):
-        """مؤشر واضح بجوار مختار الفترة عندما تكون الفترة المعروضة ليست الشهر الحالي.
+        """علامة في عنوان «الفترة» نفسه عندما تكون المعروضة ليست الشهر الحالي أو مقفلة (2.17.3: كان سطراً تحتها).
 
         الهدف: ألا يُسجّل المستخدم حركات في شهر خطأ وهو لا ينتبه.
         """
-        if not hasattr(self, 'lbl_period_warning'):
+        label = getattr(self, "lbl_period", None)
+        if label is None:
             return
-        curr = datetime.datetime.now().strftime("%Y-%m")
         if self.is_period_locked(self.current_display_month):
-            self.lbl_period_warning.configure(
-                text=f"🔒 الفترة {self.current_display_month} مقفلة — للعرض فقط", text_color=UI["danger"])
-        elif self.current_display_month == curr:
-            self.lbl_period_warning.configure(text="")
+            label.configure(text="🔒 الفترة:", text_color=UI["danger"])
+        elif self.current_display_month == datetime.datetime.now().strftime("%Y-%m"):
+            label.configure(text="الفترة:", text_color=(UI["primary"], "#9CC0F5"))
         else:
-            self.lbl_period_warning.configure(
-                text=f"⚠️ أنت تعمل في فترة سابقة ({self.current_display_month}) — الشهر الحالي {curr}",
-                text_color="#e67e22")
-        # (2.14.0) تحت «الفترة»، ولا يأخذ مكاناً وهو فارغ
-        if self.lbl_period_warning.cget("text"):
-            self.lbl_period_warning.pack(side="top", anchor="e", padx=4)
-        else:
-            self.lbl_period_warning.pack_forget()
+            label.configure(text="⚠️ الفترة:", text_color=UI["danger"])
 
     def watch_system_month(self):
         """يراقب تغيّر شهر النظام والبرنامج مفتوح (يعمل ليلاً عند نهاية الشهر).
@@ -19056,36 +19055,22 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         period_frame = ctk.CTkFrame(period_column, fg_color="transparent")
         period_frame.pack(side="top", anchor="e")
-        # صف ثانٍ تحت الفترة: «🔒 إقفال الفترة» — الشريط يتّسع على أصغر الشاشات (١٣٦٦)
-        self.period_actions = ctk.CTkFrame(period_column, fg_color="transparent")
-        self.period_actions.pack(side="top", anchor="e", pady=(4, 0))
-
-        ctk.CTkLabel(period_frame, text="الفترة:", font=ctk.CTkFont(family=UI_FONT, size=16, weight="bold"), text_color=(UI["primary"], "#9CC0F5")).pack(side="right", padx=5)
+        # (2.17.3) لا شيء تحت الفترة بطلب المستخدم («ما أبغى شي أسفلها» — كي لا يُضغط بالغلط وهو يختارها): كل أزرارها في صفّها، وتنبيه
+        # الفترة السابقة أو المقفلة علامةٌ في عنوانها نفسه (update_period_warning)
+        self.lbl_period = ctk.CTkLabel(period_frame, text="الفترة:", font=ctk.CTkFont(family=UI_FONT, size=16, weight="bold"), text_color=(UI["primary"], "#9CC0F5"))
+        self.lbl_period.pack(side="right", padx=3)
         # (2.03) السنة أولاً ثم فتراتها: لكل سنةٍ فتراتها وبياناتها
         self.combo_active_year = ctk.CTkOptionMenu(period_frame, values=[str(self.current_display_month)[:4]], width=82,
                                                    height=34, font=(UI_FONT, 15, "bold"), command=self.on_year_changed)
         self.combo_active_year.set(str(self.current_display_month)[:4])
-        self.combo_active_year.pack(side="right", padx=(5, 2))
+        self.combo_active_year.pack(side="right", padx=2)
         HoverTip(self.combo_active_year, "السنة: لكل سنةٍ فتراتها — اختر السنة ثم الشهر")
-        self.combo_active_period = ctk.CTkComboBox(period_frame, width=125, font=(UI_FONT, 16), command=self.on_period_changed)
-        self.combo_active_period.pack(side="right", padx=5)
-        # إقفال الفترة المعروضة وفتحها بزر واحد (في برنامج المدير يعرض حالتها عند العميل)
-        self.btn_period_lock = ctk.CTkButton(
-            self.period_actions, text="🔒 إقفال الفترة", width=128, height=34, corner_radius=10,
-            font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
-            fg_color=UI["neutral"], hover_color=UI["neutral_hover"], command=self.toggle_period_lock)
-        self.btn_period_lock.pack(side="right", padx=5)
-        HoverTip(self.btn_period_lock, "إقفال الفترة المعروضة: لا إضافة ولا تعديل ولا حذف فيها حتى تفتحها "
-                                       "من الزر نفسه (🔓 فتح الفترة) — الإقفال لا يغيّر أي رقم")
-
-        self.btn_missing_rows = ctk.CTkButton(
-            self.period_actions, text="🔍 صفوف ناقصة", width=128, height=34, corner_radius=10,
-            font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"), command=self.open_missing_rows_window,
-            **BUTTON_STYLES["danger"])                                  # (2.17.3) يظهر وحده حين يكون للشهر المعروض ما ليس فيه
+        self.combo_active_period = ctk.CTkComboBox(period_frame, width=118, font=(UI_FONT, 16), command=self.on_period_changed)
+        self.combo_active_period.pack(side="right", padx=3)
         btn_add_period = ctk.CTkButton(period_frame, text="➕ شهر جديد", width=110, height=40, font=ctk.CTkFont(family=UI_FONT, size=14, weight="bold"), fg_color="#1f77b4", hover_color="#144d75", command=self.add_new_period_ui)
         # نسخة المدير تتصفّح فترات العميل كما هي: فترة جديدة عندها لا تصل العميل ولا معنى لها
         if not IS_ADMIN_BUILD:
-            btn_add_period.pack(side="right", padx=5)
+            btn_add_period.pack(side="right", padx=3)
 
         # قسم البحث المزدوج الجديد (بحث فاتورة + بحث رقم التشغيل)
         # أزرار البحث لا تُرصف: الشريط العلوي يعرض الرصيدين والفترة والمظهر
@@ -19119,11 +19104,24 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         btn_clear_system = ctk.CTkButton(period_frame, text="⚠️ تصفير البيانات", font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"), width=132, height=40, corner_radius=10, fg_color="transparent", border_width=1, border_color=UI["danger"], text_color=UI["danger"], hover_color=(UI["danger_soft"], "#3A1C1E"), command=self.reset_system_data_action)
         # نسخة المدير مرآة لجهاز العميل: التصفير لا يمسّ إلا نسختها المؤقتة ويُربك، فلا يُعرض
         if not IS_ADMIN_BUILD:
-            btn_clear_system.pack(side="right", padx=5, after=btn_add_period)
+            btn_clear_system.pack(side="right", padx=3, after=btn_add_period)
+        # (2.17.3) «🔍 صفوف ناقصة» يسار «تصفير البيانات» مباشرة (مكانه بطلب المستخدم): يظهر وحده حين يكون للشهر المعروض ما ليس فيه
+        self.btn_missing_rows = ctk.CTkButton(
+            period_frame, text="🔍 صفوف ناقصة", width=116, height=40, corner_radius=10,
+            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"), command=self.open_missing_rows_window,
+            **BUTTON_STYLES["primary"])
+        # إقفال الفترة المعروضة وفتحها بزر واحد، آخر الصف (في برنامج المدير يعرض حالتها عند العميل)
+        self.btn_period_lock = ctk.CTkButton(
+            period_frame, text="🔒 إقفال الفترة", width=108, height=40, corner_radius=10,
+            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
+            fg_color=UI["neutral"], hover_color=UI["neutral_hover"], command=self.toggle_period_lock)
+        self.btn_period_lock.pack(side="right", padx=3)
+        HoverTip(self.btn_period_lock, "إقفال الفترة المعروضة: لا إضافة ولا تعديل ولا حذف فيها حتى تفتحها "
+                                       "من الزر نفسه (🔓 فتح الفترة) — الإقفال لا يغيّر أي رقم")
 
         # ====== خانة حالة التعديل والمزامنة ======
         # (2.14.0) مخفيّة بطلب المستخدم («السحابة / التعديل مفتوح»): لا تظهر إلا في برنامج المدير على حساب عميل، ففيها
-        # حال نسخته وزر «تحديث من العميل». وتنبيه الفترة السابقة أو المقفلة انتقل تحت «الفترة» ويظهر عند لزومه وحده
+        # حال نسخته وزر «تحديث من العميل». وتنبيه الفترة السابقة أو المقفلة علامةٌ في عنوان «الفترة»
         status_box = ctk.CTkFrame(top_frame, corner_radius=12, border_width=1,
                                   fg_color=(UI["surface_alt"], "#1D232B"), border_color=(UI["line"], "#2A313B"))
         # في نسخة المدير يأخذ مكانه أولاً: حالة نسخة العميل وزر «تحديث من العميل» يجب
@@ -19136,9 +19134,6 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         self.lbl_cloud_sync = ctk.CTkLabel(status_box, text="☁️ المزامنة: —", font=ctk.CTkFont(family=UI_FONT, size=11), text_color=UI["muted"])
         self.lbl_cloud_sync.pack(padx=10)
-
-        # تنبيه واضح لو كانت الفترة المعروضة ليست الشهر الحالي
-        self.lbl_period_warning = ctk.CTkLabel(period_column, text="", font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"), text_color="#e67e22")
 
         status_btns = ctk.CTkFrame(status_box, fg_color="transparent")
         status_btns.pack(padx=8, pady=(3, 7))
@@ -38646,11 +38641,11 @@ margin-left:4px}
                                              sign * round(new_x - old_x, 2)})
         # الترحيل والتعديل: Enter يؤكّد. أما الحذف (خانة فُرّغت) فالافتراضي «لا» (1.96): كان Enter المعتاد في التنقّل
         # بين خانات القالب يؤكّد حذف صرف/قبض المركّب من قسمه دون قصد
-        lines += ["", "— Enter للتأكيد" if value is not None else "— Enter = لا (اختر «نعم» للحذف)"]
+        # (2.17.3) وتعديل قيمةٍ مسجّلة في فترةٍ غير المعروضة كذلك: يغيّر أرقام شهرٍ آخر
+        yes = value is not None and not (old is not None and self.inv_period(moves[0]) != self.current_display_month)
+        lines += ["", "— Enter للتأكيد" if yes else "— Enter = لا (اختر «نعم» للحذف)" if value is None else "— Enter = لا"]
         if confirm and not messagebox.askyesno(title, "\n".join(lines), parent=parent,
-                                               default=messagebox.YES if value is not None and not (
-                                                   old is not None and self.inv_period(moves[0]) != self.current_display_month)
-                                               else messagebox.NO):
+                                               default=messagebox.YES if yes else messagebox.NO):
             return False
         self.push_undo(f"{label} ({key}) — قالب رقم التشغيل")
         ok = False
@@ -45239,7 +45234,9 @@ margin-left:4px}
             self.delete_worker_from_db(worker, stage_name, keep_transactions=True)
         if base:
             # قسمٌ أساسي مبنيّ في النظام: مفتاحه يبقى (شاشاته تقرؤه) والصندوق يُخفى من أزرار الشاشات (2.13)
-            self.categories[stage_name] = []
+            # (2.17.3) ومن بقيت له حركاتٌ منهم يبقى اسمه محفوظاً مع المحذوفين: صفوفه في شهورها
+            kept = self.retired_workers().get(stage_name, [])
+            self.categories[stage_name] = [n for n in self.categories.get(stage_name, []) if n in kept]
             self.set_box_hidden(stage_name, True, step)
             if getattr(self, "current_op_stage", None) == stage_name and hasattr(self, "switch_op_stage"):
                 try:

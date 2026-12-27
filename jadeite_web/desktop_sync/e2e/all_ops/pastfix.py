@@ -67,7 +67,7 @@ with sqlite3.connect(app.db_path) as c: c.execute("DELETE FROM names WHERE name 
 app.categories["المركبين"].remove("سالم"); app.recalculate_all(); period(CUR); period(PREV)
 M_ = [g for g in app.missing_rows() if g["sig"] not in base_missing]; kinds = sorted({g["kind"] for g in M_})
 ok(kinds == ["deleted", "elsewhere", "name"], f"الثلاثة تظهر بمكانها: {[(g['kind'], g['name'], g['row'], g['what'][:40]) for g in M_]}")
-ok(app.btn_missing_rows.winfo_manager() and str(len(app.missing_rows())) in app.btn_missing_rows.cget("text"), f"والزر تحت الفترة: «{app.btn_missing_rows.cget('text')}»")
+ok(app.btn_missing_rows.winfo_manager() and str(len(app.missing_rows())) in app.btn_missing_rows.cget("text"), f"والزر في صف الفترة: «{app.btn_missing_rows.cget('text')}»")
 w = app.open_missing_rows_window(); pump(0.2); w._back(M_); pump(0.1)
 left = [g for g in app.missing_rows() if g["sig"] not in base_missing]
 back = {"نُقل": app.invoices[a]["period"] == PREV, "استُعيد": any(shape(i)[:5] == was[:5] for i in app.invoices.values()), "الاسم": in_ledger(PREV, "سالم", "11", "المركبين")}

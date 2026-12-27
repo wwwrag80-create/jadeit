@@ -93,7 +93,7 @@ sbd = member("sb_delete")
 assert "delete_invoice_from_db" not in sbd and "تبقى كما هي في مراحل التصنيع" in sbd and "default=messagebox.NO" in sbd, \
     "حذف ورقة القالب لا يحذف صرف/قبض المركّب ولا حركات البوليش من أقسامها"
 post = member("sb_post")
-assert "default=messagebox.YES if value is not None else messagebox.NO" in post, "تفريغ خانة في القالب: Enter = لا"
+assert "yes = value is not None and" in post and "default=messagebox.YES if yes else messagebox.NO" in post, "تفريغ خانة في القالب: Enter = لا"
 assert "تفريغ الخانة يحذف هذه الحركة من قسم" in post
 undo = member("undo_last_action")
 assert "default=messagebox.NO if (other or removed) else messagebox.YES" in undo and "ستُزال هذه الحركات من أقسامها" in undo

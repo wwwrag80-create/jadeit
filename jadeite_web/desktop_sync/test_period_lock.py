@@ -29,11 +29,12 @@ def member(name):
 
 MEMBERS = ("LOCKED_PERIODS_KEY", "locked_periods", "is_period_locked", "set_period_locked", "period_lock_blocked",
            "PERIOD_GUARDED_ACTIONS", "PERIOD_ADD_ACTIONS", "_install_period_guards", "confirm_past_period_entry",
+           "ENTRY_DATE_FIELDS", "_DATE_DIGITS", "entry_date_month", "entry_period", "run_in_period",
            "UNDO_LIMIT", "INVOICE_COLUMNS", "CHANGE_LOG_LIMIT", "CHANGE_LOG_SQL", "CHANGE_LOG_FIELDS", "BIN_TABLE_SQL", "BIN_CONTEXT_SQL", "BIN_TRIGGER_SQL", "DELETE_REASONS", "ensure_recycle_bin", "_bin_reason", "delete_reason_hint", "_log_change",
            "_change_detail", "save_invoice_to_db", "guard_stale_write", "invalid_movement_numbers", "warn_invalid_number", "MOVEMENT_NUMBER_FIELDS", "MOVEMENT_NUMBER_LIMIT", "delete_invoice_from_db", "push_undo", "_close_undo_step",
            "_undo_note_row", "_undo_note_name", "undo_step_label", "can_undo", "apply_undo_step",
            "undo_step_periods", "undo_last_action", "invoice_from_row", "inv_period", "inv_in_period",
-           "get_setting", "set_setting", "view_only_blocked", "delete_worker_from_db", "check_delete_permission",
+           "get_setting", "set_setting", "view_only_blocked", "WORKER_MOVE_CATS", "RETIRED_WORKERS_KEY", "retired_workers", "_store_retired", "retire_worker", "delete_worker_from_db", "check_delete_permission",
            "_stage_type_map", "stage_types", "SB_P2_IN", "SB_P2_OUT", "movement_section", "period_review_data",
            "MOVABLE_EXCLUDED",
            "move_movements_to_date_period", "JOURNAL_TYPES", "SALE_TYPES", "section_ops_khayas_text",
@@ -57,7 +58,7 @@ class MB:
 
 
 errors = []
-ns = {"sys": sys, "sqlite3": sqlite3, "time": time, "re": re, "datetime": datetime, "messagebox": MB,
+ns = {"sys": sys, "sqlite3": sqlite3, "time": time, "re": re, "datetime": datetime, "messagebox": MB, "json": __import__("json"), "tk": type("tk", (), {"TclError": RuntimeError}),
       "log_cloud_error": lambda *a: errors.append(a), "COUNTED_STATUSES": ("ACTIVE", "SETTLED_INOUT")}
 exec("class Base:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in MEMBERS), ns)
 
