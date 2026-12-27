@@ -22,6 +22,11 @@ assert "cached.winfo_exists()" in f and "except Exception" in f
 print("✔ جدول تالف أو محذوف يُعاد بناؤه بدل الانهيار")
 assert "_cached_total_tree" in f
 print("✔ شجرة الإجمالي الثابتة تُعاد استخدامها أيضاً")
+# (2.17) إطارٌ يتناوب عليه جدولان (المصنعون/المركبون…): لكل مجموعة أعمدةٍ جدولها يُطوى ويعود — بعددٍ محدود
+assert "shelf[key] = (holder, tree, total)" in f and "while len(shelf) >= self.TREE_SHELF" in f and "widget.pack_forget()" in f
+u = seg("render_unified_fields")
+assert "forms.get(form_key)" in u and ".destroy()" not in u and 'ent.delete(0, "end")' in u
+print("✔ الانتقال بين قسمين يطوي جدول الأول وخاناته ولا يهدمها — والخانات تعود فارغة")
 
 # ═══ ٢) الشاشات الثلاث تستخدمه ═══
 targets = {

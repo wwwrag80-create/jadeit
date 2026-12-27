@@ -3017,10 +3017,10 @@ class ScreenCurtain:
         try:
             import ctypes
             from ctypes import wintypes as wt
-            u, g = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+            u, g, d = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32"), ctypes.WinDLL("dwmapi")
             H = ctypes.c_void_p
             for lib, name, res, args in (
-                    (u, "GetDC", H, [H]), (u, "ReleaseDC", ctypes.c_int, [H, H]), (u, "GetAncestor", H, [H, wt.UINT]),
+                    (u, "GetDC", H, [H]), (u, "GetDCEx", H, [H, H, wt.DWORD]), (d, "DwmFlush", ctypes.c_long, []), (u, "ReleaseDC", ctypes.c_int, [H, H]), (u, "GetAncestor", H, [H, wt.UINT]),
                     (u, "CreateWindowExW", H, [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int,
                                                ctypes.c_int, ctypes.c_int, H, H, H, H]),
                     (u, "UpdateLayeredWindow", wt.BOOL, [H, H, H, H, H, H, wt.DWORD, H, wt.DWORD]),
@@ -3033,7 +3033,7 @@ class ScreenCurtain:
                     (g, "GdiFlush", wt.BOOL, [])):
                 fn = getattr(lib, name)
                 fn.restype, fn.argtypes = res, args
-            return {"c": ctypes, "wt": wt, "u": u, "g": g}
+            return {"c": ctypes, "wt": wt, "u": u, "g": g, "d": d}
         except Exception as e:
             log_cloud_error("ستارة الانتقال غير متاحة على هذا الجهاز", e)
             return None
@@ -3059,17 +3059,21 @@ class ScreenCurtain:
         x, y, w, h = root.winfo_rootx(), root.winfo_rooty(), root.winfo_width(), root.winfo_height()
         if w < 200 or h < 200:
             return
-        screen = mem = bmp = None
+        screen = mem = bmp = own = None
+        owner = self._owner()
         try:
             screen = u.GetDC(None)
             mem = g.CreateCompatibleDC(screen)
             bmp = g.CreateCompatibleBitmap(screen, w, h)
             old = g.SelectObject(mem, bmp)
-            if not g.BitBlt(mem, 0, 0, w, h, screen, x, y, 0x00CC0020):                 # SRCCOPY
+            # من سطح النافذة نفسها (بأدواتها كلها — DCX_CACHE بلا قصّ الأبناء): أسرع من قراءة الشاشة، ولا يدخل فيها ما فوقها
+            own = u.GetDCEx(owner, None, 0x0002)
+            if not ((own and g.BitBlt(mem, 0, 0, w, h, own, 0, 0, 0x00CC0020))            # SRCCOPY
+                    or g.BitBlt(mem, 0, 0, w, h, screen, x, y, 0x00CC0020)):
                 return
             # LAYERED | TRANSPARENT (النقر يمرّ) | TOOLWINDOW | NOACTIVATE — نافذة منبثقة تابعة للبرنامج
             hwnd = u.CreateWindowExW(0x00080000 | 0x00000020 | 0x00000080 | 0x08000000, "Static", None, 0x80000000,
-                                     x, y, w, h, self._owner(), None, None, None)
+                                     x, y, w, h, owner, None, None, None)
             if not hwnd:
                 return
             wt = self.api["wt"]
@@ -3077,6 +3081,7 @@ class ScreenCurtain:
             if u.UpdateLayeredWindow(hwnd, screen, c.byref(pos), c.byref(size), mem, c.byref(src), 0, None, 4):
                 u.ShowWindow(hwnd, 4)                                                    # SW_SHOWNOACTIVATE
                 self.hwnd = hwnd
+                self.api["d"].DwmFlush()          # تظهر الستارة أولاً، ثم يتغيّر ما تحتها — وإلا لُمحت الشاشة التالية ناقصة
             else:
                 u.DestroyWindow(hwnd)
             g.SelectObject(mem, old)
@@ -3086,6 +3091,8 @@ class ScreenCurtain:
             for handle, free in ((bmp, g.DeleteObject), (mem, g.DeleteDC)):
                 if handle:
                     free(handle)
+            if own:
+                u.ReleaseDC(owner, own)
             if screen:
                 u.ReleaseDC(None, screen)
         if self.hwnd is not None:
@@ -16813,6 +16820,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         except Exception:
             pass
 
+    TREE_SHELF = 3
+
     def reuse_or_create_tree(self, parent, columns, height=15, sticky_total=False):
         """يُعيد استخدام جدول الإطار إن كانت أعمدته نفسها، وإلا يبنيه من جديد.
 
@@ -16823,6 +16832,19 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
         يرجع: (الجدول، شجرة الإجمالي أو None، هل أُعيد استخدامه؟)
         """
+        # (2.17) إطارٌ يتناوب عليه جدولان (المصنعون والمركبون، صناديق الخياس، ذهب/الماس): لكل مجموعة أعمدةٍ جدولها، يُطوى عند
+        # الانتقال ولا يُهدم ثم يُبنى — آخر TREE_SHELF مجموعات
+        shelf = parent.__dict__.setdefault("_tree_shelf", {})
+        key = (tuple(columns), bool(sticky_total))
+        if getattr(parent, "_cached_cols", None) != key[0] and key in shelf:
+            holder, tree, total = shelf.pop(key)
+            if tree.winfo_exists():
+                shelf[key] = (holder, tree, total)               # الأحدث استعمالاً آخرها
+                for other, _t, _s in shelf.values():
+                    if other is not holder and other.winfo_exists():
+                        other.pack_forget()
+                holder.pack(fill="both", expand=True)
+                parent._cached_tree, parent._cached_cols, parent._cached_total_tree = tree, key[0], total
         cached = getattr(parent, "_cached_tree", None)
         cached_cols = getattr(parent, "_cached_cols", None)
 
@@ -16839,13 +16861,23 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             except Exception:
                 pass   # الجدول تالف لأي سبب: نبنيه من جديد
 
+        shelf.pop(key, None)
+        while len(shelf) >= self.TREE_SHELF:
+            shelf.pop(next(iter(shelf)))                         # الأقدم يُهدم أدناه مع ما ليس في الرف
+        kept = [entry[0] for entry in shelf.values()]
         for widget in parent.winfo_children():
-            widget.destroy()
+            if widget in kept:
+                widget.pack_forget()
+            else:
+                widget.destroy()
 
+        holder = ttk.Frame(parent)
+        holder.pack(fill="both", expand=True)
         if sticky_total:
-            tree, total = self.create_sticky_total_tree(parent, columns, height=height)
+            tree, total = self.create_sticky_total_tree(holder, columns, height=height)
         else:
-            tree, total = self.create_standard_treeview(parent, columns, height=height), None
+            tree, total = self.create_standard_treeview(holder, columns, height=height), None
+        shelf[key] = (holder, tree, total)
 
         parent._cached_tree = tree
         parent._cached_cols = tuple(columns)
@@ -22624,9 +22656,6 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
     def render_unified_fields(self, name):
         # الاسم قد يأتي من القائمة حاملاً علامة الاتجاه، فيُنظَّف قبل أي استخدام
         name = self.clean_name(name)
-        for widget in self.unified_inputs_frame.winfo_children():
-            widget.destroy()
-        
         self.current_win_entries = {}
         # تم إزالة تفريغ النوع من هنا ليحتفظ بآخر قيمة في حال تم تعيينها سابقاً
         if not hasattr(self, 'selected_qabd_type'):
@@ -22653,25 +22682,50 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 fields = [f for f in fields if f is not row_f]
                 fields.insert(next(i for i, f in enumerate(fields) if f[0] == "رقم التشغيل") + 1, row_f)
             self.current_win_labels = self.unified_op_labels(cat)
-        # عرض كل حقول العملية في صف أفقي واحد مضغوط (تسمية أعلى وخانة أصغر أسفلها)،
-        # بأعمدة متساوية تتمدّد مع عرض الشاشة. تُصفَّر أعمدة القسم السابق أولاً
-        # (المصنعون ١٠ خانات والمركبون ٧) فلا تبقى أعمدة فارغة تأخذ مساحة
-        n_fields = len(fields) if fields else 1
-        for c in range(16):
-            self.unified_inputs_frame.grid_columnconfigure(c, weight=0, uniform="")
-        for c in range(n_fields):
-            self.unified_inputs_frame.grid_columnconfigure(c, weight=1, uniform="unified")
+        # عرض كل حقول العملية في صف أفقي واحد مضغوط (تسمية أعلى وخانة أصغر أسفلها)، بأعمدة متساوية تتمدّد مع عرض الشاشة.
+        # (2.17) لكل قسمٍ نموذجه: يُبنى مرة ثم يُطوى ويُعاد بخاناتٍ فارغة — كانت الخانات تُهدم وتُبنى مع كل اسمٍ وكل قسم
+        forms = self.__dict__.setdefault("_unified_forms", {})
+        form_key = (cat, tuple(fields))
+        for other_key, other in list(forms.items()):
+            if not other["frame"].winfo_exists():
+                forms.pop(other_key)
+            elif other_key != form_key:
+                other["frame"].pack_forget()
+        form = forms.get(form_key)
+        if form is None:
+            form = forms[form_key] = self._build_unified_form(cat, fields)
+        form["frame"].pack(fill="x", expand=True)
+        self.current_win_entries = dict(form["entries"])
+        for ent in form["order"]:
+            ent.delete(0, "end")
+        for key, chosen, plain in (("قبض ذهب", self.selected_qabd_type, "عام"), ("صرف ذهب", self.selected_sarf_type, None)):
+            pair = form["entries"].get(key)
+            if isinstance(pair, tuple):
+                pair[1].configure(text="نوع" if chosen == plain else chosen)
+        self._unified_order = form["order"]
+        if form["order"]:
+            form["order"][0].focus_set()
 
+        # تحديث كشف حركة العامل/المكينة المعروض أسفل الشاشة فور تغيير الاختيار
+        self.refresh_op_ledger_table()
+
+    def _build_unified_form(self, cat, fields):
+        """خانات قسمٍ في إطارٍ واحد: {"frame", "entries": {الخانة: الأداة أو (الأداة، زر النوع)}, "order": [الأدوات]}"""
+        box = ctk.CTkFrame(self.unified_inputs_frame, fg_color="transparent")
+        n_fields = len(fields) if fields else 1
+        for c in range(n_fields):
+            box.grid_columnconfigure(c, weight=1, uniform="unified")
+        made = {}
         entries_list = []
         for i, (key, lbl_text) in enumerate(fields):
             col = n_fields - 1 - i
             
-            lbl = ctk.CTkLabel(self.unified_inputs_frame, text=lbl_text, font=(UI_FONT, 13, "bold"),
+            lbl = ctk.CTkLabel(box, text=lbl_text, font=(UI_FONT, 13, "bold"),
                                text_color=(UI["ink"], "#E5E7EB"))
             lbl.grid(row=0, column=col, padx=4, pady=(2, 2), sticky="s")
             
             if key == "قبض ذهب":
-                qabd_frame = ctk.CTkFrame(self.unified_inputs_frame, fg_color="transparent")
+                qabd_frame = ctk.CTkFrame(box, fg_color="transparent")
                 qabd_frame.grid(row=1, column=col, padx=4, pady=(0, 4), sticky="ew")
                 
                 ent = ctk.CTkEntry(qabd_frame, justify="center", font=(UI_FONT, 15), width=50, height=34)
@@ -22681,11 +22735,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 btn_type.configure(command=lambda b=btn_type: self.choose_qabd_type(b))
                 btn_type.pack(side="right")
                 
-                self.current_win_entries[key] = (ent, btn_type)
+                made[key] = (ent, btn_type)
                 entries_list.append(ent)
             elif key == "صرف ذهب" and cat == "المصنعين":
                 # الصرف للمصنّع بنوعه: ذهب أو لحام أو واير (اللحام والواير ينقصان من رصيدهما في تفصيل الخزينة)
-                sarf_frame = ctk.CTkFrame(self.unified_inputs_frame, fg_color="transparent")
+                sarf_frame = ctk.CTkFrame(box, fg_color="transparent")
                 sarf_frame.grid(row=1, column=col, padx=4, pady=(0, 4), sticky="ew")
                 ent = ctk.CTkEntry(sarf_frame, justify="center", font=(UI_FONT, 15), width=50, height=34)
                 ent.pack(side="right", padx=(0, 3), fill="x", expand=True)
@@ -22694,31 +22748,29 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 btn_sarf.configure(command=lambda b=btn_sarf: self.choose_sarf_type(b))
                 btn_sarf.pack(side="right")
                 HoverTip(btn_sarf, "نوع الصرف: ذهب (من الذهب العام) أو لحام أو واير أو شجر (من رصيدها في تفصيل الخزينة)")
-                self.current_win_entries[key] = (ent, btn_sarf)
+                made[key] = (ent, btn_sarf)
                 entries_list.append(ent)
             else:
-                ent = ctk.CTkEntry(self.unified_inputs_frame, justify="center", font=(UI_FONT, 15), width=70, height=34)
+                ent = ctk.CTkEntry(box, justify="center", font=(UI_FONT, 15), width=70, height=34)
                 ent.grid(row=1, column=col, padx=4, pady=(0, 4), sticky="ew")
                 
-                self.current_win_entries[key] = ent
+                made[key] = ent
                 entries_list.append(ent)
-
-        if entries_list:
-            entries_list[0].focus_set()
 
         nav_chain = entries_list + [self.op_note]
         for i, f in enumerate(nav_chain[:-1]):
             f.bind("<Return>", lambda e, nxt=nav_chain[i + 1]: nxt.focus_set() or "break")
-        nav_chain[-1].bind("<Return>", lambda e: (self.submit_unified_op(), "break")[1])
-        self.bind_arrow_navigation(nav_chain)
+        self.bind_arrow_navigation(nav_chain, only=entries_list)
+        if getattr(self, "_op_note_bound", None) is not self.op_note:      # خانة البيان مشتركة بين القسمين: تُربط مرة واحدة
+            self._op_note_bound = self.op_note
+            self.op_note.bind("<Return>", lambda e: (self.submit_unified_op(), "break")[1])
+            self.op_note.bind("<Right>", lambda e: self._unified_order and (self._unified_order[-1].focus_set() or "break"))
         # قارئ الباركود يكتب الرقم ثم Enter: يُوحَّد الرقم ويُملأ صفّه المسجّل قبل الانتقال
-        set_ent = self.current_win_entries.get("رقم التشغيل")
+        set_ent = made.get("رقم التشغيل")
         if set_ent is not None:
             set_ent.bind("<Return>", self.on_stage_set_number_entered, add="+")
             set_ent.bind("<FocusOut>", self.on_stage_set_number_entered, add="+")
-
-        # تحديث كشف حركة العامل/المكينة المعروض أسفل الشاشة فور تغيير الاختيار
-        self.refresh_op_ledger_table()
+        return {"frame": box, "entries": made, "order": entries_list}
 
     def row_set_numbers(self, name, row_num, month=None):
         """أرقام التشغيل المسجّلة لصف عاملٍ في الفترة (عادةً رقم واحد)"""
@@ -32500,7 +32552,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 except Exception:
                     pass
 
-    def bind_arrow_navigation(self, fields, skip=None):
+    def bind_arrow_navigation(self, fields, skip=None, only=None):
         """تنقّل بالأسهم يمين/يسار بين خانات الإدخال المرصوفة من اليمين لليسار.
 
         لا يتدخّل عندما يكون المؤشر داخل النص: السهم الأيسر ينتقل للخانة
@@ -32523,6 +32575,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         # فبدا وكأن التنقل يعمل في اتجاه واحد فقط.
         # لتحريك المؤشر داخل النص: Home و End.
         for i, field in enumerate(widgets):
+            if only is not None and field not in only:           # خانةٌ يُنتقل إليها ولا تُربط هنا
+                continue
+
             def on_left(e, i=i):
                 return go(i + 1, e, 1)
 

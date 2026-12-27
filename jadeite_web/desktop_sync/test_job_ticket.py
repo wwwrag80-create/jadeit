@@ -127,7 +127,7 @@ print("✔ بعد مسح الباركود: الرقم بأرقام لاتيني�
 sub = body("submit_unified_op")
 assert "set_typed = self.normalize_set_number(set_entry.get())" in sub
 assert 'set_num = self.normalize_set_number(self.current_win_entries["رقم التشغيل"].get())' in sub
-render = body("render_unified_fields")
+render = body("_build_unified_form")
 assert 'set_ent.bind("<Return>", self.on_stage_set_number_entered, add="+")' in render
 assert 'set_ent.bind("<FocusOut>", self.on_stage_set_number_entered, add="+")' in render
 print("✔ الترحيل يحفظ الرقم موحّداً، وخانة رقم التشغيل تستجيب لقارئ الباركود (Enter/مغادرة الخانة)")

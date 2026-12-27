@@ -191,6 +191,8 @@ def look():
         app.navigate_to_screen(n); app.update(); app.update()
         if n == "الوارد" and app.in_type.get() != "ذهب": pick(app.in_type, "ذهب")
         if n == "قالب رقم التشغيل" and (getattr(app, "_sb_state", None) or {}).get("mfgp"): app._sb_state["mfgp"]["name"].set("")
+        if n == "كشف حساب" and app.statement_range() != ("", ""):          # اختيار اسمٍ في شاشةٍ أخرى يفتح كشفه بفترته
+            app.set_statement_range("", ""); app.kh_account_name.set("المصنع"); app.refresh_account_statement()
         if n == "الرصيد الافتتاحي" and app.opening_type.get() != "ذهب": pick(app.opening_type, "ذهب")
         if n == "مراحل التصنيع":
             for st in ["المصنعين", "المركبين"] + [c for c in app.get_all_stage_categories() if not app.box_hidden(c)]:
@@ -215,7 +217,10 @@ def look():
         elif n == "المبيعات":
             if app.current_sale_kind() != "ذهب" and not app.pending_sale_rows: app.request_sale_kind("ذهب")
             for sub in SUBTABS:
-                app.switch_sales_subtab(sub); app.update(); out[f"{n}/{sub}"] = see(tv._wrappers[n])
+                app.switch_sales_subtab(sub); app.update()
+                if sub == "العمليات":
+                    app.switch_sales_ops_kind("الماس"); app.update(); out[f"{n}/{sub}/الماس"] = see(tv._wrappers[n]); app.switch_sales_ops_kind("ذهب"); app.update()
+                out[f"{n}/{sub}"] = see(tv._wrappers[n])
         else:
             out[n] = see(tv._wrappers[n])
         for attr, getter in getattr(app, "SCREEN_NAME_LISTS", {}).get(n, ()):       # القائمة = الأسماء المسجّلة الآن

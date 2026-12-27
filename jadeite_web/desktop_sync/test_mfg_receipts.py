@@ -704,7 +704,7 @@ print("✔ «صب داخلي» صندوقٌ ثابت: يُنشأ مرة (ولا 
       "الحذف؛ والتصفير يمسح الحركات والأسماء والأرشيف والمعلّقات وسجل التعديلات وقوالب أرقام التشغيل وبيانات الشاشات")
 
 # ═══ ٧) الواجهة والمصادر ═══
-ruf = member("render_unified_fields")
+ruf = member("render_unified_fields") + member("_build_unified_form")
 assert "self.unified_op_fields(" in ruf, "خانات الشاشة من مصدرها الواحد (والرابط المباشر منه أيضاً — 1.95)"
 assert '(self.MFG_CHAINS_SLOT, "قبض/سلاسل")' in member("unified_op_fields")
 sub = member("submit_unified_op")

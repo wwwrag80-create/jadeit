@@ -133,7 +133,7 @@ assert "ent_rec" in seg("open_stage_op_edit_dialog")
 print("✔ نافذة التعديل تعرض مسترجع الأشجار وتحفظه")
 
 # ═══ ٣) قاعدة الصف والخانة للمصنعين والمركبين ═══
-P = build(["plan_unified_values", "row_set_numbers", "inv_period", "inv_in_period", "normalize_set_number",
+P = build(["plan_unified_values", "_read_weight", "row_set_numbers", "inv_period", "inv_in_period", "normalize_set_number",
            "movement_slot", "note_head"],
           attrs=("_SET_DIGITS", "CHAINS_HEAD", "MFG_CHAINS_SLOT", "TREE_HEAD", "MFG_SARF_KINDS", "MFG_SARF_SLOTS"))
 

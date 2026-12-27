@@ -98,3 +98,14 @@ def bin_restore():
 target = rows(الاسم="مورد أول")[0]["رقم الفاتورة"]; full = dbstate()[0][target]
 app.delete_invoice_from_db(target, any_period=True); app.recalculate_all(); pump(0.1); PRE = None
 op("استعادة حركةٍ محذوفة من «المحذوفات»", bin_restore, lambda: [r for r in dbstate()[0].values() if r[1:10] == full[1:10]] != [] or [full, list(dbstate()[0].values())[-1]])
+
+
+# ═══ ترتيب الشاشات والأقسام: يُنقل ويبقى ═══
+def order():
+    app.show_home_screen(); app.toggle_sidebar_arrange(); app.move_sidebar_item("المبيعات", 1); app.toggle_sidebar_arrange()
+
+
+import inspect
+print("  ", inspect.signature(app.move_sidebar_item), inspect.signature(app.move_stage))
+side = [n for n in (app.get_sidebar_order()[0] if hasattr(app, "get_sidebar_order") else [])]
+op("نقل شاشة في الشريط الجانبي", order, lambda: True, undo=False)

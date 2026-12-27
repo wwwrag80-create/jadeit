@@ -105,11 +105,42 @@ def warmed():
     return all(not app.screen_needs_warm(n) for n in SCREENS)
 
 
+def probe():
+    """على ويندوز: صورة النافذة من سطحها (GetDCEx) = صورتها من الشاشة؟ وزمن كلٍّ منهما"""
+    import ctypes
+    from PIL import Image, ImageGrab
+    c = mod.ScreenCurtain(app); u, g = c.api["u"], c.api["g"]
+    x, y, w, h = app.winfo_rootx(), app.winfo_rooty(), app.winfo_width(), app.winfo_height()
+    out = {}
+    for name in ("الشاشة", "النافذة"):
+        t = []
+        for _ in range(5):
+            a = time.perf_counter(); scr = u.GetDC(None); mem = g.CreateCompatibleDC(scr); bmp = g.CreateCompatibleBitmap(scr, w, h); old = g.SelectObject(mem, bmp)
+            src = scr if name == "الشاشة" else u.GetDCEx(c._owner(), None, 2)
+            g.BitBlt(mem, 0, 0, w, h, src, x if name == "الشاشة" else 0, y if name == "الشاشة" else 0, 0x00CC0020)
+            t.append((time.perf_counter() - a) * 1000)
+            head = (ctypes.c_uint32 * 10)(40, w, ctypes.c_uint32(-h & 0xFFFFFFFF).value, 1 | (32 << 16), 0, 0, 0, 0, 0, 0)
+            buf = ctypes.create_string_buffer(w * h * 4); g.SelectObject(mem, old)
+            G2 = ctypes.WinDLL("gdi32"); G2.GetDIBits.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+            G2.GetDIBits(mem, bmp, 0, h, buf, ctypes.byref(head), 0)
+            g.DeleteObject(bmp); g.DeleteDC(mem); u.ReleaseDC(c._owner() if name == "النافذة" else None, src)
+            if name == "النافذة": u.ReleaseDC(None, scr)
+        out[name] = (Image.frombuffer("RGBX", (w, h), buf.raw, "raw", "BGRX", 0, 1).convert("L"), sorted(t)[2])
+    a, b = out["الشاشة"][0].tobytes(), out["النافذة"][0].tobytes()
+    same = sum(1 for p, q in zip(a[::7], b[::7]) if abs(p - q) < 8) / len(a[::7])
+    print(f"PROBE تطابق الصورتين {same:.1%} — الزمن: الشاشة {out['الشاشة'][1]:.1f} م.ث، النافذة {out['النافذة'][1]:.1f} م.ث", flush=True)
+
+
 def begin(tries=0):
     global grab
     if not warmed() and tries < 200:
         return app.after(150, begin, tries + 1)
     print(f"WARM {warmed()} بعد {tries * 0.15:.1f} ث", flush=True)
+    if os.name == "nt" and hasattr(mod, "ScreenCurtain"):
+        try:
+            probe()
+        except Exception as e:
+            print("PROBE", type(e).__name__, e, flush=True)
     grab = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--grab", str(W), str(H), str(len(ACTS) * GAP / 1000 + 15), out],
                             env=dict(os.environ))
     app.after(200, wait_grab)

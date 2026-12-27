@@ -224,6 +224,8 @@ class Lib:
     def __init__(self): self.windows, self.handles, self.made, self.blit = set(), 0, 0, 1
     def GetAncestor(self, *a): return 1
     def GetDC(self, _h): self.handles += 1; return 11
+    def GetDCEx(self, *a): self.handles += 1; return 15
+    def DwmFlush(self): return 0
     def ReleaseDC(self, *a): self.handles -= 1
     def CreateCompatibleDC(self, _h): self.handles += 1; return 12
     def CreateCompatibleBitmap(self, *a): self.handles += 1; return 13
@@ -248,7 +250,7 @@ wt = type("WT", (), {"POINT": lambda *a: ctypes.c_long(0), "SIZE": lambda *a: ct
 
 
 def curtain():
-    r, lib = Root(), Lib(); c = ns2["ScreenCurtain"](r); c.api = {"c": ctypes, "wt": wt, "u": lib, "g": lib}; return r, lib, c
+    r, lib = Root(), Lib(); c = ns2["ScreenCurtain"](r); c.api = {"c": ctypes, "wt": wt, "u": lib, "g": lib, "d": lib}; return r, lib, c
 
 
 r, lib, c = curtain()

@@ -131,6 +131,7 @@ CHECKS = [
     ("لا صفّ يُحذف من شهرٍ آخر، ولا حفظٌ يفشل بصمت، والاستعادة — 2.14.0", [PY, "test_row_loss_2140.py", TARGET]),
     ("تعديل الفاتورة المرحّلة يُعتمد في كل خانة وكل مكان، والماس بلا فصوص — 2.16", [PY, "test_sale_edit_216.py", TARGET]),
     ("لا نصوص توضيحية في النظام — 2.16", [PY, "test_no_help_texts_216.py", TARGET]),
+    ("شاشاتٌ جاهزة، وتعديلٌ بلا نسخة، وقيمةٌ خطأ لا تضيع — 2.17", [PY, "test_ops_2170.py", TARGET]),
     ("فتح الشاشات فوراً",        [PY, "test_instant_screens.py", TARGET]),
     ("زر تحديث البرنامج",        [PY, "test_app_update.py", TARGET]),
     ("التحديث السريع .jup",      [PY, "test_hot_update.py", TARGET]),
