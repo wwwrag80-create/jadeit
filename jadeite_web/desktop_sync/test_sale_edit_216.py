@@ -297,4 +297,52 @@ assert 'getattr(widgets[j], "typing_locked", False)' in nav
 assert "skip=lambda w: w in hidden_widgets" in ed and "row_kind_buttons" in ed
 print("✔ النافذة: المسجّل لا يُستبدل، والإغلاق يسأل عمّا لم يُحفظ، وEnter يتخطى المقفل والمخفي، ولكل سطرٍ ذهبٌ أو ماس")
 
+# ═══ (2.17.1) البيان، ونسبة خصمٍ مُسحت أحجارها، ووزنٌ مقيس، واسم العميل والتاريخ ═══
+a = new_app()
+key = issue(a, "N-1", [row("903", "1", 10, .2, 1, .3, note="بيان السطر")])
+back = a.sale_rows_for_edit(a.get_sale_invoice_records(key), G)
+head = a.sale_invoice_note_split(back)
+assert head == "بيان السطر" and a.sale_row_note_shown(back[0], head) == "بيان السطر", "البيان المسجّل يظهر في خانة السطر"
+kept = a.sale_row_note_take(dict(back[0]), "بيان السطر", "بيان السطر", False)
+assert kept["البيان"] == "" and a.SALE_ROW_NOTE_BLANK not in kept, "تُرك كما ظهر: يتبع بيان الفاتورة"
+gone = a.sale_row_note_take(dict(back[0]), "", "بيان السطر", False)
+a._undo_open = None
+ok, msg = a.rewrite_sale_invoice(key, [gone], SUP, key[1][:10], "N-1", head, kind=G)
+assert ok and not [n for (n,) in a.db("SELECT note FROM invoices WHERE manual_no = 'N-1'") if "بيان" in n], "مسح بيان السطر يُعتمد"
+new = a.sale_row_note_take(a.sale_rows_for_edit(a.get_sale_invoice_records(key), G)[0], "غيره", "", False)
+a._undo_open = None
+assert a.rewrite_sale_invoice(key, [new], SUP, key[1][:10], "N-1", "", kind=G)[0] and rows_of(a, key)["903"]["البيان"] == "غيره"
+# بين سطرين: يُمسح بيان أحدهما ويبقى بيان الآخر
+key2 = issue(a, "N-2", [row("904", "1", 5, note="أ"), row("905", "2", 6, note="أ")])
+two = a.sale_rows_for_edit(a.get_sale_invoice_records(key2), G); h2 = a.sale_invoice_note_split(two)
+a.sale_row_note_take(two[0], "", "أ", False); a._undo_open = None
+assert a.rewrite_sale_invoice(key2, two, SUP, key2[1][:10], "N-2", h2, kind=G)[0]
+assert {k: r["البيان"] for k, r in rows_of(a, key2).items()} == {"904": "", "905": "أ"}
+assert {a.sale_invoice_note_split([{"البيان": x} for x in names]) for names in (["ب", "أ"],) for _ in range(20)} == {"ب"}, "عند التساوي: بيان أول سطر دائماً"
+assert "old_note = max(row_notes, key=row_notes.count)" in io.open(TARGET, encoding="utf-8").read()
+print("✔ بيان السطر: يظهر في خانته كما سُجّل، ويُغيَّر ويُمسح ويبقى بيان غيره")
+key = issue(a, "S-1", [row("906", "1", 10, 0, 2, .6)])
+assert a.sb_load("906")["stones_pct"] == 30.0
+assert edit(a, key, lambda rows: rows[0].update({"أحجار": 0.0, "أحجار بعد الخصم": 0.0}))[0]
+assert a.sb_load("906")["stones"] is None and a.sb_load("906")["stones_pct"] is None
+print("✔ أحجارٌ مُسحت: لا تبقى نسبة خصمها في القالب والسند")
+a = new_app()
+key = issue(a, "W-1", [row("902", "1", 18.1, .5, 2, .6)])
+weigh = lambda: [i["الوزن"] for f in ("p2_before", "p2_after") for i in a.sb_moves_index()["902"][f]]
+assert a.sb_values("902")["net"] == 18.1 and weigh() == [21.0, 20.6]
+assert edit(a, key, lambda rows: rows[0].update({"أحجار": 3.0, "أحجار بعد الخصم": .9}))[0] and weigh() == [21.0, 20.6], "إضافة أحجار لا تغيّر وزناً مقيساً"
+assert edit(a, key, lambda rows: rows[0].update({"أحجار": 2.0, "أحجار بعد الخصم": .6}))[0] and a.sb_values("902")["net"] == 18.1
+assert edit(a, key, lambda rows: rows[0].update({"ذهب": 18.5}))[0] and a.sb_values("902")["net"] == 18.5, "وتعديل الذهب نفسه يتبعه الصافي"
+print("✔ الوزن المقيس في القالب لا يتغيّر إلا مع تعديل الذهب نفسه")
+a = new_app()
+a.get_supplier_name_values_no_mustarja = lambda: [SUP, "عميلٌ آخر"]
+key = issue(a, "C-1", [row("907", "1", 10, .2, 1, .3), row("902", "2", 18.1, .5, 2, .6)])
+rec = a.sb_load("902"); rec["customer"] = "كُتب في القالب"; a.sb_save(rec)
+a._undo_open = None
+assert a.rewrite_sale_invoice(key, a.sale_rows_for_edit(a.get_sale_invoice_records(key), G), "عميلٌ آخر", f"{M}-12", "C-1", "", kind=G)[0]
+data = a.get_invoice_group_data("907", f"{M}-12 09:00:00", "عميلٌ آخر")
+assert a.set_voucher_sections(data)["name"] == a.sb_load("907")["customer"] == "عميلٌ آخر" and a.sb_load("902")["customer"] == "كُتب في القالب"
+assert {str(m["at"])[:10] for m in a.sb_load("907")["kind_marks"].values()} == {f"{M}-12"} and a.sb_load("907")["date"] == f"{M}-12"
+print("✔ تغيير اسم العميل أو التاريخ في الفاتورة يظهر في السند والقالب — وما كُتب في القالب بيد المستخدم يبقى")
+
 print("\n✅ تعديل الفاتورة المرحّلة يُعتمد في كل خانة وكل مكان")

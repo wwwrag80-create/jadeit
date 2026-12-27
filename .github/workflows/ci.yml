@@ -70,11 +70,11 @@ jobs:
   operations:
     name: العمليات (${{ matrix.group }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        group: [workers, casting, books, names, sales, sets, buttons]
+        group: [workers, casting, books, names, sales, saleedit, sets, buttons]
     defaults:
       run:
         working-directory: jadeite_web/desktop_sync
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install pillow customtkinter
+      - run: pip install -r requirements-desktop.txt          # ومنها مكتبات الطباعة: الإصدار يعرض المعاينة
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb python3-tk
       - run: |
           mkdir -p "$RUNNER_TEMP/home"

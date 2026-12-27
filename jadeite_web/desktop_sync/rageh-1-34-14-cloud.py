@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.17.0"
+APP_VERSION = "2.17.1"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -31328,6 +31328,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                     or self.next_free_sale_row_number(
                         [r for i, r in enumerate(edit_rows) if i != selected_idx["i"]]),
                     "البيان": entries["البيان"].get().strip()}
+            if selected_idx["i"] is not None:                       # سطرٌ قائم: بيانه كما ظهر، أو غُيّر، أو مُسح
+                src = edit_rows[selected_idx["i"]]
+                self.sale_row_note_take(vals, vals["البيان"], field_state.get("note", ""), bool(src.get("البيان")))
+                if src.get(self.SALE_ROW_NOTE_BLANK) and not vals["البيان"]:
+                    vals[self.SALE_ROW_NOTE_BLANK] = True
             for k in ("ذهب", "فصوص", "أحجار", "أحجار بعد الخصم", "الماس", "خياس",
                       "خياس البوليش", "خياس المركب"):
                 txt = entries[k].get().strip()
@@ -31404,7 +31409,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                     f"{r.get('خياس', 0):.2f}" if r.get("خياس") else "-",
                     f"{r.get('خياس البوليش', 0):.2f}" if r.get("خياس البوليش") else "-",
                     f"{r.get('خياس المركب', 0):.2f}" if r.get("خياس المركب") else "-",
-                    f"{net_r:.2f}", r.get("البيان", "") or "-",
+                    f"{net_r:.2f}", self.sale_row_note_shown(r, ent_note.get()) or "-",
                     "➕ سطر جديد" if what == "added" else ("، ".join(self.sale_change_text(*c) for c in ch) or "-"),
                 ))
             if edit_rows:
@@ -31423,7 +31428,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             idle = {"النوع"} if {self.sale_row_kind(r, kind_state["kind"]) for r in edit_rows} <= {kind_state["kind"]} else set()
             # وعلى الشاشة الضيقة تبقى الأرقام كاملة (تفصيل التعديل في رسالة الحفظ)
             idle |= set() if changes and win.winfo_width() >= 1200 else {"التعديل"}
-            idle |= set() if any(r.get("البيان") for r in edit_rows) else {"البيان"}
+            # البيان في الجدول؛ والشاشة الضيقة تعرضه حين يختلف بين السطور وحده (الأوزان وعناوينها أولى بالعرض)
+            wide = win.winfo_width() >= 1200
+            idle |= set() if any(self.sale_row_note_shown(r, ent_note.get()) if wide else r.get("البيان") for r in edit_rows) else {"البيان"}
             try:
                 rows_tree.configure(displaycolumns=[c for c in cols if col_keys.get(c) not in gone and c not in idle])
             except Exception:
@@ -31458,6 +31465,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             for k, ent in entries.items():
                 ent.delete(0, 'end')
                 val = r.get(k, "")
+                if k == "البيان":                    # (2.17.1) البيان المسجّل على السطر — كانت الخانة فارغة وهو مكتوبٌ له
+                    val = field_state["note"] = self.sale_row_note_shown(r, ent_note.get())
                 ent.insert(0, str(val or "") if k in ("set_number", "row_number", "البيان") else (f"{val:g}" if val else ""))
             set_disc_ratio(r)
             selected_idx["i"] = idx
@@ -31620,6 +31629,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 o, n = self.sale_row_pct(old), self.sale_row_pct(new)
             elif k in ("set_number", "row_number", "البيان"):
                 o, n = str(old.get(k) or "").strip(), str(new.get(k) or "").strip()
+                if k == "البيان" and new.get(self.SALE_ROW_NOTE_BLANK) and not old.get(self.SALE_ROW_NOTE_BLANK):
+                    out.append((label, o or "بيان الفاتورة", ""))
+                    continue
             else:
                 try:
                     o, n = round(float(old.get(k) or 0), 2), round(float(new.get(k) or 0), 2)
@@ -31748,6 +31760,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         old_time = old_date[11:] if len(old_date) > 11 else datetime.datetime.now().strftime('%H:%M:%S')
         new_full_dt = f"{date[:10]} {old_time}"
         rows = [dict(r) for r in sorted(rows, key=self.sale_row_order)]
+        if any(r.get(self.SALE_ROW_NOTE_BLANK) for r in rows):
+            # سطرٌ مُسح بيانه: لكل سطرٍ بيانه صراحةً، ولا بيان عام يُلحق بالممسوح (post_sale_rows)
+            rows, note = [dict(r, **{"البيان": self.sale_row_note_shown(r, note)}) for r in rows], ""
         # (2.16) خياس بوليش 2 لطقمٍ بوليشه 2 مُرحَّل من «قالب رقم التشغيل»: التعديل يُعتمد في حركته هناك (كان يُهمل بصمت
         # والرسالة «تم الحفظ») — ويُفحص قبل أي كتابة
         old_rows = {self.normalize_set_number(r.get("set_number")): r for r in self.sale_records_to_rows(recs)
@@ -31758,6 +31773,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             old = old_rows.get(sn)
             if old:
                 r["_cleared"] = [k for k in ("فصوص", "أحجار", "الماس") if old.get(k) and not r.get(k)]
+                r["_head_was"] = (key[2], old_date)          # (2.17.1) اسم الفاتورة وتاريخها قبل التعديل ← القالب يتبعهما
             now = self.sb_polish2_khayas(sn) if sn else None
             if now is None:
                 continue
@@ -31771,9 +31787,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 if not ok:
                     return False, why
                 polish2.append((sn, want))
-            # صافي القالب كان هو الذهب المبيع ← يبقى كذلك بعد تعديل الذهب أو الأجزاء
+            # صافي القالب كان هو الذهب المبيع ← يبقى كذلك بعد تعديل الذهب
             net = self.sb_values(sn)["net"] if old and not self.sb_p2_incomplete(sn) else None
-            if net is not None and old["ذهب"] > 0 and abs(net - old["ذهب"]) < 0.005:
+            # (2.17.1) الذهب نفسه عُدِّل: إضافة أحجارٍ أو فصوصٍ نُسيت لا تغيّر وزناً مقيساً مُرحَّلاً («بعد» بوليش 2)
+            if (net is not None and old["ذهب"] > 0 and abs(net - old["ذهب"]) < 0.005
+                    and abs(self.safe_float(r.get("ذهب")) - old["ذهب"]) > 0.005):
                 linked.append((sn, self.safe_float(r.get("ذهب"))))
         # حذف الحركات القديمة ثم إعادة كتابتها بالكامل — يضمن تطابق الحسابات مع الفاتورة بعد التعديل
         # (الحذف وإعادة الكتابة خطوة تراجع واحدة تعيد الفاتورة كما كانت)
@@ -36057,6 +36075,16 @@ function(){O.innerHTML='<div class="note">📴</div>'});
             self.sale_row_pct(r) for r in orig} - {""}, orig=orig)
         if err:
             return {"ok": False, "lines": [f"✖ {err}"]}
+        # (2.17.1) بيان كل سطرٍ قائم كما ظهر في خانته: تُرك ← يتبع بيان الفاتورة، ومُسح أو غُيّر ← يُعتمد
+        if any(k == "البيان" for _l, k in cols):
+            before = [dict(r) for r in orig]
+            old_note = self.sale_invoice_note_split(before)
+            same = {self.normalize_set_number(r.get("set_number")) or f"#{r.get('row_number')}": r for r in before}
+            for r in rows:
+                was = same.get(self.normalize_set_number(r.get("set_number")) or f"#{r.get('row_number')}")
+                if was is not None:
+                    self.sale_row_note_take(r, str(r.get("البيان") or "").strip(), self.sale_row_note_shown(was, old_note),
+                                            bool(was.get("البيان")))
         (ok, msg), lines, new_ids = self.live_run(
             "rewrite_sale_invoice", key, rows, params.get("name"), params.get("date"), params.get("invoice"),
             params.get("note"), kind=kind, force=True)
@@ -36087,7 +36115,8 @@ function(){O.innerHTML='<div class="note">📴</div>'});
             values = {"name": key[2], "invoice": key[0], "date": str(key[1])[:10], "note": note}
             for i, row in enumerate(rows):
                 for j, (_l, k) in enumerate(cols):
-                    v = self.sale_row_pct(row) if k == "pct" else row.get(k, "")
+                    v = (self.sale_row_pct(row) if k == "pct" else self.sale_row_note_shown(row, note) if k == "البيان"
+                         else row.get(k, ""))
                     values[f"r{i}_{j}"] = (f"{v:g}" if isinstance(v, float) and v else ("" if isinstance(v, float) else v))
         fields = [("name", "الاسم", "select", list(self.get_supplier_name_values_no_mustarja()), key[2]),
                   ("invoice", "رقم الفاتورة", "text", None, key[0]), ("date", "التاريخ", "date", None, str(key[1])[:10]),
@@ -36106,12 +36135,27 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         return {"no_period": True, "summary": [f"✏️ تعديل فاتورة المبيعات ({key[0] or '-'}) — سطورها: {len(rows)}"],
                 "blocks": [("html", head + form + delete)]}
 
+    # (2.17.1) سطرٌ مُسح بيانه بالتعديل: يبقى بلا بيان ولو كان للفاتورة بيان (بلا هذه العلامة يأخذ بيانها)
+    SALE_ROW_NOTE_BLANK = "_note_blank"
+
+    def sale_row_note_shown(self, row, invoice_note):
+        """بيان السطر كما هو مسجّل عليه: الخاص به، أو بيان الفاتورة إن لم يُكتب له غيره — يظهر في خانته وجدوله عند التعديل"""
+        return str(row.get("البيان") or "").strip() or (
+            "" if row.get(self.SALE_ROW_NOTE_BLANK) else str(invoice_note or "").strip())
+
+    def sale_row_note_take(self, row, typed, loaded, had_own):
+        """ما كُتب في خانة بيان سطرٍ قائم ← السطر: كما ظهر (بيان الفاتورة) يبقى تابعاً لها، والممسوح يُمسح، وغيرهما خاصٌّ به"""
+        row["البيان"] = "" if typed == loaded and not had_own else typed
+        if not typed and loaded:
+            row[self.SALE_ROW_NOTE_BLANK] = True
+        return row
+
     @staticmethod
     def sale_invoice_note_split(rows):
         """بيان الفاتورة = البيان الذي تشترك فيه أكثر سطورها؛ ويُفرَّغ من سطوره (يُلحق بها عند الحفظ) — وسطرٌ كُتب له بيانٌ
         خاص يبقى ببيانه. مصدرٌ واحد لنافذة التعديل على الجهاز ولصفحة تعديل الفاتورة في الرابط"""
         row_notes = [r.get("البيان", "") for r in rows]
-        old_note = max(set(row_notes), key=row_notes.count) if row_notes else ""
+        old_note = max(row_notes, key=row_notes.count) if row_notes else ""       # عند التساوي: بيان أول سطر (لا اختيارٌ عشوائي)
         for r in rows:
             if r.get("البيان", "") == old_note:
                 r["البيان"] = ""
@@ -38090,6 +38134,8 @@ margin-left:4px}
             self.sb_set_kind_mark(rec, field, at=date, period=period)
         if stones and disc:
             rec["stones_pct"] = round(disc / stones * 100, 2)
+        elif not stones and "أحجار" in cleared:
+            rec["stones_pct"] = None                 # (2.17.1) مُسحت الأحجار بالتعديل: لا تبقى نسبة خصمها في السند
         if kind in self.SALE_KINDS:
             rec["kind"] = kind
         if not rec.get("customer") and name:
@@ -38100,6 +38146,20 @@ margin-left:4px}
             rec["status"] = self.SB_READY
             rec["produced"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         return rec
+
+    def sb_follow_sale_head(self, rec, was, name, full_dt):
+        """(2.17.1) عُدِّل اسم الفاتورة أو تاريخها: ما أخذه القالب منها عند الإصدار (العميل في السند، والتاريخ، وتاريخ قطعه في
+        تفصيل الخزينة) يصير الجديد — وما كُتب في القالب غيرَ ما في الفاتورة يبقى كما هو"""
+        old_name, old_dt = str(was[0] or "").strip(), str(was[1] or "")
+        if name and str(rec.get("customer") or "").strip() == old_name and old_name:
+            rec["customer"] = name
+        if old_dt[:10] and full_dt[:10] != old_dt[:10]:
+            if str(rec.get("date") or "")[:10] == old_dt[:10]:
+                rec["date"] = full_dt[:10]
+            marks = rec.get("kind_marks") or {}
+            for field, mark in marks.items():
+                if isinstance(mark, dict) and str(mark.get("at") or "")[:10] == old_dt[:10]:
+                    marks[field] = dict(mark, at=full_dt)
 
     def sb_sync_from_sale(self, row, name, full_dt, kind=None, period=None):
         """سطر بيع رُحِّل برقم تشغيل ← قالبه في «قالب رقم التشغيل»: يُنشأ له قالب إن لم يكن (مصدره المبيعات) أو يُحدَّث
@@ -38119,6 +38179,8 @@ margin-left:4px}
         if rec is None:
             rec = self.sb_new_record(key)
             rec["source"] = "sale"
+        if row.get("_head_was"):
+            self.sb_follow_sale_head(rec, row["_head_was"], name, full_dt)
         self.sb_apply_sale(rec, num("فصوص"), num("أحجار"), num("أحجار بعد الخصم"), num("الماس"), name, full_dt, kind,
                            period=period, cleared=row.get("_cleared") or ())
         step = getattr(self, "_undo_open", None)
