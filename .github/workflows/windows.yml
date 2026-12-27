@@ -16,6 +16,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # (2.17) هل تُرى الشاشة وهي تتكوّن؟ تصوير النافذة على ويندوز حقيقي أثناء الدخول والخروج — وللمقارنة إصدار 2.16
+  frames:
+    name: تصوير الانتقال بين الشاشات
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      NAV_DUMP: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: e264575d0a718343a77f20c78e21740f72b8ef5d
+          path: before
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --upgrade -r jadeite_web/desktop_sync/requirements-desktop.txt
+      - name: مقاس الشاشة
+        continue-on-error: true
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1366 -Height 768 -Force
+      - name: الإصدار الحالي
+        continue-on-error: true
+        shell: pwsh
+        run: python jadeite_web/desktop_sync/e2e/nav_frames.py "$env:GITHUB_WORKSPACE\jadeite_web\desktop_sync" rageh-CLIENT.py 1366x768 "$env:GITHUB_WORKSPACE\frames_new"
+      - name: إصدار 2.16 (للمقارنة)
+        continue-on-error: true
+        shell: pwsh
+        run: python jadeite_web/desktop_sync/e2e/nav_frames.py "$env:GITHUB_WORKSPACE\before\jadeite_web\desktop_sync" rageh-CLIENT.py 1366x768 "$env:GITHUB_WORKSPACE\frames_old"
+
   build:
     name: بناء نسخة ويندوز وقياس السرعة
     runs-on: windows-latest

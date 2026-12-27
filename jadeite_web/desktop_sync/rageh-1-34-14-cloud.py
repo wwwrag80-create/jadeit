@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.16.0"
+APP_VERSION = "2.17.0"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -2996,6 +2996,141 @@ class PaperNameEntry(tk.Entry):
     def configure(self, cnf=None, **kw):
         kw.pop("values", None)              # قائمة الاقتراحات تُعرض في نافذتها، لا في الخانة
         return super().configure(cnf, **kw) if (cnf or kw) else None
+
+
+class ScreenCurtain:
+    """(2.17) ستارة الانتقال على ويندوز: صورةٌ لما هو ظاهرٌ الآن تبقى فوق النافذة حتى تكتمل الشاشة التالية تحتها، ثم تُرفع
+    دفعةً واحدة. كل أداةٍ في النافذة نافذةٌ صغيرة عند ويندوز ويرسمها واحدةً بعد أخرى — فكانت الشاشة تُرى وهي تتكوّن.
+    الصورة نافذةٌ لا تأخذ تركيزاً ولا نقراً (النقر يصل لما تحتها)، ولا تبقى أبداً أكثر من MAX_MS ولو حدث خطأ. وعلى غير
+    ويندوز (أو إن تعذّرت) لا ستارة، والانتقال يعمل كما هو"""
+    MAX_MS = 900
+
+    def __init__(self, root):
+        self.root, self.hwnd, self.depth, self.jobs = root, None, 0, []
+        self.api = self._load()
+
+    @staticmethod
+    def _load():
+        if not sys.platform.startswith("win"):
+            return None
+        try:
+            import ctypes
+            from ctypes import wintypes as wt
+            u, g, d = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32"), ctypes.WinDLL("dwmapi")
+            H = ctypes.c_void_p
+            for lib, name, res, args in (
+                    (u, "GetDC", H, [H]), (u, "ReleaseDC", ctypes.c_int, [H, H]), (u, "GetAncestor", H, [H, wt.UINT]),
+                    (u, "CreateWindowExW", H, [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int,
+                                               ctypes.c_int, ctypes.c_int, H, H, H, H]),
+                    (u, "UpdateLayeredWindow", wt.BOOL, [H, H, H, H, H, H, wt.DWORD, H, wt.DWORD]),
+                    (u, "ShowWindow", wt.BOOL, [H, ctypes.c_int]), (u, "DestroyWindow", wt.BOOL, [H]),
+                    (u, "RedrawWindow", wt.BOOL, [H, H, H, wt.UINT]),
+                    (g, "CreateCompatibleDC", H, [H]), (g, "CreateCompatibleBitmap", H, [H, ctypes.c_int, ctypes.c_int]),
+                    (g, "SelectObject", H, [H, H]), (g, "DeleteObject", wt.BOOL, [H]), (g, "DeleteDC", wt.BOOL, [H]),
+                    (g, "BitBlt", wt.BOOL, [H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, H, ctypes.c_int,
+                                            ctypes.c_int, wt.DWORD]),
+                    (d, "DwmFlush", ctypes.c_long, [])):
+                fn = getattr(lib, name)
+                fn.restype, fn.argtypes = res, args
+            return {"c": ctypes, "wt": wt, "u": u, "g": g, "d": d}
+        except Exception as e:
+            log_cloud_error("ستارة الانتقال غير متاحة على هذا الجهاز", e)
+            return None
+
+    def _owner(self):
+        return self.api["u"].GetAncestor(self.root.winfo_id(), 2)
+
+    def raise_(self):
+        """يغطّي النافذة بصورتها الحالية"""
+        self.depth += 1
+        if self.depth > 1 or self.api is None:
+            return
+        for job in self.jobs:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        self.jobs = []
+        if self.hwnd is not None:
+            return                                     # انتقالٌ سريع فوق انتقال: الستارة نفسها تكمل
+        c, u, g = self.api["c"], self.api["u"], self.api["g"]
+        root = self.root
+        x, y, w, h = root.winfo_rootx(), root.winfo_rooty(), root.winfo_width(), root.winfo_height()
+        if w < 200 or h < 200:
+            return
+        screen = mem = bmp = None
+        try:
+            screen = u.GetDC(None)
+            mem = g.CreateCompatibleDC(screen)
+            bmp = g.CreateCompatibleBitmap(screen, w, h)
+            old = g.SelectObject(mem, bmp)
+            if not g.BitBlt(mem, 0, 0, w, h, screen, x, y, 0x00CC0020):                 # SRCCOPY
+                return
+            # LAYERED | TRANSPARENT (النقر يمرّ) | TOOLWINDOW | NOACTIVATE — نافذة منبثقة تابعة للبرنامج
+            hwnd = u.CreateWindowExW(0x00080000 | 0x00000020 | 0x00000080 | 0x08000000, "Static", None, 0x80000000,
+                                     x, y, w, h, self._owner(), None, None, None)
+            if not hwnd:
+                return
+            wt = self.api["wt"]
+            pos, size, src = wt.POINT(x, y), wt.SIZE(w, h), wt.POINT(0, 0)
+            if u.UpdateLayeredWindow(hwnd, screen, c.byref(pos), c.byref(size), mem, c.byref(src), 0, None, 4):
+                u.ShowWindow(hwnd, 4)                                                    # SW_SHOWNOACTIVATE
+                self.hwnd = hwnd
+            else:
+                u.DestroyWindow(hwnd)
+            g.SelectObject(mem, old)
+        except Exception as e:
+            log_cloud_error("تعذّرت ستارة الانتقال", e)
+        finally:
+            for handle, free in ((bmp, g.DeleteObject), (mem, g.DeleteDC)):
+                if handle:
+                    free(handle)
+            if screen:
+                u.ReleaseDC(None, screen)
+        if self.hwnd is not None:
+            self.jobs.append(root.after(self.MAX_MS, self.drop))
+
+    def paint_now(self):
+        """يرسم كل ما تحت الستارة الآن (بلا معالجة نقرٍ أو كتابة)"""
+        try:
+            self.root.update_idletasks()
+            if self.api is not None:
+                self.api["u"].RedrawWindow(self._owner(), None, None, 0x0100 | 0x0080)   # UPDATENOW | ALLCHILDREN
+        except Exception:
+            pass
+
+    def lower(self):
+        """اكتملت الشاشة التالية: تُرسم كاملة ثم تُرفع الستارة"""
+        self.depth = max(0, self.depth - 1)
+        if self.depth:
+            return
+        self.paint_now()
+        if self.hwnd is not None:
+            # أحداث الرسم التي وصلت الآن تُعالَج أولاً (المؤقّت بعدها دائماً)، ثم رسمٌ أخير ثم الرفع
+            self.jobs.append(self.root.after(1, self._finish))
+
+    def _finish(self):
+        self.paint_now()
+        try:
+            self.root.update_idletasks()
+            self.api["d"].DwmFlush()
+        except Exception:
+            pass
+        self.drop()
+
+    def drop(self):
+        hwnd, self.hwnd = self.hwnd, None
+        jobs, self.jobs = self.jobs, []
+        for job in jobs:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        if hwnd is not None:
+            try:
+                self.api["u"].DestroyWindow(hwnd)
+            except Exception:
+                pass
 
 
 class HelpLabel(ctk.CTkLabel):
@@ -10164,6 +10299,10 @@ class ScreenRouter(ctk.CTkFrame):
     لكن بدل شريط تبويبات جانبي، يعرض شاشة واحدة فقط في كل مرة مع زر عودة للقائمة الرئيسية،
     وتبقى بقية الشاشات مغلقة حتى يتم اختيارها من القائمة الرئيسية.
 
+    (2.17) الشاشة التي ليست أمام المستخدم **لا تُخفى** بل تُركن خارج حدود النافذة بمقاسها: إخفاء إطارٍ في Tk يُخفي كل
+    ما بداخله أداةً أداة، وإظهاره يعيدها طبقةً بعد طبقة — فكانت كل شاشة تُرى وهي تُبنى من جديد مع كل فتحٍ وكل عودة.
+    وهي مركونة جاهزةٌ مرسومة، وفتحها نقلُ إطارٍ واحد إلى مكانه.
+
     meta: {اسم الشاشة: (أيقونة، العنوان المعروض، وصف قصير)} — لرأس كل شاشة.
     """
 
@@ -10178,6 +10317,7 @@ class ScreenRouter(ctk.CTkFrame):
         self.total_click_callback = None         # والنقر على شارة الرصيد الحالي: تفصيله المعتاد
         self.meta = meta or {}
         self.current_screen = None
+        self.visible = False                     # الشاشات أمام المستخدم (False: في الرئيسية)
 
     def update_screen_info(self, period_text, treasury_text, total_text):
         """يحدّث الفترة والأرصدة في شريط كل شاشة (تُستدعى من recalculate_all)"""
@@ -10212,7 +10352,7 @@ class ScreenRouter(ctk.CTkFrame):
         الأربع عشرة كلها عند الدخول، ونصف ثانية تقريباً من فتح النظام تذهب
         لرؤوس شاشات قد لا تُفتح أصلاً.
         """
-        wrapper = ctk.CTkFrame(self, fg_color="transparent")
+        wrapper = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
         content = ctk.CTkFrame(wrapper, fg_color="transparent")
         content.pack(fill="both", expand=True)
         self._contents[name] = content
@@ -10294,53 +10434,58 @@ class ScreenRouter(ctk.CTkFrame):
     def tab(self, name):
         return self._contents[name]
 
+    PARK_GAP = 400          # بُعد المركون عن حافة النافذة اليسرى
+
+    def area(self):
+        """مقاس منطقة الشاشات الفعلي (None: النافذة لم تأخذ مقاسها بعد)"""
+        w, h = self.winfo_width(), self.winfo_height()
+        return (w, h) if w > 50 and h > 50 else None
+
+    def _park(self, wrapper, size):
+        """يركن إطار الشاشة خارج حدود النافذة بمقاسه (place من tkinter مباشرة: customtkinter يرفض width/height فيه)"""
+        w, h = size
+        tk.Place.place_configure(wrapper, x=-(w + self.PARK_GAP), y=0, relwidth="", relheight="", width=w, height=h)
+
     def show(self, name):
-        self.current_screen = name
+        """يضع الشاشة أمام المستخدم — جاهزةً بمقاسها قبل أن تُرى — ويركن التي كانت"""
         self._ensure_header(name)
-        self.pack(fill="both", expand=True)
         target = self._wrappers.get(name)
+        if target is None:
+            return
+        size = self.area()
+        if size is not None and (target.winfo_manager() != "place" or not target.winfo_ismapped()
+                                 or (target.winfo_width(), target.winfo_height()) != size):
+            self._park(target, size)
+            self.update_idletasks()             # تُرصّ وتُنشأ نوافذها كلها خارج الحدود أولاً
+        tk.Place.place_configure(target, x=0, y=0, relwidth=1, relheight=1, width=0, height=0)
+        tk.Misc.tkraise(target)
+        self.current_screen = name
         for w in self._wrappers.values():
-            if w is not target:
-                w.pack_forget()
-        if target is not None and target.winfo_manager() != "pack":
-            target.pack(fill="both", expand=True)
+            if w is not target and w.winfo_manager() == "place" and w.winfo_x() >= 0:
+                self._park(w, size or (max(1, w.winfo_width()), max(1, w.winfo_height())))
 
     def prerender(self, name, size):
-        """يعرض الشاشة مرة **خارج حدود النافذة** (في الخلفية) بمقاسها الحقيقي:
-        تُنشأ نوافذ أدواتها وتُرتَّب وتُرسم مسبقاً، فيصير أول ظهور لها أمام المستخدم
-        كأي ظهور تالٍ — كان أول فتح لكل شاشة يُنشئ مئات النوافذ ويرسمها تحت يده.
+        """يجهّز الشاشة **خارج حدود النافذة** (في الخلفية) بمقاسها الحقيقي: تُنشأ نوافذ أدواتها وتُرصّ، وتبقى مركونة
+        كذلك — فيصير أول ظهور لها أمام المستخدم كأي ظهور تالٍ.
 
-        size: (العرض، الارتفاع) لمنطقة الشاشات. يرجع True لو رُسمت.
-        (place من tkinter مباشرة: customtkinter يرفض width/height في place)
+        size: (العرض، الارتفاع) لمنطقة الشاشات. يرجع True لو جُهّزت.
         """
         wrapper = self._wrappers.get(name)
         if wrapper is None or not size:
             return False
-        w, h = size
-        router_mapped = bool(self.winfo_ismapped())
-        if router_mapped and self.current_screen == name:
-            return False                    # ظاهرة أمام المستخدم أصلاً
+        if self.current_screen == name and wrapper.winfo_manager() == "place" and wrapper.winfo_x() >= 0:
+            self.update_idletasks()             # في مكانها أصلاً، ومقاسها من الطبقة نفسها
+            return not self.visible
         self._ensure_header(name)
-        try:
-            if router_mapped:
-                # داخل شاشة أخرى: تُرسم بجانبها خارج الحدود (مقصوصة لا تُرى)
-                tk.Place.place_configure(wrapper, x=-(w + 400), y=0, width=w, height=h)
-            else:
-                # في الرئيسية: منطقة الشاشات كلها خارج الحدود، والشاشة داخلها
-                tk.Place.place_configure(self, x=-(w + 400), y=0, width=w, height=h)
-                tk.Place.place_configure(wrapper, x=0, y=0, width=w, height=h)
-            self.update_idletasks()
-            return True
-        finally:
-            for widget in ((wrapper,) if router_mapped else (wrapper, self)):
-                try:
-                    if widget.winfo_manager() == "place":
-                        tk.Place.place_forget(widget)
-                except Exception:
-                    pass
+        self._park(wrapper, size)
+        self.update_idletasks()
+        return True
+
+    def hidden_paths(self):
+        """مسارات الشاشات المركونة الآن (لا ينتقل إليها مفتاح Tab)"""
+        return [str(w) for n, w in self._wrappers.items() if n != self.current_screen]
 
     def _go_home(self):
-        self.pack_forget()
         if self.go_home_callback:
             self.go_home_callback()
 
@@ -10828,7 +10973,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                     and name not in getattr(self, "_warm_failed", set()))
         tv = getattr(self, "tabview", None)
         try:
-            visible = tv is not None and tv.current_screen == name and bool(tv.winfo_ismapped())
+            visible = tv is not None and tv.current_screen == name and bool(tv.visible)
         except Exception:
             visible = False
         if visible:
@@ -10840,32 +10985,106 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         return size is not None and getattr(self, "_rendered_size", {}).get(name) != size
 
     def screen_area_size(self):
-        """مقاس منطقة الشاشات كما سيكون عند فتح أي شاشة (أو None إن تعذّر معرفته الآن).
-
-        داخل شاشة: مقاسها الفعلي (ويُحفظ مع مقاس النافذة). في الرئيسية: المحفوظ ما دامت
-        النافذة بمقاسها نفسه، وإلا يُحسب من الرئيسية: الشريط الجانبي والشريط العلوي
-        يختفيان داخل الشاشات، فعرضها = عرض الإطار + الشريط الجانبي، وارتفاعها = ارتفاع
-        الإطار + ما فوقه.
-        """
+        """مقاس منطقة الشاشات كما هو عند فتح أي شاشة (أو None إن تعذّر معرفته الآن) — طبقة الشاشات بمقاسها هذا دائماً،
+        ظاهرةً أو مركونة (2.17)"""
         try:
-            tv, shell = self.tabview, self.main_shell
-            win = (self.winfo_width(), self.winfo_height())
-            if tv.winfo_ismapped() and tv.winfo_manager() == "pack":
-                size = (tv.winfo_width(), tv.winfo_height())
-                self._router_geom = (win, size)
-            else:
-                saved = getattr(self, "_router_geom", None)
-                if saved and saved[0] == win:
-                    size = saved[1]
-                elif shell.winfo_ismapped():
-                    side = getattr(self, "sidebar", None)
-                    extra_w = side.winfo_width() if side is not None and side.winfo_ismapped() else 0
-                    size = (shell.winfo_width() + extra_w, shell.winfo_height() + shell.winfo_y())
-                else:
-                    return None
+            self.sync_screens_layer()
+            return self.tabview.area()
         except Exception:
             return None
-        return size if size[0] > 50 and size[1] > 50 else None
+
+    # ══ (2.17) طبقة الشاشات: تُنقل إلى مكانها أو تُركن خارج النافذة — ولا تُخفى أبداً ══
+    def _screens_bottom(self):
+        """ارتفاع الشريط السفلي (تبقى الشاشات فوقه)"""
+        bar = getattr(self, "gold_bar", None)
+        return bar.winfo_height() if bar is not None and bar.winfo_ismapped() else 0
+
+    def sync_screens_layer(self):
+        """يضبط مقاس الطبقة على النافذة: ظاهرةً تتبعها وحدها، ومركونةً بمقاسها نفسه — فلا يتغيّر مقاس شاشةٍ لحظة فتحها"""
+        layer = getattr(self, "screens_layer", None)
+        if layer is None:
+            return
+        w, h, bottom = self.winfo_width(), self.winfo_height(), self._screens_bottom()
+        if w < 200 or h < 200:
+            return
+        if self.tabview.visible:
+            want = ("open", bottom)
+            if getattr(self, "_layer_at", None) != want:
+                tk.Place.place_configure(layer, x=0, y=0, relwidth=1, relheight=1, width=0, height=-bottom)
+        else:
+            want = ("parked", w, h - bottom)
+            if getattr(self, "_layer_at", None) != want:
+                tk.Place.place_configure(layer, x=-(w + ScreenRouter.PARK_GAP), y=0, relwidth="", relheight="",
+                                         width=w, height=h - bottom)
+        if getattr(self, "_layer_at", None) != want:
+            self._layer_at = want
+            self.update_idletasks()
+
+    def _on_window_resized(self, event=None):
+        """تغيّر مقاس النافذة أو الشريط السفلي: الطبقة تتبعه بعد أن يهدأ، ثم تُجهَّز الشاشات بالمقاس الجديد في الفراغ"""
+        if event is not None and event.widget not in (self, getattr(self, "gold_bar", None),
+                                                      getattr(getattr(self, "gold_bar", None), "_canvas", None)):
+            return
+        sig = (self.winfo_width(), self.winfo_height(), self._screens_bottom())
+        if sig == getattr(self, "_layer_sig", None):
+            return
+        self._layer_sig = sig
+        job = getattr(self, "_layer_job", None)
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+
+        def settle():
+            self._layer_job = None
+            self.sync_screens_layer()
+            if getattr(self, "_built_screens", None):
+                self.warm_screens()
+        self._layer_job = self.after(180, settle)
+
+    def install_tab_guard(self):
+        """مفتاح Tab لا ينتقل إلى ما ليس أمام المستخدم: الرئيسية تحت الشاشة، والشاشات المركونة — وكلها مرسومة عند Tk
+        فكان سيعدّها ظاهرة (وزر «تصفير البيانات» و«الفترة» في الرئيسية)"""
+        try:
+            self.tk.eval("""
+                catch {auto_load tk_focusNext}
+                catch {tk_focusNext .}
+                if {![info exists ::jade_hidden]} { set ::jade_hidden {} }
+                if {[llength [info procs ::tk::FocusOK]] && ![llength [info procs ::tk::JadeFocusOK]]} {
+                    rename ::tk::FocusOK ::tk::JadeFocusOK
+                    proc ::tk::FocusOK {w} {
+                        foreach p $::jade_hidden {
+                            if {$w eq $p || [string first "$p." $w] == 0} { return 0 }
+                        }
+                        return [::tk::JadeFocusOK $w]
+                    }
+                }""")
+        except Exception as e:
+            log_cloud_error("حارس مفتاح Tab غير متاح", e)
+
+    def _update_tab_guard(self):
+        """بعد كل انتقال: مسارات ما ليس أمام المستخدم"""
+        if self.tabview.visible:
+            hidden = [str(self.sidebar), str(self.content_area)] + self.tabview.hidden_paths()
+        else:
+            hidden = [str(self.screens_layer)]
+        try:
+            self.tk.call("set", "::jade_hidden", tuple(hidden))
+        except Exception:
+            pass
+
+    def open_screens_layer(self):
+        """الشاشة المختارة أمام المستخدم"""
+        self.tabview.visible = True
+        self.sync_screens_layer()
+        self._update_tab_guard()
+
+    def close_screens_layer(self):
+        """الرئيسية أمام المستخدم — كما تركها"""
+        self.tabview.visible = False
+        self.sync_screens_layer()
+        self._update_tab_guard()
 
     def prerender_screen(self, name):
         """يرسم الشاشة مسبقاً خارج حدود النافذة بمقاس منطقة الشاشات (ScreenRouter.prerender)"""
@@ -18258,7 +18477,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         period_frame = ctk.CTkFrame(period_column, fg_color="transparent")
         period_frame.pack(side="top", anchor="e")
-        # صف ثانٍ تحت الفترة: «🔒 إقفال الفترة» و«تصفير البيانات» — الشريط يتّسع على أصغر الشاشات (١٣٦٦)
+        # صف ثانٍ تحت الفترة: «🔒 إقفال الفترة» — الشريط يتّسع على أصغر الشاشات (١٣٦٦)
         self.period_actions = ctk.CTkFrame(period_column, fg_color="transparent")
         self.period_actions.pack(side="top", anchor="e", pady=(4, 0))
 
@@ -18312,12 +18531,12 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.entry_search_op = ctk.CTkEntry(row2, placeholder_text="رقم التشغيل...", font=(UI_FONT, 14), justify="center", width=140, height=35)
         self.entry_search_op.pack(side="left", padx=5)
 
-        # زر التصفير يُنشأ داخل عمود الفترة مباشرة فيظهر فوق شريط الشهر
+        # (2.17) «تصفير البيانات» بعد «➕ شهر جديد» مباشرة في صفّه (بطلب المستخدم — كان بجانب «إقفال الفترة»)
         # زر خطير: إطار أحمر فقط (لا زر ممتلئ بارز) حتى لا يُضغط سهواً
-        btn_clear_system = ctk.CTkButton(self.period_actions, text="⚠️ تصفير البيانات", font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"), width=132, height=34, corner_radius=10, fg_color="transparent", border_width=1, border_color=UI["danger"], text_color=UI["danger"], hover_color=(UI["danger_soft"], "#3A1C1E"), command=self.reset_system_data_action)
+        btn_clear_system = ctk.CTkButton(period_frame, text="⚠️ تصفير البيانات", font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"), width=132, height=40, corner_radius=10, fg_color="transparent", border_width=1, border_color=UI["danger"], text_color=UI["danger"], hover_color=(UI["danger_soft"], "#3A1C1E"), command=self.reset_system_data_action)
         # نسخة المدير مرآة لجهاز العميل: التصفير لا يمسّ إلا نسختها المؤقتة ويُربك، فلا يُعرض
         if not IS_ADMIN_BUILD:
-            btn_clear_system.pack(side="right", padx=(6, 0))
+            btn_clear_system.pack(side="right", padx=5, after=btn_add_period)
 
         # ====== خانة حالة التعديل والمزامنة ======
         # (2.14.0) مخفيّة بطلب المستخدم («السحابة / التعديل مفتوح»): لا تظهر إلا في برنامج المدير على حساب عميل، ففيها
@@ -18379,8 +18598,13 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.main_shell = ctk.CTkFrame(self.content_area, fg_color="transparent")
         self.main_shell.pack(fill="both", expand=True, padx=10, pady=(0, 6))
 
-        self.tabview = ScreenRouter(self.main_shell, go_home_callback=self.show_home_screen,
+        # (2.17) طبقة الشاشات: فوق الرئيسية كلها (الشريط الجانبي والعلوي) ودون الشريط السفلي. الرئيسية تبقى مرسومة تحتها
+        # والشاشات مركونة جاهزة — فلا شيء يُخفى ويُعاد بناؤه عند الدخول والخروج (open_screens_layer/close_screens_layer)
+        self.screens_layer = ctk.CTkFrame(self, corner_radius=0, border_width=0, fg_color="transparent")
+        self.tabview = ScreenRouter(self.screens_layer, go_home_callback=self.show_home_screen,
                                     meta=self.screen_meta_map())
+        self.tabview.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+        tk.Misc.bind(self, "<Configure>", self._on_window_resized, "+")
         self.tabview.treasury_click_callback = self.show_treasury_breakdown
         self.tabview.total_click_callback = self.show_gold_balance_breakdown
 
@@ -18442,7 +18666,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             self.build_scale_indicator()
             self.build_usb_indicator()            # (2.12) النسخ التلقائي للفلاشة
         self.build_home_screen()
+        self.install_tab_guard()
         self.show_home_screen()
+        tk.Misc.bind(self.gold_bar, "<Configure>", self._on_window_resized, "+")
         self.update_edit_status_ui()
         self.update_access_ui()
         self.after(6000, self.warn_access_expiry)
@@ -18466,7 +18692,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if getattr(self, "_access_locked", None):
             return "break"              # البرنامج متوقف (انتهى الاشتراك): لا تنقّل تحت الغطاء
         tv = getattr(self, "tabview", None)
-        if tv is not None and tv.winfo_ismapped():
+        if tv is not None and tv.visible:
             tv._go_home()
 
     def _on_ctrl_number_key(self, event):
@@ -19373,67 +19599,85 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
     @contextlib.contextmanager
     def frozen_redraw(self):
-        """يوقف رسم النافذة أثناء بناء الأدوات ثم يُظهرها دفعةً واحدة.
+        """الانتقال دفعةً واحدة: ما هو ظاهرٌ الآن يبقى كما هو حتى تكتمل الواجهة التالية، ثم تظهر جاهزة.
 
-        بدونه يرسم Tk كل أداة فور إضافتها، فيرى المستخدم الشاشة «تتكوّن»
-        قطعةً قطعة. التجميد يجعلها تظهر جاهزة مرة واحدة.
+        (2.17) كان يُحدّث الرسم عند **بدايته** — بعد إخفاء الرئيسية وقبل بناء الشاشة — فتُرى النافذة فارغة ثم تتكوّن.
+        الآن على ويندوز ستارةٌ بصورة الواجهة الحالية (ScreenCurtain) تُرفع بعد اكتمال الرسم تحتها.
         """
-        frozen = False
+        curtain = None
         try:
-            # لا نُجمّد نافذة غير ظاهرة أصلاً (لا فائدة، وقد يُسبب وميضاً)
-            if self.winfo_viewable():
-                self.tk.call("update", "idletasks")
-                frozen = True
+            # نافذة غير ظاهرة أصلاً (أو تحت غطاء الدخول): لا ستارة
+            if self.winfo_viewable() and getattr(self, "_intro_cv", None) is None:
+                curtain = self.__dict__.setdefault("_curtain", None) or ScreenCurtain(self)
+                self._curtain = curtain
+                curtain.raise_()
             yield
         finally:
-            if frozen:
+            if curtain is not None:
                 try:
-                    self.update_idletasks()
+                    curtain.lower()
                 except Exception:
-                    pass
+                    curtain.drop()
 
     def navigate_to_screen(self, name):
         if getattr(self, 'home_arrange_mode', False):
             self.toggle_home_arrange_mode()
-        if hasattr(self, 'home_frame') and self.home_frame:
-            self.home_frame.pack_forget()
-
-        # الشريط العام يختفي داخل الشاشات: مساحته كاملة تذهب للجدول،
-        # وبياناته (الفترة والأرصدة) تظهر مصغّرة في شريط الشاشة نفسها
-        if hasattr(self, 'top_frame'):
-            self.top_frame.pack_forget()
-
-        # الشريط الجانبي يختفي أيضاً: الشاشة تفتح بعرض النافذة كاملاً،
-        # والعودة إليه بزر (🏠 القائمة الرئيسية) أعلى الشاشة
-        if hasattr(self, 'sidebar'):
-            self.sidebar.pack_forget()
-
-        # البناء والتحديث داخل تجميد واحد، ثم تُعرض الشاشة جاهزة دفعةً واحدة
+        self._remember_screen_focus()
+        # الرئيسية (الشريط الجانبي والعلوي) تبقى في مكانها تحت طبقة الشاشات: مساحة النافذة كلها للشاشة، والعودة بزر
+        # (🏠 القائمة الرئيسية) أو Esc. والفترة والأرصدة مصغّرة في شريط الشاشة نفسها
         with self.frozen_redraw():
             self.ensure_screen_built(name)
             self.refresh_pending_screen(name)
             self.tabview.show(name)
-        self.refresh_screen_info_bar()
+            self.open_screens_layer()
+            self.refresh_screen_info_bar()
+        self._restore_screen_focus(name)
         hook = self.SCREEN_ON_SHOW.get(name)
         if hook and hasattr(self, hook):
             self.after_idle(getattr(self, hook))         # ما تفعله الشاشة عند فتحها (مثل التركيز في خاناتها)
         if name in (self.__dict__.get("_draft_notices") or {}):
             self.after_idle(lambda: self.show_draft_notice(name))    # مسودة استُعيدت لهذه الشاشة (1.93)
-        # ظهرت بمقاسها الحقيقي: لا حاجة لرسمها مسبقاً ما دام المقاس نفسه
+        # ظهرت بمقاسها الحقيقي: لا حاجة لتجهيزها ما دام المقاس نفسه
         size = self.screen_area_size()
         if size is not None:
             self._rendered_size = getattr(self, "_rendered_size", {})
             self._rendered_size[name] = size
 
+    def _remember_screen_focus(self):
+        """الخانة التي فيها المؤشر في الشاشة الحالية — يعود إليها عند فتحها من جديد (كما كان)"""
+        tv = self.tabview
+        if not tv.visible or tv.current_screen not in tv._wrappers:
+            return
+        try:
+            w = self.focus_get()
+        except Exception:
+            w = None
+        if w is not None and str(w).startswith(str(tv._wrappers[tv.current_screen]) + "."):
+            self.__dict__.setdefault("_screen_focus", {})[tv.current_screen] = w
+
+    def _restore_screen_focus(self, name):
+        w = self.__dict__.get("_screen_focus", {}).get(name)
+        try:
+            (w if w is not None and w.winfo_exists() else self).focus_set()
+        except Exception:
+            pass
+
     def show_home_screen(self):
-        # العودة للقائمة الرئيسية تُرجع الشريط العام والشريط الجانبي معاً
-        if hasattr(self, 'sidebar'):
+        # أول مرة: الرئيسية تُرصّ في مكانها وتبقى فيه — بعدها الدخول والخروج طبقةٌ تُنقل فوقها (2.17)
+        if hasattr(self, 'sidebar') and self.sidebar.winfo_manager() != "pack":
             self.sidebar.pack(side="right", fill="y", before=self.content_area)
-        if hasattr(self, 'top_frame'):
+        if hasattr(self, 'top_frame') and self.top_frame.winfo_manager() != "pack":
             self.top_frame.pack(fill="x", padx=10, pady=(8, 6), before=self.main_shell)
-        if hasattr(self, 'home_frame') and self.home_frame:
+        if getattr(self, 'home_frame', None) and self.home_frame.winfo_manager() != "pack":
             self.home_frame.pack(fill="both", expand=True)
-        self.refresh_home_stats()
+        self._remember_screen_focus()
+        with self.frozen_redraw():
+            self.refresh_home_stats()
+            self.close_screens_layer()
+        try:
+            self.focus_set()                 # لا تُكتب الأزرار في خانة شاشةٍ لم تعد أمام المستخدم
+        except Exception:
+            pass
 
     # ما تفعله الشاشة كلما فُتحت (بعد ظهورها): «قالب رقم التشغيل» يضع الإدخال في خانات القالب مباشرة
     SCREEN_ON_SHOW = {"قالب رقم التشغيل": "sb_on_screen_shown"}
@@ -20913,6 +21157,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
     def switch_op_stage(self, stage):
         """التبديل بين مراحل التصنيع وإظهار الشاشة الخاصة بكل مرحلة (تشمل أي قسم أُضيف ديناميكياً)"""
+        with self.frozen_redraw():
+            self._switch_op_stage(stage)
+
+    def _switch_op_stage(self, stage):
         self.current_op_stage = stage
         self.style_segment_buttons(self.stage_buttons, stage)
         self.build_stage_on_demand(stage)
@@ -24392,9 +24640,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
     def switch_category_view(self, cat):
         self.current_view_cat = cat
-        self.lbl_table_title.configure(text=f"عرض أرصدة: {self.get_display_label(cat)}")
-        self.style_segment_buttons(getattr(self, "khayas_category_buttons", {}), cat)
-        self.refresh_inquiry_table()
+        with self.frozen_redraw():
+            self.lbl_table_title.configure(text=f"عرض أرصدة: {self.get_display_label(cat)}")
+            self.style_segment_buttons(getattr(self, "khayas_category_buttons", {}), cat)
+            self.refresh_inquiry_table()
 
     def check_name_exists(self, name):
         for names in self.categories.values():
@@ -29813,6 +30062,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
     def switch_sales_subtab(self, key):
         """التنقل بين «إصدار مبيعات» (الإدخال)، و«المبيعات الصادرة» (الفواتير المرحّلة — المفتاح «العمليات»)،
         و«المعلقات»"""
+        with self.frozen_redraw():
+            self._switch_sales_subtab(key)
+
+    def _switch_sales_subtab(self, key):
         self.current_sales_subtab = key
         self.style_segment_buttons(self.sales_subtab_buttons, key)
         self.sales_entry_frame.pack_forget()
