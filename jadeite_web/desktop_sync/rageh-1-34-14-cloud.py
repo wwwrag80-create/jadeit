@@ -15178,6 +15178,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         """يعيد الصفوف المختارة إلى فترة month (خطوة تراجع واحدة): تُنقل، أو تُستعاد من المحذوفات، أو يعود اسم عاملها.
         يرجع (كم عاد، الأسباب)"""
         done, errors = 0, []
+        if getattr(self, "view_only", False):
+            return 0, ["للعرض فقط: الإعادة من جهاز العميل"]
         if self.period_lock_blocked([month]):
             return 0, ["الفترة مقفلة"]
         step = self.push_undo(f"إعادة {len(groups)} صف إلى فترة {month}")
@@ -15271,6 +15273,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         for text, command, style, width in ((f"↩️ إعادة المحدد إلى {month}", lambda: back(chosen()), "primary", 220),
                                             ("إعادة الكل", lambda: back(list(found.values())), "secondary", 120),
                                             ("إخفاء المحدد", hide, "secondary", 130), ("إغلاق", win.destroy, "secondary", 100)):
+            if getattr(self, "view_only", False) and text != "إغلاق":
+                continue                                 # برنامج المدير على حساب عميل: للعرض، والإعادة من جهازه
             ctk.CTkButton(btns, text=text, width=width, height=38, font=(UI_FONT, 14, "bold"), command=command,
                           **BUTTON_STYLES[style]).pack(side="right", padx=5)
         fill()
