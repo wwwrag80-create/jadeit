@@ -9,7 +9,7 @@
   • exe يفتح الإصدار المثبَّت الأحدث بمكتباته هو؛ إن تعطّل قبل أن يفتح يُعلَّم معطوباً ويفتح الأساسي.
   • إعادة الفتح ببيئة نظيفة: متغيّرات PyInstaller الموروثة كانت تمنع exe الجديد من الفتح.
 """
-import ast, builtins, hashlib, io, json, os, re, shutil, sys, tempfile, textwrap, types, zipfile
+import ast, builtins, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, textwrap, time, types, zipfile
 
 TARGET = sys.argv[1] if len(sys.argv) > 1 else "rageh-1-34-14-cloud.py"
 src = io.open(TARGET, encoding="utf-8").read()
@@ -39,7 +39,7 @@ g = {"os": os, "re": re, "json": json, "hashlib": hashlib, "zipfile": zipfile, "
 for name in ("HOT_RUNTIME", "HOT_UPDATE_EXT", "HOT_LOCAL_MODULES", "JUP_FORMAT", "hot_update_root", "_hot_vt",
              "read_hot_pointer", "write_hot_pointer", "run_hot_update_if_newer", "clean_relaunch_env",
              "version_tuple", "app_build_kind", "_jup_safe_name", "read_jup_package",
-             "extract_jup_files", "install_hot_package", "rollback_hot_update", "embedded_runtime", "plan_update",
+             "CODE_CACHE_MARK", "write_code_cache", "extract_jup_files", "install_hot_package", "rollback_hot_update", "embedded_runtime", "plan_update",
              "UPDATE_SOURCE_NAME", "UPDATE_EXE_RE", "_make_dir", "inspect_update_package"):
     exec(module_src(name), g)
 g["APP_DATA_DIR"] = APPDATA
@@ -255,7 +255,8 @@ try:
             for n, d in man["files"].items():
                 assert hashlib.sha256(zf.read(n)).hexdigest() == d
             blob = b"".join(zf.read(n) for n in names)
-        entry = mup.KINDS[kind][0]
+        program, entry = mup.KINDS[kind][0], mup.LAUNCHERS[kind]
+        assert program in names and entry in names
         assert man["kind"] == kind and man["entry"] == entry and os.path.basename(path).startswith(mup.KINDS[kind][1])
         assert man["notes"] == {} and man["runtime"] == g["HOT_RUNTIME"]
         assert not re.search(rb"sb_secret_[A-Za-z0-9_-]{8,}", blob), "لا مفتاح سري في الحزمة"
@@ -270,6 +271,50 @@ try:
         assert info["build"] == kind and info["entry"] == entry
     print(f"✔ صانع الحزمة: حزمتا العميل (أقل من ١٫٢ ميجا) والمدير (ومعها حزمة العملاء)، بصمات صحيحة، بلا «ما الجديد» (2.15)، "
           f"وحزمة العميل بلا ملف المدير ولا مفتاح سري")
+
+    # ═══ ٦ب) (2.17.3) ملف البدء: البرنامج من ترجمته المحفوظة ═══
+    path = mup.build_package("client", out_dir, allow_missing_notes=False, regenerate_client=False)
+    real = os.path.join(tmp, "real")
+    g["extract_jup_files"](g["read_jup_package"](path), real)
+    program = os.path.join(real, mup.KINDS["client"][0])
+    assert os.path.isfile(program + "c"), "ترجمة البرنامج تُحفظ وقت التثبيت: أول فتحٍ بعد التحديث سريعٌ أيضاً"
+    assert not os.path.exists(os.path.join(real, "gold_price.pyc"))
+    lens = {}
+    exec(mup.LAUNCHER_CODE.split("__file__ = ")[0], lens)
+    before = os.stat(program + "c").st_mtime_ns
+    t0 = time.perf_counter()
+    code = lens["program_code"](program)
+    cached = time.perf_counter() - t0
+    assert os.stat(program + "c").st_mtime_ns == before and "LoginWindow" in code.co_names
+    os.remove(program + "c")
+    t0 = time.perf_counter()
+    lens["program_code"](program)
+    fresh = time.perf_counter() - t0
+    assert os.path.isfile(program + "c") and cached < fresh / 3, (cached, fresh)
+
+    # مسارات الملف التالف والمُعدَّل — ببرنامجٍ صغير وبعملية بايثون حقيقية
+    small = os.path.join(tmp, "small")
+    os.makedirs(small)
+    prog, start = os.path.join(small, "rageh-CLIENT.py"), os.path.join(small, "start_client.py")
+    say = "import os\nif __name__ == '__main__':\n    print({}, os.path.basename(__file__))\n"
+    io.open(prog, "w", encoding="utf-8").write(say.format(1))
+    io.open(start, "w", encoding="utf-8").write(mup.LAUNCHER_CODE.replace("@ENTRY@", "rageh-CLIENT.py"))
+
+    def launch():
+        r = subprocess.run([sys.executable, "-c", f"import runpy; runpy.run_path({start!r}, run_name='__main__')"],
+                           capture_output=True, text=True, cwd=tmp)
+        assert r.returncode == 0, r.stderr
+        return r.stdout.strip()
+    assert launch() == launch() == "1 rageh-CLIENT.py" and os.path.isfile(prog + "c")
+    io.open(prog, "w", encoding="utf-8").write(say.format(2))
+    assert launch() == "2 rageh-CLIENT.py", "ملفٌّ تغيّر: يُترجَم من جديد لا تُشغَّل ترجمته القديمة"
+    good = io.open(prog + "c", "rb").read()
+    for bad in (b"", good[:50], good[:-7], good[:-3] + b"xyz", b"JDC1" + b"0" * 200):
+        io.open(prog + "c", "wb").write(bad)
+        assert launch() == "2 rageh-CLIENT.py", "ترجمةٌ تالفة لا تمنع الفتح"
+        assert io.open(prog + "c", "rb").read() == good
+    assert not [n for n in os.listdir(small) if n.endswith(".tmp")]
+    print(f"✔ (2.17.3) الفتح من الترجمة المحفوظة ({cached * 1000:.0f} مللي ثانية بدل {fresh * 1000:.0f})؛ وما تغيّر أو تلف يُترجَم من جديد")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

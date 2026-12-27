@@ -37,6 +37,9 @@ for n in ("schedule_cloud_backup", "run_cloud_sync_cycle", "check_unclosed_previ
         setattr(G, n, lambda self, *a, **k: None)
 CID = "11111111-2222-3333-4444-555555555555"
 os.makedirs(os.path.dirname(mod.client_db_path(CID)), exist_ok=True)
+PERIOD_ANSWER, period_asked = [None], []            # جواب «في أي فترة يُسجَّل؟»: None ← المعروضة، أو "date" ← شهر التاريخ، أو "cancel"
+G.ask_period_choice = lambda self, month, shown, parent=None: (period_asked.append((month, shown)), {
+    None: shown, "date": month, "cancel": None}[PERIOD_ANSWER[0]])[1]
 app = G(client_id=CID, client_name="مصنع", initial_can_edit=True)
 app.geometry(os.environ.get("GEO", "1366x768") + "+0+0")
 app.report_callback_exception = lambda t, v, tb: errors.append("".join(__import__("traceback").format_exception(t, v, tb))[-600:])

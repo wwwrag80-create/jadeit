@@ -36,6 +36,44 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 KINDS = {"client": ("rageh-CLIENT.py", "Jadeite-Client"), "admin": ("rageh-1-34-14-cloud.py", "Jadeite-Admin")}
+# (2.17.3) ملف البدء في الحزمة: يشغّل البرنامج من ترجمته المحفوظة بجانبه. exe يشغّل ملف البدء بـ runpy فيُترجَم ما فيه عند كل
+# فتح — وكان البرنامج كله (٤٨ ألف سطر: ثوانٍ على جهاز المصنع). الترجمة تُستعمل إن طابقت إصدار بايثون وبصمتي المصدر والمحتوى
+LAUNCHERS = {"client": "start_client.py", "admin": "start_admin.py"}
+LAUNCHER_CODE = '''# -*- coding: utf-8 -*-
+"""ملف البدء: يشغّل البرنامج (@ENTRY@) من ترجمته المحفوظة، ويترجمه مرةً واحدة إن لم توجد أو تغيّر ملفه"""
+import hashlib
+import importlib.util
+import marshal
+import os
+
+
+def program_code(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    head = b"JDC1" + importlib.util.MAGIC_NUMBER + hashlib.sha256(data).digest()
+    try:
+        with open(path + "c", "rb") as f:
+            saved = f.read()
+        blob = saved[len(head) + 32:]
+        if saved.startswith(head) and hashlib.sha256(blob).digest() == saved[len(head):len(head) + 32]:
+            return marshal.loads(blob)
+    except Exception:
+        pass
+    code = compile(data, path, "exec", dont_inherit=True)
+    tmp = f"{path}c.{os.getpid()}.tmp"
+    try:
+        blob = marshal.dumps(code)
+        with open(tmp, "wb") as f:
+            f.write(head + hashlib.sha256(blob).digest() + blob)
+        os.replace(tmp, path + "c")
+    except OSError:
+        pass
+    return code
+
+
+__file__ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "@ENTRY@")
+exec(program_code(__file__), globals())
+'''
 EXTRA_FILES = ("gold_price.py", "scale_reader.py", "jadeite_logo.png", "jadeite.ico")
 NOTES_FILE = "RELEASE_NOTES_AR.json"
 SECRET_PATTERNS = (
@@ -106,8 +144,8 @@ def build_package(kind, out_dir=None, allow_missing_notes=False, regenerate_clie
             raise PackageError(f"إصدار حزمة العملاء ({cver}) غير إصدار المدير ({version})")
         files["client.jup"] = hashlib.sha256(cdata).hexdigest()
         blobs["client.jup"] = cdata
-    for name in names:
-        data = _read(name)
+    for name in names + [LAUNCHERS[kind]]:
+        data = LAUNCHER_CODE.replace("@ENTRY@", entry).encode("utf-8") if name == LAUNCHERS[kind] else _read(name)
         for pat in SECRET_PATTERNS:
             if pat.search(data):
                 raise PackageError(f"مفتاح سري داخل {name} — لا تُصنع الحزمة")
@@ -117,7 +155,7 @@ def build_package(kind, out_dir=None, allow_missing_notes=False, regenerate_clie
         blobs[name] = data
     release_notes(version, allow_missing_notes)          # السجل يُكتب لكل إصدار — ولا يُحمل في الحزمة (2.15: لا يظهر عند التحديث)
     manifest = {"format": "jadeite-update", "format_version": 1, "app": "Jadeite", "kind": kind,
-                "version": version, "runtime": runtime, "entry": entry, "files": files,
+                "version": version, "runtime": runtime, "entry": LAUNCHERS[kind], "files": files,
                 "notes": {},
                 "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
     out_dir = out_dir or os.path.join(HERE, "dist")

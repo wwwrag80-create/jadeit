@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.17.2"
+APP_VERSION = "2.17.3"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -666,9 +666,10 @@ def extract_jup_files(info, dest):
             data = zf.read(name)
             if hashlib.sha256(data).hexdigest() != str(digest).lower():
                 raise ValueError(f"الملف {name} تالف أو مُعدَّل (بصمته لا تطابق البيان) — لا يُثبَّت شيء.")
+            code = None
             if name.endswith(".py"):
                 try:
-                    compile(data.decode("utf-8"), name, "exec")
+                    code = compile(data.decode("utf-8"), name, "exec", dont_inherit=True)
                 except (SyntaxError, UnicodeDecodeError) as e:
                     raise ValueError(f"الملف {name} لا يصلح للتشغيل ({e}) — لا يُثبَّت شيء.")
             target = os.path.realpath(os.path.join(root, *name.split("/")))
@@ -677,7 +678,28 @@ def extract_jup_files(info, dest):
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with open(target, "wb") as f:
                 f.write(data)
+            if code is not None and len(data) > 200_000:
+                write_code_cache(target, data, code)       # (2.17.3) البرنامج مُترجَماً: أول فتحٍ بعد التحديث سريعٌ كغيره
     return dest
+
+
+CODE_CACHE_MARK = b"JDC1"
+
+
+def write_code_cache(path, data, code):
+    """(2.17.3) البرنامج مُترجَماً بجانب ملفه (‎.pyc) — يقرؤه المُشغّل (start_client.py / start_admin.py) فلا يُترجَم ٤٨ ألف
+    سطرٍ عند كل فتح. رأسه: إصدار بايثون، وبصمة المصدر، وبصمة المحتوى؛ وما لا يطابقها يُهمل ويُترجَم من جديد"""
+    import importlib.util
+    import marshal
+    blob = marshal.dumps(code)
+    tmp = f"{path}c.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(CODE_CACHE_MARK + importlib.util.MAGIC_NUMBER + hashlib.sha256(data).digest()
+                    + hashlib.sha256(blob).digest() + blob)
+        os.replace(tmp, path + "c")
+    except OSError:
+        pass
 
 
 def install_hot_package(info, kind=None, progress=None):
@@ -1208,11 +1230,18 @@ def cleanup_old_files(folder, keep=100, suffix=""):
     except Exception:
         pass
 
+# (2.17.3) مكتبة السحابة أثقل ما يُحمَّل: تُحمَّل في الخلفية وشاشة الدخول ظاهرة (prewarm_supabase_clients) لا قبل أن تظهر
 try:
-    from supabase import create_client as _sb_create_client
-    SUPABASE_AVAILABLE = True
-except ImportError:
+    import importlib.util as _importlib_util
+    SUPABASE_AVAILABLE = _importlib_util.find_spec("supabase") is not None
+except (ImportError, ValueError, AttributeError):
     SUPABASE_AVAILABLE = False
+
+
+def _sb_create_client(*args, **kwargs):
+    from supabase import create_client
+    return create_client(*args, **kwargs)
+
 
 CLOUD_LOG_FILE = os.path.join(LOGS_DIR, "cloud_errors.log")
 
@@ -11624,13 +11653,133 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             if not callable(original):
                 continue
 
-            def guarded(*a, _orig=original, _adds=name in self.PERIOD_ADD_ACTIONS, **k):
-                if self.period_lock_blocked([self.current_display_month]):
+            def guarded(*a, _orig=original, _name=name, _adds=name in self.PERIOD_ADD_ACTIONS, **k):
+                period = self.current_display_month
+                if _adds:
+                    period = self.entry_period(_name, a)                # (2.17.3) فترة التاريخ المكتوب أو المعروضة
+                    if not period:
+                        return None
+                if self.period_lock_blocked([period]):
                     return None
-                if _adds and not self.confirm_past_period_entry():
-                    return None
+                if period != self.current_display_month:
+                    return self.run_in_period(period, _orig, *a, **k)
                 return _orig(*a, **k)
             setattr(self, name, guarded)
+
+    # ── (2.17.3) «أرجع للفترة الماضية فألاقي الصف محذوفاً»: التاريخ شيءٌ والفترة شيء، وكانت الحركة تُختم بالفترة
+    #    المعروضة أياً كان تاريخها وبلا سؤال — صفٌّ بتاريخ 11/25 والمعروضة 12 يُسجَّل في 12 فلا يُرى في 11 ──
+    ENTRY_DATE_FIELDS = {"submit_casting_op": "cast_date", "submit_casting_loss_op": "cast_date",
+                         "submit_casting_recovery_op": "cast_date", "submit_polish_op": "polish_date",
+                         "submit_polish_buff_op": "pbuff_date", "submit_unified_op": "op_date", "submit_inbound": "in_date",
+                         "submit_journal_entry": "je_date", "commit_sale_invoice": "sale_date"}
+
+    def entry_date_month(self, action, args=()):
+        """شهر التاريخ المكتوب في شاشة الترحيل، أو "" إن لم يكن لها تاريخ أو كان غير مفهوم (تنبّه عليه الشاشة نفسها)"""
+        box = getattr(self, self.ENTRY_DATE_FIELDS.get(action, ""), None) if action in self.ENTRY_DATE_FIELDS else None
+        if action == "submit_generic_stage_op" and args:
+            box = (getattr(self, "dynamic_stage_widgets", None) or {}).get(args[0], {}).get("date")
+        try:
+            text = str(box.get() if box is not None else "").translate(self._DATE_DIGITS).strip().replace("/", "-")
+            return datetime.datetime.strptime(text[:10], "%Y-%m-%d").strftime("%Y-%m")
+        except (ValueError, tk.TclError, AttributeError):
+            return ""
+
+    def entry_period(self, action, args=()):
+        """الفترة التي تُسجَّل فيها العملية، أو None للإلغاء. الفترة التي دخلها المستخدم هي المعتمدة: رجع إلى 11 وسجّل
+        بتاريخ اليوم (12) ← في 11 (طلبه 2026-12-27)، بالتأكيد المعتاد مرةً لكل زيارة. والتاريخ المكتوب في شهرٍ قبل
+        المعروضة (كتب 11 وهو في 12) وحده يُسأل عنه مرةً لكل زيارة: فترة شهره أم المعروضة"""
+        shown, month = self.current_display_month, self.entry_date_month(action, args)
+        if not month or not shown or month >= shown:
+            return shown if self.confirm_past_period_entry() else None
+        picks = self.__dict__.setdefault("_entry_period_picks", {})
+        if (shown, month) not in picks:
+            choice = self.ask_period_choice(month, shown)
+            if choice is None:
+                return None
+            picks[(shown, month)] = choice
+        return picks[(shown, month)]
+
+    def ask_period_choice(self, month, shown, parent=None):
+        """التاريخ في شهر month والفترة المعروضة (أو فترة الصف) shown: في أيّهما يُسجَّل؟ يرجع الفترة أو None (إلغاء)"""
+        win = ctk.CTkToplevel(self)
+        win.title("في أي فترة؟")
+        win.resizable(False, False)
+        win.transient(parent or self)
+        win.configure(fg_color=(UI["canvas"], "#10141A"))
+        picked = {"v": None}
+        ctk.CTkLabel(win, text=f"التاريخ في شهر {month}\nوالفترة {shown}\n\nفي أي فترة يُسجَّل؟", font=(UI_FONT, 18, "bold"),
+                     text_color=UI_TITLE, justify="center").pack(padx=30, pady=(20, 12))
+
+        def choose(value):
+            picked["v"] = value
+            win.destroy()
+        row = ctk.CTkFrame(win, fg_color="transparent")
+        row.pack(padx=20, pady=(0, 18))
+        for text, value, style in ((f"فترة {month} (شهر التاريخ)", month, "primary"), (f"فترة {shown}", shown, "primary"),
+                                   ("إلغاء", None, "secondary")):
+            ctk.CTkButton(row, text=text, font=(UI_FONT, 15, "bold"), height=42, width=200 if value == month else 130,
+                          command=lambda v=value: choose(v), **BUTTON_STYLES[style]).pack(side="right", padx=5)
+        win.bind("<Escape>", lambda _e: choose(None))
+        win.protocol("WM_DELETE_WINDOW", lambda: choose(None))
+        win.update_idletasks()
+        x = self.winfo_rootx() + max(0, (self.winfo_width() - win.winfo_reqwidth()) // 2)
+        y = self.winfo_rooty() + max(0, (self.winfo_height() - win.winfo_reqheight()) // 3)
+        win.geometry(f"+{x}+{y}")
+        try:
+            win.grab_set()
+            win.focus_force()
+        except tk.TclError:
+            pass
+        self.wait_window(win)
+        return picked["v"]
+
+    def run_in_period(self, period, action, *args, **kwargs):
+        """ينفّذ الترحيل في فترةٍ غير المعروضة (أرقام صفوفها وتكرارها وختمها كلها منها) ثم يعود للمعروضة"""
+        shown, before = self.current_display_month, set(self.invoices)
+        self.current_display_month = period
+        try:
+            return action(*args, **kwargs)
+        finally:
+            self.current_display_month = shown
+            self.update_period_selector()
+            self.recalculate_all()
+            if set(self.invoices) - before:
+                self.toast(f"✔ سُجّل في فترة {period}", "success")
+
+    def period_of_edited_date(self, old_date, new_date, period, parent=None):
+        """تاريخٌ عُدّل إلى شهرٍ قبل فترة حركته: تنتقل إلى فترته أم تبقى؟ يرجع الفترة، أو None للإلغاء"""
+        old, new = str(old_date or "")[:7], str(new_date or "")[:7]
+        if new == old or new >= period:
+            return period
+        return self.ask_period_choice(new, period, parent)
+
+    def move_to_period(self, ids, target):
+        """ينقل حركاتٍ إلى فترة target ضمن خطوة التراجع المفتوحة: صفُّها برقمه، أو برقمٍ جديد إن كان مشغولاً في قسمه
+        هناك (لا يندمج بصفٍّ آخر). يرجع True إن نُقلت كلها"""
+        moves = [self.invoices[i] for i in ids if i in self.invoices]
+        periods = {self.inv_period(i) for i in moves} | {target}
+        if self.period_lock_blocked(periods):
+            return False
+        type_map, rows = self._stage_type_map(), {}
+        plain = tuple(self.SALE_TYPES) + tuple(self.JOURNAL_TYPES) + tuple(self.INBOUND_TYPES) + ("خياس طقوم",)
+        for inv in moves:
+            row = str(inv.get("row_number") or "").strip()
+            key = self.movement_section(inv, type_map)[0]
+            who = inv.get("الاسم") if key in ("المصنعين", "المركبين") else ""
+            if row and inv.get("النوع") not in plain and (key, who, row) not in rows:
+                mine = [o for o in self.period_invoices(target) if self.movement_section(o, type_map)[0] == key
+                        and (not who or o.get("الاسم") == who) and o["رقم الفاتورة"] not in ids]
+                busy = any(self.norm_row_no(o.get("row_number")) == self.norm_row_no(row) for o in mine
+                           if o.get("settled_status") == "ACTIVE")
+                nums = [int(r) for r in (self.normalize_set_number(o.get("row_number")) for o in mine) if r.isdigit()]
+                rows[(key, who, row)] = str(max(nums) + 1) if busy and nums else row
+        for inv in moves:
+            row = str(inv.get("row_number") or "").strip()
+            key = self.movement_section(inv, type_map)[0]
+            who = inv.get("الاسم") if key in ("المصنعين", "المركبين") else ""
+            if not self.save_invoice_to_db(inv["رقم الفاتورة"], dict(inv, period=target, row_number=rows.get((key, who, row), row))):
+                return False
+        return True
 
     def confirm_past_period_entry(self):
         """ترحيل حركة جديدة والفترة المعروضة شهرٌ سابق: تأكيد مرة واحدة لكل زيارة لتلك الفترة.
@@ -13875,6 +14024,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             except sqlite3.Error:
                 bin_max = None
             max_id = max([x for x in (max_id, bin_max) if isinstance(x, int)] or [0])
+        self._db_ids = set(self.invoices)             # (2.17.3) ما قرأته الذاكرة: رقمٌ في القاعدة ليس منها لا يُكتب فوقه
 
         self.invoice_counter = max_id if max_id else 1000
 
@@ -14138,7 +14288,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 # تاريخها يُسجَّل حركةً ثانية بالوزن نفسه وتبقى الأصلية (من 2.14.0)
                 known = self.invoices.get(inv_id)
                 known = known is not None and known is not inv_data
-                if fresh and not known and existing_row and (existing_row[1], existing_row[2], existing_row[3]) != (
+                # (2.17.3) وبفترتها المحددة كذلك (خانةٌ جديدة من نافذة صف، قيد إقفال): رقمٌ لم تقرأه الذاكرة من القاعدة قط
+                seen = self.__dict__.get("_db_ids")
+                foreign = seen is not None and inv_id not in seen
+                if ((fresh and not known) or foreign) and existing_row and (existing_row[1], existing_row[2], existing_row[3]) != (
                         inv_data.get("التاريخ"), inv_data.get("الاسم"), inv_data.get("النوع")):
                     top = cursor.execute("SELECT MAX(invoice_id) FROM invoices").fetchone()[0] or 0
                     log_cloud_error("رقم حركةٍ مستخدم", f"{inv_id}: الجديدة تأخذ رقماً آخر ولا تُستبدل القائمة")
@@ -14225,6 +14378,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         # مستخدماً فتستبدل حركةً قائمة
         if isinstance(inv_id, int) and inv_id > getattr(self, "invoice_counter", 0):
             self.invoice_counter = inv_id
+        if "_db_ids" in self.__dict__:
+            self._db_ids.add(inv_id)
         self.mark_backup_dirty()
         return True
 
@@ -14877,6 +15032,244 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         win._tree, win._found = tree, found                        # للاختبار
         return win
 
+    # ── (2.17.3) حذف اسم مصنّعٍ أو مركّبٍ له حركات: كان الاسم يخرج من القسم فتختفي صفوفه من كل الشهور الماضية ويخرج خياسه
+    #    من حسابها — «حركاته باقية» في القاعدة ولا تُرى. الآن يُحفظ في «المتقاعدين»: لا يظهر في القوائم إلا في فترةٍ له
+    #    فيها حركات، وأرقام كل الشهور كما كانت. وإضافة الاسم من جديد تعيده ──
+    RETIRED_WORKERS_KEY = "retired_workers_v1"
+
+    def retired_workers(self):
+        try:
+            data = json.loads(self.get_setting(self.RETIRED_WORKERS_KEY, "") or "{}")
+            return {str(c): [str(n) for n in names] for c, names in data.items()} if isinstance(data, dict) else {}
+        except (ValueError, TypeError, AttributeError, sqlite3.Error):
+            return {}
+
+    def _store_retired(self, data, step=None):
+        if step is not None:
+            step.setdefault("settings", {}).setdefault(self.RETIRED_WORKERS_KEY,
+                                                       self.get_setting(self.RETIRED_WORKERS_KEY, None))
+        self.set_setting(self.RETIRED_WORKERS_KEY, json.dumps({c: n for c, n in data.items() if n}, ensure_ascii=False))
+
+    def worker_names(self, cat, month=None):
+        """أسماء القسم التي تُعرض في الفترة: المسجّلون، ومن حُذف اسمه إن كانت له فيها حركات"""
+        names = list(self.categories.get(cat, []))
+        gone = set(self.retired_workers().get(cat, ()))
+        if not gone:
+            return names
+        month = month or self.current_display_month
+        here = {inv.get("الاسم") for inv in self.period_invoices(month) if inv.get("الاسم") in gone}
+        return [n for n in names if n not in gone or n in here]
+
+    def retire_worker(self, name, cat):
+        """يُخرج الاسم من القوائم وحركاته وأرقامه كما هي (خطوة تراجع)"""
+        data = self.retired_workers()
+        if name not in data.get(cat, []):
+            step = self.push_undo(f"حذف الاسم ({name})")
+            data.setdefault(cat, []).append(name)
+            self._store_retired(data, step)
+        self.mark_backup_dirty()
+        return True
+
+    def unretire_worker(self, name, cat):
+        """اسمٌ محذوف أُضيف من جديد: يعود بصفوفه. يرجع True إن كان محذوفاً"""
+        data = self.retired_workers()
+        if name not in data.get(cat, []):
+            return False
+        data[cat].remove(name)
+        self._store_retired(data)
+        self.mark_backup_dirty()
+        return True
+
+    def sync_worker_combo(self):
+        """قائمة الأسماء في المصنعين/المركبين بعد تغيير الفترة: عمالها وحدهم"""
+        cat, combo = getattr(self, "current_op_cat", None), getattr(self, "combo_op_name", None)
+        if combo is None or cat not in self.WORKER_MOVE_CATS or not self.retired_workers().get(cat):
+            return
+        try:
+            names, picked = self.worker_names(cat), self.clean_name(combo.get())
+            if picked not in names:
+                self.update_op_names(cat)
+                self.refresh_op_ledger_table()
+            else:
+                combo.configure(values=[self.rtl(n) for n in names])
+        except tk.TclError:
+            pass
+
+    # ── (2.17.3) «أين الصف؟»: ما يخصّ الشهر المعروض ولا يظهر في فترته — بمكانه وسببه، ويعود بضغطة ──
+    MISSING_HIDDEN_KEY = "missing_rows_hidden_v1"
+
+    def missing_rows(self, month=None):
+        """[{kind, sig, what, date, section, name, row, set, moves, ids, items}] لشهرٍ مضى:
+        elsewhere: تاريخها فيه وهي مسجّلة في فترةٍ بعده (وما سُجّل في فترةٍ قبله دخلها المستخدم بنفسه)؛ deleted: كانت فيه وحُذفت بعد انتهائه ولا بديل لها؛
+        name: صفٌّ لعاملٍ لم يعد اسمه في أي قسم"""
+        month = month or self.current_display_month
+        if not month or month >= datetime.datetime.now().strftime("%Y-%m"):
+            return []
+        try:
+            hidden = set(json.loads(self.get_setting(self.MISSING_HIDDEN_KEY, "") or "[]"))
+        except (ValueError, TypeError):
+            hidden = set()
+        type_map, groups = self._stage_type_map(), {}
+
+        def add(kind, inv, what, extra=(), item=None):
+            sale = inv.get("النوع") in self.SALE_TYPES or inv.get("النوع") == "خياس طقوم"
+            if sale and inv.get("settled_status") == MEMO_STATUS and item is None and kind == "elsewhere":
+                pass                                     # أسطر الفاتورة المعلوماتية تنتقل معها
+            section = "المبيعات" if sale else self.movement_section(inv, type_map)[1]
+            row = "" if sale else str(inv.get("row_number") or "").strip()
+            ref = ((inv.get("رقم الفاتورة اليدوي") or "") if sale else row
+                   or (inv.get("set_number") if inv.get("النوع") in self.JOURNAL_TYPES else "")
+                   or f"#{inv.get('رقم الفاتورة')}")
+            if kind == "name":                           # الاسم كله سطرٌ واحد بكل صفوفه في الشهر
+                section, row, ref = "المصنعين / المركبين", "", ""
+            key = (kind, section, inv.get("الاسم") if not row or section in worker_labels else "", ref) + tuple(extra)
+            g = groups.setdefault(key, {"kind": kind, "sig": "|".join(str(x) for x in key) + f"|{month}", "what": what,
+                                        "date": str(inv.get("التاريخ") or "")[:10], "section": section,
+                                        "name": inv.get("الاسم") or "", "row": row, "set": inv.get("set_number") or "",
+                                        "moves": [], "ids": [], "items": []})
+            if inv.get("settled_status") != MEMO_STATUS:
+                g["moves"].append((inv.get("النوع") or "", float(inv.get("الوزن") or 0)))
+            (g["items"] if item is not None else g["ids"]).append(item if item is not None else inv["رقم الفاتورة"])
+        worker_labels = {self.get_display_label(c) for c in self.WORKER_MOVE_CATS}
+        known = {n for names in self.categories.values() for n in names}
+        here = set()
+        for inv in self.invoices.values():
+            period, status = self.inv_period(inv), inv.get("settled_status")
+            if period == month:
+                here.add((inv.get("الاسم"), inv.get("النوع"), str(inv.get("row_number") or ""), str(inv.get("set_number") or "")))
+                if (status == "ACTIVE" and inv.get("النوع") in self.STAGE_WORKER_TYPES and inv.get("الاسم") not in known):
+                    add("name", inv, "اسم العامل محذوف")
+            elif (period > month and str(inv.get("التاريخ") or "")[:7] == month and status in ("ACTIVE", "SETTLED_INOUT", MEMO_STATUS, EXCLUDED_STATUS)
+                    and "إقفال" not in str(inv.get("البيان") or "")):
+                add("elsewhere", inv, f"مسجّلة في فترة {period}", (period,))
+        for item in self.bin_rows():
+            inv = item["inv"]
+            if (self.inv_period(inv) != month or str(item["deleted_at"])[:7] <= month or inv.get("رقم الفاتورة") in self.invoices
+                    or (inv.get("الاسم"), inv.get("النوع"), str(inv.get("row_number") or ""), str(inv.get("set_number") or "")) in here):
+                continue                                 # حُذفت في شهرها، أو عادت بالتراجع، أو حلّ محلّها تعديلها
+            add("deleted", inv, f"حُذفت {str(item['deleted_at'])[:16]} — {item['reason']}", (str(item["deleted_at"])[:16],), item)
+        return sorted((g for g in groups.values() if g["sig"] not in hidden and (g["moves"] or g["kind"] != "deleted")),
+                      key=lambda g: (g["kind"], g["date"], g["name"]))
+
+    def update_missing_button(self):
+        """زر «🔍 صفوف ناقصة» تحت «الفترة»: يظهر في شهرٍ مضى له صفوفٌ ليست فيه، وفي غيره لا يأخذ مكاناً"""
+        btn = getattr(self, "btn_missing_rows", None)
+        if btn is None:
+            return
+        try:
+            n = len(self.missing_rows())
+        except Exception as e:
+            log_cloud_error("تعذّر حصر الصفوف الناقصة", e)
+            n = 0
+        if n:
+            btn.configure(text=f"🔍 صفوف ناقصة: {n}")
+            btn.pack(side="right", padx=5)
+        else:
+            btn.pack_forget()
+
+    def bring_rows_back(self, groups, month):
+        """يعيد الصفوف المختارة إلى فترة month (خطوة تراجع واحدة): تُنقل، أو تُستعاد من المحذوفات، أو يعود اسم عاملها.
+        يرجع (كم عاد، الأسباب)"""
+        done, errors = 0, []
+        if self.period_lock_blocked([month]):
+            return 0, ["الفترة مقفلة"]
+        step = self.push_undo(f"إعادة {len(groups)} صف إلى فترة {month}")
+        for g in groups:
+            if g["kind"] == "elsewhere":
+                good = self.move_to_period(g["ids"], month)
+            elif g["kind"] == "deleted":
+                before = set(self.invoices)
+                results = [self.bin_restore(item["bin_id"], refresh=False) for item in g["items"]]
+                good = all(ok_ for ok_, _m in results)
+                errors += [f"{g['name']}: {m}" for ok_, m in results if not ok_][:1]
+                self.move_to_period(sorted(set(self.invoices) - before), month)      # صفٌّ شُغل رقمه بعد حذفه: رقمٌ جديد
+            else:
+                good = True
+                if not self.check_name_exists(g["name"]):
+                    cat = self.guess_worker_cat(g["name"])
+                    self.categories.setdefault(cat, []).append(g["name"])
+                    self.save_name_to_db(g["name"], cat)
+                    data = self.retired_workers()
+                    data.setdefault(cat, []).append(g["name"])
+                    self._store_retired(data, step)
+            done += bool(good)
+        self.update_period_selector()
+        self.recalculate_all()
+        self.sync_worker_combo()
+        return done, errors
+
+    def guess_worker_cat(self, name):
+        """قسم اسمٍ حُذف قبل هذه النسخة من حركاته: المفنش والبوليش للمصنعين، ورقمُ تشغيلٍ عمله مصنّعٌ آخر للمركبين، وإلا يُسأل"""
+        mine = [i for i in self.invoices.values() if i.get("الاسم") == name]
+        if {i.get("النوع") for i in mine} & {"المفنش ٨ بالالف", "المفنش ٤ بالالف", "البوليش"}:
+            return "المصنعين"
+        makers, sets = set(self.categories.get("المصنعين", [])), {self.normalize_set_number(i.get("set_number")) for i in mine} - {""}
+        if any(self.normalize_set_number(i.get("set_number")) in sets for i in self.invoices.values() if i.get("الاسم") in makers):
+            return "المركبين"
+        return "المصنعين" if messagebox.askyesno("إعادة الاسم", f"({name}) من المصنعين؟\n\nنعم: المصنعين\nلا: المركبين") else "المركبين"
+
+    def open_missing_rows_window(self):
+        """«🔍 صفوف ناقصة»: ما يخصّ الشهر المعروض ولا يظهر فيه — أين هو ولماذا، و«إعادة» إليه"""
+        month = self.current_display_month
+        win = ctk.CTkToplevel(self)
+        win.title(f"صفوف تخصّ {month} ولا تظهر فيه")
+        self.fit_dialog_to_screen(win, 1180, 560)
+        win.transient(self)
+        win.configure(fg_color=(UI["canvas"], "#10141A"))
+        ctk.CTkLabel(win, text=f"🔍 صفوف تخصّ {month} ولا تظهر فيه", font=(UI_FONT, 20, "bold"),
+                     text_color=UI_TITLE).pack(pady=(12, 4))
+        btns = ctk.CTkFrame(win, fg_color="transparent")
+        btns.pack(side="bottom", pady=(4, 12))
+        frame = ttk.Frame(win)
+        frame.pack(fill="both", expand=True, padx=14, pady=6)
+        cols = ("أين هي الآن", "التاريخ", "القسم", "الاسم", "الصف", "رقم التشغيل", "الحركات")
+        tree = self.create_standard_treeview(frame, cols, height=13)
+        for col, w in zip(cols, (330, 95, 120, 130, 55, 90, 340)):
+            tree.column(col, width=w, minwidth=40, anchor="center")
+        found = {}
+
+        def fill():
+            tree.delete(*tree.get_children())
+            found.clear()
+            for g in self.missing_rows(month):
+                moves = "، ".join(f"{t} {w:g}" for t, w in g["moves"][:5]) + (f" … و{len(g['moves']) - 5}" if len(g["moves"]) > 5 else "")
+                found[tree.insert("", "end", values=(g["what"], g["date"], g["section"], g["name"], g["row"] or "-",
+                                                     g["set"] or "-", moves))] = g
+            self.update_missing_button()
+
+        def chosen():
+            groups = [found[i] for i in tree.selection() if i in found]
+            if not groups:
+                messagebox.showwarning("تنبيه", "حدّد صفاً أولاً.", parent=win)
+            return groups
+
+        def back(groups):
+            if groups and messagebox.askyesno("إعادة", f"إعادة {len(groups)} صف إلى فترة {month}؟", parent=win):
+                n, errors = self.bring_rows_back(groups, month)
+                fill()
+                if errors:
+                    messagebox.showwarning("لم يُعد", "\n".join(errors[:8]), parent=win)
+                else:
+                    self.toast(f"✔ عاد {n} صف إلى فترة {month}", "success")
+
+        def hide():
+            groups = chosen()
+            if groups:
+                try:
+                    old = json.loads(self.get_setting(self.MISSING_HIDDEN_KEY, "") or "[]")
+                except (ValueError, TypeError):
+                    old = []
+                self.set_setting(self.MISSING_HIDDEN_KEY, json.dumps(sorted(set(old) | {g["sig"] for g in groups}), ensure_ascii=False))
+                fill()
+        for text, command, style, width in ((f"↩️ إعادة المحدد إلى {month}", lambda: back(chosen()), "primary", 220),
+                                            ("إعادة الكل", lambda: back(list(found.values())), "secondary", 120),
+                                            ("إخفاء المحدد", hide, "secondary", 130), ("إغلاق", win.destroy, "secondary", 100)):
+            ctk.CTkButton(btns, text=text, width=width, height=38, font=(UI_FONT, 14, "bold"), command=command,
+                          **BUTTON_STYLES[style]).pack(side="right", padx=5)
+        fill()
+        win._tree, win._found, win._back, win._hide = tree, found, back, hide          # للاختبار
+        return win
+
     def delete_worker_from_db(self, worker_name, category, keep_transactions=True):
         """يحذف اسم العامل من شجرة الحسابات.
 
@@ -14888,6 +15281,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         """
         if not self.check_delete_permission():
             return False
+        if keep_transactions and category in self.WORKER_MOVE_CATS and any(
+                inv.get("الاسم") == worker_name for inv in self.invoices.values()):
+            return self.retire_worker(worker_name, category)
         # حذف حركات الاسم معه: لا يمسّ حركة في فترة مقفلة (كل شيء أو لا شيء)
         if not keep_transactions and self.period_lock_blocked(
                 {self.inv_period(inv) for inv in self.invoices.values()
@@ -18035,6 +18431,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             sarf_new = box["sarf_kind"].get() if sarf_kinds else sarf_kind
             qabd_new = box["qabd_kind"].get() if qabd_kinds else qabd_kind
 
+            to_period, first_new = self.period_of_edited_date(ref_dt, new_date, ref_period, win), self.invoice_counter + 1
+            if to_period is None:                                       # (2.17.3) شهرٌ آخر: يُسأل، وإلغاؤه يُبقي النافذة
+                return
+
             # الحفظ كله خطوة تراجع واحدة (Ctrl+Z يعيد الصف كما كان)
             self.push_undo(f"تعديل الصف ({ref_row or 'بدون ترقيم'}) — {ref_name}")
             any_blocked = False
@@ -18123,6 +18523,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 if not self.save_invoice_to_db(extra["رقم الفاتورة"], extra):
                     any_blocked = True
 
+            if not any_blocked and to_period != ref_period:
+                any_blocked = not self.move_to_period([i["رقم الفاتورة"] for i in invs]
+                                                      + list(range(first_new, self.invoice_counter + 1)), to_period)
             if any_blocked:
                 return  # تم منع بعض التعديلات (رسالة "غير مسموح" ظهرت بالفعل)
             self.recalculate_all()
@@ -18675,6 +19078,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         HoverTip(self.btn_period_lock, "إقفال الفترة المعروضة: لا إضافة ولا تعديل ولا حذف فيها حتى تفتحها "
                                        "من الزر نفسه (🔓 فتح الفترة) — الإقفال لا يغيّر أي رقم")
 
+        self.btn_missing_rows = ctk.CTkButton(
+            self.period_actions, text="🔍 صفوف ناقصة", width=128, height=34, corner_radius=10,
+            font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"), command=self.open_missing_rows_window,
+            **BUTTON_STYLES["danger"])                                  # (2.17.3) يظهر وحده حين يكون للشهر المعروض ما ليس فيه
         btn_add_period = ctk.CTkButton(period_frame, text="➕ شهر جديد", width=110, height=40, font=ctk.CTkFont(family=UI_FONT, size=14, weight="bold"), fg_color="#1f77b4", hover_color="#144d75", command=self.add_new_period_ui)
         # نسخة المدير تتصفّح فترات العميل كما هي: فترة جديدة عندها لا تصل العميل ولا معنى لها
         if not IS_ADMIN_BUILD:
@@ -20021,7 +20428,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if m.get("name") is not None:
             try:
                 m["name"].set("")
-                m["name"].configure(values=[self.rtl(n) for n in self.categories.get("المصنعين", [])])
+                m["name"].configure(values=[self.rtl(n) for n in self.worker_names("المصنعين")])
             except Exception:
                 pass
 
@@ -20141,6 +20548,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             box.configure(values=self.period_years(months))
             box.set(year)
         self.update_period_lock_ui()
+        self.update_missing_button()
 
     def on_year_changed(self, year):
         """(2.03) سنةٌ أخرى: قائمة الفترات بفتراتها وحدها، وتُفتح أحدث فترةٍ فيها حركات (وإلا أحدث شهر فيها)"""
@@ -20187,7 +20595,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self._remember_working_period(selected_period)
         # كل زيارة لفترة سابقة يُسأل فيها مرة قبل أول ترحيل (confirm_past_period_entry)
         self._past_period_ok = set()
+        self._entry_period_picks = {}
         self.recalculate_all()
+        self.update_missing_button()
+        self.sync_worker_combo()                          # (2.17.3) عمال هذه الفترة، ومنهم من حُذف اسمه وله صفوفٌ فيها
         self.update_period_lock_ui()
         # تنبيه بعد اكتمال إعادة الحساب: قد تكون هناك فترة منتهية لم يُقفل
         # خياسها، فتبقى معلّقة بلا أثر محاسبي إن لم يُنتبَه لها
@@ -22253,6 +22664,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             new_date = self.read_entry_date(ent_date.get(), parent=win)
             if not new_date:
                 return
+            to_period = self.period_of_edited_date(inv.get("التاريخ"), new_date, self.inv_period(inv), win)
+            if to_period is None:
+                return
             self.push_undo(title)
             if new_raw <= 0:
                 if not messagebox.askyesno("تأكيد", "الوزن صفر — ستُحذف هذه العملية.\nهل تريد المتابعة؟", parent=win, default=messagebox.NO):
@@ -22268,6 +22682,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 inv["النوع"] = "صرف كاستنج" if ent_dir.get() == "صرف" else "قبض كاستنج"
                 inv["التاريخ"] = f"{new_date} {old_time}"
                 inv["البيان"] = ent_note.get().strip()
+                inv["period"] = to_period
                 if not self.save_invoice_to_db(inv_id, inv):
                     return
             self.recalculate_all()
@@ -22633,7 +23048,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         return note[len(self.LASER_NAME):].lstrip(" —").strip() if note.startswith(self.LASER_NAME) else note
 
     def update_op_names(self, cat):
-        names = self.categories.get(cat, [])
+        names = self.worker_names(cat)
         if names:
             # تُعرض باتجاه مثبّت (RLM) فيبقى الاسم المركّب بترتيبه الصحيح،
             # وتُنظَّف من العلامة عند كل قراءة عبر clean_name
@@ -23695,7 +24110,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if not self.check_edit_permission():
             return
 
-        others = [n for n in self.categories.get(cat, []) if n != current_worker]
+        others = [n for n in self.worker_names(cat) if n != current_worker]
         if not others:
             messagebox.showinfo("تنبيه", f"لا يوجد عامل آخر مسجَّل في قسم ({cat}) لإعادة التخصيص إليه.")
             return
@@ -23883,7 +24298,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                          font=(UI_FONT, 12, "bold"), text_color=(UI["primary"], "#9CC0F5")).pack(side="left")
 
         qabd_kinds, qabd_kind = self.move_kind_field("قبض ذهب", worker_name, by_type.get("قبض ذهب") or ())
-        layout = [("name", ("الاسم", worker_name, True, 2, tuple(self.categories.get(cat, ())) or (worker_name,))),
+        layout = [("name", ("الاسم", worker_name, True, 2, tuple(self.worker_names(cat, month)) or (worker_name,))),
                   ("row", ("رقم الصف", row_key, False)), ("set", ("رقم التشغيل", cur_set, False))]
         for op_type, label in fields:
             layout.append((op_type, (label, shown(op_type), False)))
@@ -23946,6 +24361,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             note_changed = new_note != cur_note
             # (2.17.2) نوع القبض يتغيّر حين يُختار غيره وحده، والقبض الجديد يأخذ المختار
             new_kind = entries["kind"].get() if "kind" in entries else qabd_kind
+
+            # (2.17.3) التاريخ صار في شهرٍ آخر: الصف كله ينتقل إلى فترته أم يبقى
+            to_period, first_new = self.period_of_edited_date(ref_dt, new_date, month, win), self.invoice_counter + 1
+            if to_period is None:
+                return
 
             # الحفظ كله خطوة تراجع واحدة (Ctrl+Z يعيد الصف كما كان)
             self.push_undo(f"تعديل الصف ({row_key or 'بدون ترقيم'}) — {worker_name}")
@@ -24026,6 +24446,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 if not self.save_invoice_to_db(inv["رقم الفاتورة"], inv):
                     blocked = True
 
+            if not blocked and to_period != month:
+                blocked = not self.move_to_period([i["رقم الفاتورة"] for i in row_invs]
+                                                  + list(range(first_new, self.invoice_counter + 1)), to_period)
             if blocked:
                 return
             self.recalculate_all()
@@ -25394,6 +25817,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             self.lbl_diamond_balance.configure(text=f"رصيد الألماس الحالي: {self.get_material_balance('الماس'):.2f}")
 
         self.refresh_workshop_totals()
+        self.update_missing_button()                      # (2.17.3) في شهرٍ مضى: ما يخصّه وليس فيه
 
         # تحديث الشاشة المعروضة فقط، وتأجيل البقية إلى أول فراغ (أو لحظة فتحها).
         # الأرصدة أعلاه حُسبت كاملة، فالأرقام صحيحة دائماً — المؤجَّل هو
@@ -27286,7 +27710,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         tot = {c: 0.0 for c in columns if c != "الاسم"}
 
-        for name in self.categories[self.current_view_cat]:
+        for name in self.worker_names(self.current_view_cat):
             res = self.calculate_single_ledger(name, self.current_view_cat)
             
             if self.current_view_cat == "الآلة/المكائن":
@@ -27408,7 +27832,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if messagebox.askyesno(
                 "تأكيد حذف الاسم",
                 f"هل أنت متأكد من حذف الاسم ({worker_name})؟\n\n"
-                "ملاحظة: تُحذف التسمية فقط، أما حركاته المحاسبية فتبقى مسجّلة كما هي.\n"
+                "يخرج من قوائم الأسماء، وصفوفه تبقى ظاهرة في شهورها وبأرقامها كما هي.\n"
                 "ويمكنك التراجع عن هذه الخطوة بزر (تراجع)."):
             if not self.delete_worker_from_db(worker_name, self.current_view_cat):
                 return  # تم المنع (رسالة "غير مسموح" ظهرت بالفعل)
@@ -27845,13 +28269,15 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             name = self.clean_name(entry.get())
             if not name:
                 return "break"
-            if self.check_name_exists(name):
+            back = self.unretire_worker(name, cat)                    # (2.17.3) اسمٌ حُذف: يعود بصفوفه
+            if not back and self.check_name_exists(name):
                 owner = next((c for c, names in self.categories.items() if name in names), cat)
                 messagebox.showwarning("الاسم موجود", f"الاسم ({name}) مسجّل في ({self.get_display_label(owner)}).",
                                        parent=win)
                 return "break"
-            self.categories.setdefault(cat, []).append(name)
-            self.save_name_to_db(name, cat)
+            if not back:
+                self.categories.setdefault(cat, []).append(name)
+                self.save_name_to_db(name, cat)
             win.destroy()
             if getattr(self, "current_op_cat", None) == cat and hasattr(self, "combo_op_name"):
                 self.update_op_names(cat)
@@ -27889,6 +28315,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         def save():
             name = entry.get().strip()
             if not name: return
+            if self.unretire_worker(name, self.current_view_cat):     # (2.17.3) اسمٌ حُذف: يعود بصفوفه
+                self.refresh_inquiry_table()
+                win.destroy()
+                return
             if self.check_name_exists(name):
                 messagebox.showerror("خطأ", "الاسم مسجل مسبقاً!", parent=win)
                 return
@@ -29406,7 +29836,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         rows = []
         for inv in sorted(self.invoices.values(), key=lambda x: (x.get("التاريخ", ""), x.get("رقم الفاتورة", 0))):
             if inv.get("settled_status") != "ACTIVE": continue
-            t = inv.get("النوع", "")
+            t = str(inv.get("النوع") or "")
             if not t.startswith("وارد"): continue
             if not self.inv_in_period(inv, self.current_display_month): continue
             carat_disp = f"{inv.get('بعد', 0):.2f}" if t == "وارد ذهب (عيار 18)" else "-"
@@ -31372,10 +31802,15 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                     "تأكيد الحفظ — كم التعديل",
                     "\n".join(shown_lines) + "\n\nحفظ التعديل؟", parent=win):
                 return
+            recs_now = self.get_sale_invoice_records(key)
+            now_in = self.inv_period(min(recs_now, key=lambda x: x.get("رقم الفاتورة", 0))) if recs_now else new_date[:7]
+            to_period = self.period_of_edited_date(old_date, new_date, now_in, win)          # (2.17.3)
+            if to_period is None:
+                return
 
             # (1.99) إعادة كتابة الفاتورة بالدالة نفسها التي يعدّل بها رابط المدير (rewrite_sale_invoice)
             ok, msg = self.rewrite_sale_invoice(key, edit_rows, new_name, new_date, new_manual, ent_note.get().strip(),
-                                                kind=kind_state["kind"])
+                                                kind=kind_state["kind"], period=to_period)
             if not ok:
                 messagebox.showerror("تعذّر الحفظ", msg, parent=win)
                 return
@@ -31515,7 +31950,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             lines.extend(tot)
         return lines or ["لا تغيير في الفاتورة"]
 
-    def rewrite_sale_invoice(self, key, rows, name, date, manual_no, note="", kind=None):
+    def rewrite_sale_invoice(self, key, rows, name, date, manual_no, note="", kind=None, period=None):
         """(1.99) تعديل فاتورة مبيعات مرحّلة — مصدرٌ واحد لنافذة التعديل على الجهاز ولرابط المدير: تُحذف حركاتها ثم تُكتب
         سطورها (rows بشكل السطور المعلّقة) بـ post_sale_rows نفسها، في فترتها الأصلية وبتوقيتها، خطوة تراجعٍ واحدة — وإن
         مُنع حذفُ إحدى حركاتها عادت الفاتورة كما كانت. يرجع (تمّ؟، الرسالة)"""
@@ -31526,6 +31961,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         kind = kind if kind in self.SALE_KINDS else self.sale_kind_inferred(
             next((r.get("sale_kind") for r in recs if r.get("sale_kind")), ""), {r.get("النوع") for r in recs})
         old_period = self.inv_period(min(recs, key=lambda x: x.get("رقم الفاتورة", 0)))
+        if period and period != old_period:                    # (2.17.3) تاريخها صار في شهرٍ آخر واختير نقلها إلى فترته
+            if self.period_lock_blocked([old_period, period]):
+                return False, "الفترة مقفلة"
+            old_period = period
         manual_no, name = str(manual_no or "").strip(), str(name or "").strip()
         date = str(date or "").strip().translate(self._DATE_DIGITS)
         if not manual_no:
@@ -34864,7 +35303,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if key in ("mfg", "asm"):
             cat = "المصنعين" if key == "mfg" else "المركبين"
             ufields = self.unified_op_fields(cat)
-            fields = [("name", "الاسم", "select", list(self.categories.get(cat, [])), "")]
+            fields = [("name", "الاسم", "select", list(self.worker_names(cat, self.live_page_period(params))), "")]
             # (2.13.4) «رقم الصف» مخفيّة: الصف تلقائي (يملؤه الجهاز من رقم التشغيل أو صفٌّ جديد)، وترقيم الخانات
             # (f0، f1…) كما هو فعمليةٌ حُفظت على الجوال قبل التحديث تُقرأ خاناتها صحيحة
             fields += [(f"f{i}", label, "hidden" if slot == "رقم الصف" else "text" if slot == "رقم التشغيل" else "num",
@@ -38166,6 +38605,9 @@ margin-left:4px}
             title = f"⚠️ حذف «{label}» من قسمه"
         else:
             lines.append(f"{'القيمة الجديدة' if old is not None else 'القيمة'}: {value:.2f}")
+            if old is not None and self.inv_period(moves[0]) != self.current_display_month:
+                lines.append(f"⚠️ مسجّلة في فترة {self.inv_period(moves[0])} — ليست المعروضة ({self.current_display_month}): "
+                             "التعديل يغيّر أرقام تلك الفترة.")
             pair = {"p1_before": "p1_after", "p1_after": "p1_before", "asm_before": "asm_after",
                     "asm_after": "asm_before", "p2_before": "p2_after", "p2_after": "p2_before"}[field]
             other = self.sb_values(key).get(pair)
@@ -38206,7 +38648,9 @@ margin-left:4px}
         # بين خانات القالب يؤكّد حذف صرف/قبض المركّب من قسمه دون قصد
         lines += ["", "— Enter للتأكيد" if value is not None else "— Enter = لا (اختر «نعم» للحذف)"]
         if confirm and not messagebox.askyesno(title, "\n".join(lines), parent=parent,
-                                               default=messagebox.YES if value is not None else messagebox.NO):
+                                               default=messagebox.YES if value is not None and not (
+                                                   old is not None and self.inv_period(moves[0]) != self.current_display_month)
+                                               else messagebox.NO):
             return False
         self.push_undo(f"{label} ({key}) — قالب رقم التشغيل")
         ok = False
@@ -38865,7 +39309,7 @@ margin-left:4px}
             return ctk.CTkEntry(parent, font=self.SB_ENTRY_FONT, justify="center", height=H, width=width, **kw)
 
         def makers():
-            return [self.rtl(n) for n in self.categories.get("المصنعين", [])]
+            return [self.rtl(n) for n in self.worker_names("المصنعين")]
         top = ctk.CTkFrame(card, fg_color="transparent")
         top.pack(fill="x", padx=6, pady=(6, 0))
         top.grid_columnconfigure(0, weight=1)
@@ -39640,7 +40084,7 @@ margin-left:4px}
         m = self._sb_state.get("mfgp")
         if not m:
             return
-        m["name"].configure(values=[self.rtl(n) for n in self.categories.get("المصنعين", [])])
+        m["name"].configure(values=[self.rtl(n) for n in self.worker_names("المصنعين")])
         if set_number is not None:
             m["set"].delete(0, "end")
             if set_number:
@@ -43841,7 +44285,7 @@ margin-left:4px}
                 credit_by_ref[ref] = inv
 
         refs = sorted(set(debit_by_ref) | set(credit_by_ref),
-                      key=lambda r: (debit_by_ref.get(r) or credit_by_ref.get(r)).get("التاريخ", ""), reverse=True)
+                      key=lambda r: ((debit_by_ref.get(r) or credit_by_ref.get(r)).get("التاريخ", ""), str(r)), reverse=True)
 
         for ref in refs[:150]:
             d = debit_by_ref.get(ref)
@@ -45016,6 +45460,9 @@ margin-left:4px}
 
     def _rename_in_memory(self, old, new):
         """الاسم في الذاكرة: موضعه في قوائم الأقسام كما هو، وكل حركاته — وتُبطل الفهارس المبنية بالأسماء"""
+        gone = self.retired_workers()                              # (2.17.3) اسمٌ محذوف تغيّر: يبقى محذوفاً باسمه الجديد
+        if any(old in names for names in gone.values()):
+            self._store_retired({c: [new if n == old else n for n in names] for c, names in gone.items()})
         for names in self.categories.values():
             for i, n in enumerate(names):
                 if n == old:
@@ -45133,7 +45580,7 @@ margin-left:4px}
         if combo is not None and new in self.categories.get(cat, []):
             try:
                 picked = self.clean_name(combo.get())
-                combo.configure(values=[self.rtl(n) for n in self.categories[cat]])
+                combo.configure(values=[self.rtl(n) for n in self.worker_names(cat)])
                 if picked == old:
                     combo.set(self.rtl(new))
             except Exception as e:
@@ -46151,12 +46598,18 @@ margin-left:4px}
                     return
             if new.get("set_number") != inv.get("set_number") and not self.confirm_voucher_repeat(new, win):
                 return
+            period = self.inv_period(inv)
+            to_period = self.period_of_edited_date(inv.get("التاريخ"), new.get("التاريخ"), period, win)
+            if to_period is None or (to_period != period and self.period_lock_blocked([to_period])):
+                return
             error = self.save_edited_move(inv, new, partner, other)
             if error is None:
                 return      # تم المنع (رسالة "غير مسموح" ظهرت بالفعل) — لا تحدّث أي حاجة ولا تقفل النافذة
             if error:
                 messagebox.showwarning("لم يُحفظ", error, parent=win)
                 return
+            if to_period != period:                       # القيد بطرفيه، وحركة الصف برقمٍ خالٍ هناك
+                self.move_to_period([inv_id] + ([partner["رقم الفاتورة"]] if partner is not None else []), to_period)
             if is_archived or inv.get("settled_status") in ("SETTLED", "SETTLED_INOUT"):
                 self.sync_all_archives()
             self.update_period_selector()
@@ -46263,7 +46716,7 @@ margin-left:4px}
     def movement_name_mates(self, inv):
         """أسماء القسم نفسه التي تصحّ لحركة عاملٍ أو مكينة، أو () لما لا يُختار اسمه عند تسجيله"""
         name = inv.get("الاسم")
-        return next((tuple(self.categories.get(c, ())) for c in ("المصنعين", "المركبين", "الآلة/المكائن")
+        return next((tuple(self.worker_names(c, self.inv_period(inv))) for c in ("المصنعين", "المركبين", "الآلة/المكائن")
                      if name in self.categories.get(c, ())), ())
 
     def move_from_edit(self, inv, partner, typed):
@@ -46746,8 +47199,8 @@ class LoginWindow(StableWindowMixin, ctk.CTk):
     _GOLD_LIGHT = "#F2DC9A"
     _TEXT = "#F2F4F7"
     _MUTED = "#8C97A8"
-    _SPLASH_S = 3.0          # مدة الترحيب قبل لوحة الدخول (ثوانٍ)
-    _TRANSITION_S = 0.8      # مدة انتقال الشعار وانزلاق اللوحة
+    _SPLASH_S = 1.2          # مدة الترحيب قبل لوحة الدخول (ثوانٍ) — كانت ٣ حتى 2.17.2
+    _TRANSITION_S = 0.5      # مدة انتقال الشعار وانزلاق اللوحة
     _FRAME_MS = 33           # ~30 إطاراً في الثانية
 
     def __init__(self):
@@ -47099,6 +47552,7 @@ class LoginWindow(StableWindowMixin, ctk.CTk):
 
     def _update_splash(self, t):
         items, S, cx, y = self._splash_items, self.S, self.W / 2, self._splash_y
+        t *= 3.0 / self._SPLASH_S          # الأوقات أدناه لترحيبٍ من ٣ ثوانٍ: تُضغط في مدّته الفعلية
         # الشعار: ظهور وتكبير خلال أول ٠٫٩ ثانية
         if self._logo_frames:
             k = int(min(1.0, t / 0.9) * (len(self._logo_frames) - 1))
@@ -47117,7 +47571,7 @@ class LoginWindow(StableWindowMixin, ctk.CTk):
         self.cv.coords(items["divider"], cx - half, y + 84 * S, cx + half, y + 84 * S)
         # شريط التجهيز يمتلئ حتى نهاية الترحيب
         f_in = self._ease((t - 0.3) / 0.6)
-        f3 = max(0.0, min(1.0, (t - 0.3) / (self._SPLASH_S - 0.4)))
+        f3 = max(0.0, min(1.0, (t - 0.3) / 2.6))
         f3 = f3 * f3 * (3 - 2 * f3)      # امتلاء متدرّج منتظم
         for key in ("track", "bar", "loading"):
             self._fade(key, f_in)

@@ -478,7 +478,7 @@ assert dlg.blocked
 writer_src = module_src("_LiveWriter")
 for w in ('"is_edit_locked": lambda: False', '"check_edit_permission": lambda silent=False: True', '"discard_draft"',
           '"remember_discount_pct"', '"print_"', '"refresh_"', '"recalculate"',
-          'WRITE = frozenset({"update_set_move", "update_inbound_move", "update_journal_entry"})'):
+          'WRITE = frozenset({"update_set_move", "update_inbound_move", "update_journal_entry", "update_recovery_move",', '"update_machine_move"})'):
     assert w in writer_src, w
 print("✔ الكاتب: دالة الترحيل الحقيقية بقيم النموذج وفترة الصفحة، والحركة في البرنامج نفسه، وشاشة الجهاز تُحدَّث وخاناته "
       "كما هي؛ «تأكيد…» نعم وغيره لا (إلا مع «متابعة»)، والطباعة ومسودة الجهاز لا تُمسّان، والنوافذ تعود كما كانت")
