@@ -70,6 +70,22 @@ def small(posted, change):
 sweep("النافذة الصغيرة من القالب", worker("المصنعين"), one, {"نوع القبض": ("kind", "الماس"), "الاسم": ("name", "خالد"), "الوزن": ("قبض_ذهب", "61"), "البيان": ("note", "")}, small)
 
 
+def full_screen(posted, change):
+    """القالب ← «عرض كامل»: خانات كل عمليةٍ في سطرها، و💾 بجانبها"""
+    i = next(x for x in posted if x["النوع"] == "قبض ذهب"); w = app.open_set_number_screen(i["set_number"]); pump(0.2)
+    mine = next(x for x in walk(w) if isinstance(x, ctk.CTkLabel) and str(x.cget("text")).endswith(f"#{i['رقم الفاتورة']}")); g = tk.Grid.grid_info(mine)
+    cells = {}
+    for x in mine.master.winfo_children():
+        q = tk.Grid.grid_info(x) if x.winfo_manager() == "grid" else {}
+        if q.get("row") == g["row"]: cells[q["column"]] = x
+    col = {"الاسم": 7, "الوزن": 6, "نوع القبض": 5, "البيان": 2}
+    for k, v in change.items(): fill(cells[col[k]], v)
+    cells[1].invoke(); pump(0.2); w.destroy()
+
+
+same("شاشة رقم التشغيل كاملة: الاسم والوزن والنوع", worker("المصنعين"), one, {"نوع القبض": ("kind", "الماس"), "الاسم": ("name", "خالد"), "الوزن": ("قبض_ذهب", "61")}, full_screen)
+
+
 def old_window(posted):
     """صناديق الخياس ← نقرتان على العامل ← كشفه ← «تعديل الحركة»: نافذة الصف نفسها"""
     goto("صناديق الخياس"); app.switch_category_view("المصنعين"); app.update(); t = app.tree

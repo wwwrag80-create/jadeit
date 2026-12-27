@@ -42285,6 +42285,14 @@ margin-left:4px}
             self.sb_refresh_stages()
         return key
 
+    def open_edit_then(self, inv_id, done):
+        """(2.17.2) نافذة تعديل الحركة، وdone بعد إغلاقها — كانت الشاشة التي فتحتها تُحدَّث قبل الحفظ فتبقى على القديم"""
+        before = set(self.winfo_children())
+        self.open_edit_invoice_ui(inv_id)
+        new = next((w for w in self.winfo_children() if w not in before and isinstance(w, ctk.CTkToplevel)), None)
+        if new is not None and done is not None:
+            new.bind("<Destroy>", lambda e: self.after(20, done) if e.widget is new else None, add="+")
+
     def open_move_edit_dialog(self, inv_id, on_done=None):
         """نافذة صغيرة لعمليةٍ واحدة: خاناتها (التاريخ، الوزن، الصف، رقم التشغيل، البيان) و💾 حفظ و🗑️ حذف — والتعديل يظهر
         في كل الشاشات. ما يُعدَّل من نافذته (فاتورة، قيد، وارد بعياره) يفتح نافذته"""
@@ -42292,7 +42300,7 @@ margin-left:4px}
         if inv is None:
             return None
         if not self.set_move_editable(inv):
-            self.open_edit_invoice_ui(inv_id)
+            self.open_edit_then(inv_id, on_done)
             return None
         win = ctk.CTkToplevel(self)
         win.title(f"تعديل العملية #{inv_id}")
@@ -42392,14 +42400,16 @@ margin-left:4px}
         body = ctk.CTkScrollableFrame(win, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=10, pady=(2, 10))
         ink, muted = self.SB_INK, (UI["muted"], "#9AA4B2")
+        SET_FIELDS = (("date", "التاريخ"), ("name", "الاسم"), ("weight", "الوزن"), ("kind", "النوع"), ("row", "الصف"),
+                      ("set", "رقم التشغيل"), ("note", "البيان"))
 
         def say(text, ok=True):
             status.configure(text=text, text_color=(UI["success"], "#7EE2B8") if ok else (UI["danger"], "#F08A8F"))
 
         def save(inv_id, ents):
             vals = {k: e.get() for k, e in ents.items()}
-            ok_, msg = self.update_set_move(inv_id, date=vals["date"], weight=vals["weight"], row=vals["row"],
-                                            set_number=vals["set"], note=vals["note"])
+            ok_, msg = self.update_set_move(inv_id, date=vals["date"], weight=vals["weight"], row=vals["row"], set_number=vals["set"],
+                                            note=vals["note"], name=vals.get("name"), kind=vals.get("kind"))
             say(msg, ok_)
             if ok_:
                 render()
@@ -42417,21 +42427,28 @@ margin-left:4px}
                     "row": str(inv.get("row_number", "") or ""), "set": str(inv.get("set_number", "") or ""),
                     "note": str(inv.get("البيان", "") or "")}
             ctk.CTkLabel(parent, text=f"{label}  #{inv.get('رقم الفاتورة')}", text_color=ink, font=(UI_FONT, 13, "bold"),
-                         anchor="e", width=215).grid(row=r, column=7, sticky="e", padx=4, pady=2)
+                         anchor="e", width=190).grid(row=r, column=9, sticky="e", padx=4, pady=2)
             if not self.set_move_editable(inv):
                 ctk.CTkLabel(parent, text=f"{vals['date']}   {float(inv.get('الوزن') or 0):.2f}   {vals['note']}",
-                             text_color=ink, font=(UI_FONT, 13), anchor="e").grid(row=r, column=2, columnspan=5,
+                             text_color=ink, font=(UI_FONT, 13), anchor="e").grid(row=r, column=2, columnspan=7,
                                                                                   sticky="e", padx=4)
                 ctk.CTkButton(parent, text="✏️ نافذتها", width=86, height=28, font=(UI_FONT, 12, "bold"),
-                              command=lambda i=inv.get("رقم الفاتورة"): (self.open_edit_invoice_ui(i), render()),
+                              command=lambda i=inv.get("رقم الفاتورة"): self.open_edit_then(i, render),
                               **BUTTON_STYLES["secondary"]).grid(row=r, column=0, columnspan=2, padx=2)
                 return
-            ents = {}
-            for c, (k, _t) in enumerate(self.SET_MOVE_FIELDS):
-                e = ctk.CTkEntry(parent, width={"date": 104, "weight": 78, "row": 52, "set": 84, "note": 190}[k],
-                                 height=28, font=(UI_FONT, 13), justify="right" if k == "note" else "center")
-                e.insert(0, vals[k])
-                e.grid(row=r, column=6 - c, padx=2, pady=2)
+            ents, specs = {}, dict(self.move_edit_specs(inv))          # (2.17.2) ومنها العامل ونوع الصرف/القبض
+            for c, (k, _t) in enumerate(SET_FIELDS):
+                sp = specs.get(k)
+                if sp is None or (k == "name" and not sp[4]):
+                    continue
+                width = {"date": 100, "name": 130, "weight": 74, "kind": 96, "row": 48, "set": 78, "note": 170}[k]
+                if len(sp) > 4 and sp[4]:
+                    e = self.edit_choice_box(parent, sp[4], sp[1])
+                    e.configure(width=width, height=28)
+                else:
+                    e = ctk.CTkEntry(parent, width=width, height=28, font=(UI_FONT, 13), justify="right" if k == "note" else "center")
+                    e.insert(0, sp[1])
+                e.grid(row=r, column=8 - c, padx=2, pady=2)
                 e.bind("<Return>", lambda _e, i=inv.get("رقم الفاتورة"), ents=ents: save(i, ents))
                 ents[k] = e
             ctk.CTkButton(parent, text="💾", width=34, height=28, command=lambda i=inv.get("رقم الفاتورة"), ents=ents:
@@ -42469,11 +42486,11 @@ margin-left:4px}
                     fields = "   ·   ".join(f"{lbl}: {val:.2f}" for lbl, val in g["fields"])
                     ctk.CTkLabel(band, text=head_txt + (f"      {fields}" if fields else ""), anchor="e",
                                  text_color=(UI["primary"], "#9CC0F5"), font=(UI_FONT, 14, "bold")).grid(
-                        row=r, column=0, columnspan=8, sticky="e", pady=(4, 2))
+                        row=r, column=0, columnspan=10, sticky="e", pady=(4, 2))
                     r += 1
                     if g["moves"]:
-                        for c, (_k, t) in enumerate(self.SET_MOVE_FIELDS):
-                            ctk.CTkLabel(band, text=t, text_color=muted, font=(UI_FONT, 11, "bold")).grid(row=r, column=6 - c)
+                        for c, (_k, t) in enumerate(SET_FIELDS):
+                            ctk.CTkLabel(band, text=t, text_color=muted, font=(UI_FONT, 11, "bold")).grid(row=r, column=8 - c)
                         r += 1
                     for inv in g["moves"]:
                         move_row(band, r, inv, self.set_move_label(inv, g["cat"]))

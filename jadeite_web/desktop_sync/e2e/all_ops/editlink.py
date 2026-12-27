@@ -4,7 +4,9 @@ import ast
 from html.parser import HTMLParser
 for g in ("editbooks", "editrows", "editstages"):        # دوال الإدخال نفسها التي في اختبارات النوافذ
     t = ast.parse(open(os.path.join(DESK, "e2e", "all_ops", g + ".py"), encoding="utf-8").read())
-    exec(compile(ast.Module([n for n in t.body if isinstance(n, (ast.FunctionDef, ast.Assign))], []), g, "exec"))
+    names = {"base", "rec", "IN", "m0", "c0", "p0", "g0", "one", "four"}          # القيم الأولى وحدها (لا خطوات الاختبار)
+    exec(compile(ast.Module([n for n in t.body if isinstance(n, ast.FunctionDef) or (
+        isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in names)], []), g, "exec"))
 
 
 class Form(HTMLParser):

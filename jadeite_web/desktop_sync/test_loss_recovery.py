@@ -851,7 +851,8 @@ new = [i for i in f.invoices.values() if i["row_number"] == "45"]
 assert len(f.invoices) == n + 1 and [(i["الاسم"], i["النوع"], i["الوزن"]) for i in new] == \
        [("ليزر البوليش", "صرف تلميع بف", 0.7)]
 edit = seg("edit_selected_polish_buff_row")
-assert "qabd_enabled=not laser" in edit and 'sarf_label="الليزر (صرف):" if laser' in edit
+assert 'operations={"فاقد": "التلميع/البف", "ليزر": self.LASER_NAME}' in edit      # (2.17.2) العملية تُختار؛ والليزر بلا قبض
+assert "if new_name == self.LASER_NAME and new_qabd > 0:" in src
 print("✔ عملية «ليزر» صرفٌ وحده (لا قبض)، وتعديل صف الليزر بخانة الليزر وحدها")
 
 # الكاستنج لم يتأثر: مسترجع الأشجار قبضٌ في عموده كما كان
