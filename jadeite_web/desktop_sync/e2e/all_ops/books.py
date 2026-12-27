@@ -36,14 +36,14 @@ op("وارد إلى مسترجع الكاستنج", inbound(w="5", carat="18", n
 op("وارد بلا رقم فاتورة: يُرفض", inbound(no=""), lambda: len(rows()) == 5, expect_warn=True)
 op("وارد بوزن خطأ: يُرفض وما كُتب باقٍ", inbound(w="1..2", no="9"), lambda: app.in_weight.get() == "1..2" and len(rows()) == 5, expect_warn=True)
 fill(app.in_weight, ""); fill(app.in_carat, ""); fill(app.in_invoice_num, ""); PRE = None
-op("تعديل وارد: الوزن والعيار", edit_in_row("1", {2: "120", 3: "18"}), lambda: bool(rows(set_number="1", الوزن=120.0, قبل=120.0, بعد=18.0)))
-op("تعديل وارد: وزنٌ بالسالب يُرفض", edit_in_row("1", {2: "-5", "ok": False} if False else {2: "-5"}) if False else
-   (lambda: (sel_in("1"), setattr(app, "_dlg", dialog(app.edit_selected_inout_row)), fill(entries(app._dlg)[2], "-5"), click(app._dlg, "حفظ"), app._dlg.winfo_exists() and app._dlg.destroy())),
+op("تعديل وارد: الوزن والعيار", edit_in_row("1", {"الوزن": "120", "العيار": "18"}), lambda: bool(rows(set_number="1", الوزن=120.0, قبل=120.0, بعد=18.0)))
+op("تعديل وارد: وزنٌ بالسالب يُرفض",
+   (lambda: (sel_in("1"), setattr(app, "_dlg", dialog(app.edit_selected_inout_row)), fill(entries(app._dlg)["الوزن"], "-5"), click(app._dlg, "حفظ"), app._dlg.winfo_exists() and app._dlg.destroy())),
    lambda: bool(rows(set_number="1", الوزن=120.0)), expect_warn=True)
 op("تعديل وارد: اسمٌ فارغ يُرفض",
-   lambda: (sel_in("1"), setattr(app, "_dlg", dialog(app.edit_selected_inout_row)), fill(entries(app._dlg)[1], ""), click(app._dlg, "حفظ"), app._dlg.winfo_exists() and app._dlg.destroy()),
+   lambda: (sel_in("1"), setattr(app, "_dlg", dialog(app.edit_selected_inout_row)), fill(entries(app._dlg)["الاسم"], ""), click(app._dlg, "حفظ"), app._dlg.winfo_exists() and app._dlg.destroy()),
    lambda: bool(rows(set_number="1", الاسم="المصنع")), expect_warn=True)
-op("تعديل وارد: اسم مورد آخر جديد", edit_in_row("4", {1: "مورد ثالث"}), lambda: bool(rows(الاسم="مورد ثالث")) and "مورد ثالث" in app.categories["الموردين"], undo=False)
+op("تعديل وارد: اسم مورد آخر جديد", edit_in_row("4", {"الاسم": "مورد ثالث"}), lambda: bool(rows(الاسم="مورد ثالث")) and "مورد ثالث" in app.categories["الموردين"], undo=False)
 op("حذف وارد", lambda: (sel_in("3"), app.delete_selected_inout_row()), lambda: not rows(set_number="3"))
 
 
@@ -73,7 +73,7 @@ def edit_je(vals, ok_=True):
     return go
 
 
-op("تعديل قيد: المبلغ على طرفيه", edit_je({2: "30", 3: "معدل"}), lambda: len([i for i in J() if i["الوزن"] == 30.0 and i["البيان"] == "معدل"]) == 2 or [(i["الاسم"], i["الوزن"]) for i in J()])
+op("تعديل قيد: المبلغ على طرفيه", edit_je({"القيمة": "30", "البيان": "معدل"}), lambda: len([i for i in J() if i["الوزن"] == 30.0 and i["البيان"] == "معدل"]) == 2 or [(i["الاسم"], i["الوزن"]) for i in J()])
 
 
 def del_je():

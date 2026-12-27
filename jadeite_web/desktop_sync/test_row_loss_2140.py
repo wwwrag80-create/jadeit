@@ -49,9 +49,10 @@ assert "keep_transactions=False" not in "".join(ast.get_source_segment(src, f) f
 print(f"✔ البنية: {len(EXACT)} دالة وحدها تحذف من أي فترة (المستخدم اختار الحركة)، ولا نتيجة حفظٍ أو حذفٍ مهملة")
 
 worker = ast.get_source_segment(src, funcs["open_worker_ledger_window"])
-assert worker.count("self.inv_in_period(inv, win_period)") == 2 and worker.count("period=win_period") == 2
-assert "except:" not in worker[worker.index("def save_advanced_changes"):worker.index("btn_save")], "لا قيمة تُحسب صفراً بصمت"
-assert worker.index("if bad:") < worker.index("if gone and not messagebox.askyesno(") < worker.index("for f_key, val in vals.items():")
+assert worker.count("self.inv_in_period(inv, win_period)") == 2 and worker.count("period=win_period") == 1
+assert "self.open_row_full_edit_dialog(worker_name, worker_category, ref_row, month=win_period" in worker     # (2.17.2) نافذةٌ واحدة
+row_win = ast.get_source_segment(src, funcs["open_row_full_edit_dialog"])
+assert "except:" not in row_win and row_win.index("ليست رقماً صحيحاً") < row_win.index("self.push_undo("), "لا قيمة تُحسب صفراً بصمت"
 for name in ("post_generic_stage", "post_casting_loss", "submit_polish_op", "submit_polish_buff_op", "submit_unified_op",
              "submit_journal_entry", "close_khayas_box", "close_split_khayas_box", "_post_closing_entry"):
     assert "self.abort_step(step)" in ast.get_source_segment(src, funcs[name]), f"{name}: كلها أو لا شيء"

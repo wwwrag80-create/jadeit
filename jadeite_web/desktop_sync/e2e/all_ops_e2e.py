@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """(2.17) كل عملية في كل شاشة على البرنامج الحقيقي بخاناته وأزراره (HOME نظيف):
     HOME=<مجلد فارغ> xvfb-run -a -s "-screen 0 1366x768x24" python e2e/all_ops_e2e.py <desktop_sync> <build> <مجموعة>
-المجموعات: workers casting books names sales saleedit sets buttons
+المجموعات: workers casting books editbooks editrows editstages editlink layout names sales saleedit sets buttons
 لكل عملية (إضافة، تعديل، حذف، نقل، إقفال، تغيير اسم…):
   ١) نتيجتها هي المطلوبة (تحققٌ خاص بها)                      ٢) الذاكرة = القاعدة لكل حركة
   ٣) كل الشاشات الست عشرة بأقسامها = ما يظهر بعد إعادة التحميل  (لا شاشة على رقمٍ قديم)
@@ -38,7 +38,7 @@ for n in ("schedule_cloud_backup", "run_cloud_sync_cycle", "check_unclosed_previ
 CID = "11111111-2222-3333-4444-555555555555"
 os.makedirs(os.path.dirname(mod.client_db_path(CID)), exist_ok=True)
 app = G(client_id=CID, client_name="مصنع", initial_can_edit=True)
-app.geometry("1366x768+0+0")
+app.geometry(os.environ.get("GEO", "1366x768") + "+0+0")
 app.report_callback_exception = lambda t, v, tb: errors.append("".join(__import__("traceback").format_exception(t, v, tb))[-600:])
 results, T0 = [], time.time()
 
@@ -65,6 +65,7 @@ def walk(w):
 
 def fill(e, v):
     if isinstance(e, tuple): e = e[0]
+    if isinstance(e, ctk.CTkComboBox): return e.set(str(v))
     e.delete(0, "end"); e.insert(0, str(v))
 
 
@@ -83,9 +84,9 @@ def dialog(fn, *a):
 
 
 def entries(win):
-    """{عنوان الخانة: الخانة} — ومعها مفتاحٌ بترتيبها"""
+    """{عنوان الخانة: الخانة} — ومعها مفتاحٌ بترتيبها (الخانات المكتوبة وخانات الاختيار)"""
     out = {}
-    for i, e in enumerate(w for w in walk(win) if isinstance(w, ctk.CTkEntry)):
+    for i, e in enumerate(w for w in walk(win) if isinstance(w, (ctk.CTkEntry, ctk.CTkComboBox))):
         # العنوان: الذي في العمود نفسه فوق الخانة مباشرة (شبكة نوافذ التعديل)، وإلا أول عنوانٍ بجوارها
         g = tk.Grid.grid_info(e) if e.winfo_manager() == "grid" else {}
         sib = [x for x in e.master.winfo_children() if isinstance(x, ctk.CTkLabel)]

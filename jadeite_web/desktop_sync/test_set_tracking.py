@@ -350,7 +350,7 @@ assert "for entry in (self.cast_weight, self.cast_note):" in cast, "العيار
 assert "self.submit_casting_recovery_op()" in member("submit_casting_op") and \
     "in self.CAST_ANALYSIS_OPS" in member("submit_casting_op")
 edit = member("open_recovery_op_edit_dialog")
-assert "self.carat_equivalent(new_raw, ent_carat.get().strip())" in edit and 'inv["قبل"], inv["بعد"] = new_raw, new_carat' in edit
+assert "self.carat_equivalent(new_raw, carat_text)" in edit and 'inv["قبل"], inv["بعد"] = new_raw, new_carat' in edit
 assert "self.open_recovery_op_edit_dialog(inv_id" in member("open_edit_invoice_ui"), \
     "فتح حركة صب وتحليل من كشف الحساب يفتح نافذتها (الوزن والعيار)"
 collect = member("collect_stage_ops_rows")

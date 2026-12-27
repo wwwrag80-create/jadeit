@@ -66,7 +66,7 @@ METHODS = [
     "close_khayas_box", "close_split_khayas_box", "_post_closing_entry", "neutralize_auto_recovery_closings",
     "migrate_casting_returns", "migrate_analysis_name", "migrate_polish2_names",
     # الوارد والقيد اليومي
-    "submit_inbound", "submit_journal_entry",
+    "inbound_account_name", "submit_inbound", "submit_journal_entry",
     # الكاستنج
     "get_cast_operation", "_read_weight", "submit_casting_op", "submit_casting_loss_op", "reject_bad_weights", "post_casting_loss",
     "note_head", "with_note_head",
@@ -82,7 +82,7 @@ METHODS = [
     "push_undo", "_close_undo_step", "update_undo_buttons", "undo_step_label", "can_undo",
 ]
 ATTRS = ["MOVEMENT_NUMBER_FIELDS", "MOVEMENT_NUMBER_LIMIT", "LOCKED_PERIODS_KEY", "CHANGE_LOG_SQL", "CHANGE_LOG_FIELDS", "_DATE_DIGITS", "BOX_DISPLAY_OVERRIDES", "RECOVERY_IN_TYPES", "JOURNAL_TYPES", "LOSS_PARENT_ACCOUNT",
-         "AUTO_RECOVERY_CLOSE_NOTE", "INBOUND_TYPES", "INBOUND_DEFAULT_ACCOUNT", "OPENING_ACCOUNT",
+         "AUTO_RECOVERY_CLOSE_NOTE", "INBOUND_TYPES", "INBOUND_KINDS", "INBOUND_DEFAULT_ACCOUNT", "OPENING_ACCOUNT",
          "CAST_OPERATIONS", "CAST_MODE_FIELDS", "MADIN_DAEN_ACCOUNTS", "CAST_RETURN_NAME", "CAST_RETURN_OLD_NAMES", "TREE_RETURN_NAME", "CAST_ANALYSIS",
          "CAST_ANALYSIS_YELLOW", "CAST_ANALYSIS_OPS",
          "LASER_NAME", "POLISH_OPERATIONS", "POLISH_MODE_FIELDS", "ACCOUNT_LABELS", "UNDO_LIMIT", "INVOICE_COLUMNS", "LOSSES_ALL",

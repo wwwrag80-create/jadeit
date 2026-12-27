@@ -72,10 +72,10 @@ print("✔ المصنعين والمركبين: نقل صف إلى رقم صف �
 
 # ═══ الربط في النوافذ ═══
 stage = member("open_stage_op_edit_dialog")
-assert "self.stage_row_number_taken(new_row_no, ref_row, ref_name" in stage
+assert 'self.stage_row_number_taken(new_row_no, ref_row if new_name == ref_name else "", new_name' in stage
 assert stage.index("stage_row_number_taken") < stage.index("self.push_undo(") < stage.index("upsert(sarf_invs")
 row = member("open_row_full_edit_dialog")
-assert "self.worker_row_number_taken(worker_name, new_row_no, row_key, month" in row
+assert 'self.worker_row_number_taken(new_name, new_row_no, row_key if new_name == worker_name else "", month' in row
 assert row.index("worker_row_number_taken") < row.index("self.push_undo(")
 assert "self.worker_row_number_taken(new_worker, gkey" in member("reassign_op_ledger_row")
 print("✔ المنع قبل أي حفظ في نافذة تعديل الأقسام ونافذة المصنعين/المركبين ونقل الصف لعامل آخر")

@@ -37,7 +37,7 @@ MEMBERS = ["UNDO_LIMIT", "INVOICE_COLUMNS", "invoice_from_row", "push_undo", "_c
            "_save_failed", "guard_stale_write", "invalid_movement_numbers", "warn_invalid_number", "MOVEMENT_NUMBER_FIELDS",
            "MOVEMENT_NUMBER_LIMIT", "LOCKED_PERIODS_KEY", "locked_periods", "is_period_locked", "period_lock_blocked", "CHANGE_LOG_SQL",
            "CHANGE_LOG_FIELDS", "_log_change", "_change_detail", "edit_copies", "_read_weight", "reject_bad_weights",
-           "confirm_movement_rename", "register_movement_name", "_DATE_DIGITS", "add_new_period_ui", "SCREEN_NAME_LISTS", "sync_name_lists"]
+           "confirm_movement_rename", "movement_name_mates", "register_movement_name", "_DATE_DIGITS", "add_new_period_ui", "SCREEN_NAME_LISTS", "sync_name_lists"]
 exec("class Base:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in MEMBERS), ns)
 CUR = "2026-12"
 

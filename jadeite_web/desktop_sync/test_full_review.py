@@ -100,7 +100,7 @@ assert post.count("store(") == 6           # التعريف + خمس حركات 
 stage = body("open_stage_op_edit_dialog")
 assert stage.count('"period": ref_period') == 1 and "upsert(rec_invs, new_rec, extra_type" in stage
 assert '"row_number": new_row_no, "period": month' in body("open_row_full_edit_dialog")
-assert '"row_number": ref_row, "period": ref_period' in window
+assert "month=win_period" in window and "self.open_row_full_edit_dialog(" in window      # (2.17.2) نافذة الصف نفسها بفترتها
 print("✔ فاتورة المبيعات تبقى في فترتها عند تعديلها من البحث/التدقيق، وكل حركة جديدة في نوافذ التعديل "
       "بفترة صفّها، والخانة الجديدة في نافذة الحركة المجمّعة برقم صفّها")
 
@@ -143,12 +143,13 @@ print("✔ الحركات الست لسطر الفاتورة تُختم بفتر
 # ═══ ٣) القيد اليومي بطرفيه، وحركة المبيعات بفاتورتها ═══
 gen = body("open_edit_invoice_ui")
 assert "partner = self.journal_partner(" in gen
-assert 'partner["الوزن"] = inv["الوزن"]' in gen
+assert 'other.update({k: new[k] for k in ("الوزن", "التاريخ", "البيان")})' in body("move_from_edit")
 assert 'if not self.delete_invoice_from_db(partner["رقم الفاتورة"], any_period=True):' in gen
-assert 'if not self.save_invoice_to_db(partner["رقم الفاتورة"], partner):' in gen
-assert gen.count("self.abort_step(step)") == 2, "(2.14.0) القيد بطرفيه أو لا شيء"
+saver = body("save_edited_move")
+assert 'if not self.save_invoice_to_db(partner["رقم الفاتورة"], other):' in saver
+assert gen.count("self.abort_step(step)") == 1 and saver.count("self.abort_step(step)") == 2, "(2.14.0) القيد بطرفيه أو لا شيء"
 assert "self.open_sale_invoice_editor(key)" in gen and 'inv["النوع"] in self.SALE_TYPES' in gen
-assert "if new_w < 0:" in gen and "valid_date(entry_date.get())" in gen
+assert 'if new["الوزن"] < 0:' in body("move_from_edit") and "self._parse_move_date(" in body("move_from_edit")
 print("✔ نافذة الحركة: القيد يُعدَّل ويُحذف بطرفيه، وحركة المبيعات تُفتح بفاتورتها، والوزن السالب والتاريخ الخاطئ يُرفضان")
 
 # ═══ ٤) التاريخ ═══

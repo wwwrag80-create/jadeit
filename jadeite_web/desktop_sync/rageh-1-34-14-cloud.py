@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.17.1"
+APP_VERSION = "2.17.2"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -10199,7 +10199,8 @@ class _LiveWriter:
     قيم النموذج، إلا دوال تحديث الشاشات (REAL) فتعمل على البرنامج نفسه فتُظهر الحركة على الجهاز كما هي، ودوال
     المسودّات والطباعة (NOOP) لا تعمل (مسودة الجهاز لا تُمسح، ولا تُفتح معاينة)"""
     REAL = ("refresh_", "recalculate", "update_", "mark_", "sb_refresh", "_close_undo", "rebuild_")
-    WRITE = frozenset({"update_set_move", "update_inbound_move", "update_journal_entry"})   # تعديلٌ لا تحديث شاشة
+    WRITE = frozenset({"update_set_move", "update_inbound_move", "update_journal_entry", "update_recovery_move",
+                       "update_machine_move"})                                               # تعديلٌ لا تحديث شاشة
     NOOP = frozenset({"discard_draft", "schedule_draft_save", "save_draft", "flush_all_drafts", "write_drafts",
                       "remember_discount_pct", "show_assembler_source", "set_current_suspended",
                       "fill_next_sale_invoice_number", "delete_suspended_sale", "navigate_to_screen",
@@ -11495,7 +11496,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         "open_add_account_dialog", "delete_selected_account", "edit_selected_account_statement_row",
         "delete_selected_sale_invoice", "edit_selected_sale_invoice", "open_sale_invoice_editor",
         "open_add_discount_pct_dialog", "open_sale_invoice_start_dialog", "delete_selected_suspended_sale",
-        "edit_selected_inout_row", "delete_selected_inout_row", "open_edit_invoice_ui",
+        "edit_selected_inout_row", "delete_selected_inout_row", "edit_selected_journal_row", "open_edit_invoice_ui",
         "undo_last_action", "reset_system_data_action")
 
     def _install_view_only_guards(self):
@@ -11610,7 +11611,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         "delete_selected_polish_buff_row", "edit_selected_polish_buff_row",
         "rename_op_ledger_set_number", "reassign_op_ledger_row", "op_ledger_edit_selected", "op_ledger_delete_selected",
         "bulk_settle_current_category", "delete_selected_sale_invoice", "edit_selected_sale_invoice",
-        "edit_selected_inout_row", "delete_selected_inout_row", "sb_post")
+        "edit_selected_inout_row", "delete_selected_inout_row", "edit_selected_journal_row", "sb_post")
     # ومنها ما يضيف حركات جديدة: في فترة سابقة يُسأل مرة واحدة لكل زيارة لها قبل أول ترحيل
     PERIOD_ADD_ACTIONS = (
         "submit_generic_stage_op", "submit_casting_op", "submit_casting_loss_op", "submit_casting_recovery_op",
@@ -17781,6 +17782,13 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                    and self.norm_row_no(inv.get("row_number")) == new_n
                    for inv in self.period_invoices(period))
 
+    def moved_row_number(self, name, row, period, own_ids):
+        """(2.17.2) رقم الصف المنقول إلى عاملٍ آخر: رقمه نفسه إن كان خالياً عنده، وإلا صفٌّ جديد له كما عند الترحيل
+        (أكبر صفوفه + ١) — لا يندمج بصفٍّ قائم"""
+        if not self.worker_row_number_taken(name, row, "", period, own_ids):
+            return row
+        return self.next_row_number(lambda i, n=name: i.get("الاسم") == n, month=period)
+
     def warn_row_number_taken(self, new_row, parent=None):
         messagebox.showwarning(
             "رقم الصف مستخدم",
@@ -17791,7 +17799,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
     def build_horizontal_edit_fields(self, parent, specs, per_row=8):
         """خانات نافذة تعديل أفقية مثل صف الإدخال: عنوان كل خانة فوقها، من اليمين لليسار في أعمدة
         متساوية، وتلتفّ لصف ثانٍ إن زادت عن per_row.
-        specs: [(العنوان، القيمة، نص؟، عرض بالأعمدة)] — يرجع الخانات بالترتيب نفسه."""
+        specs: [(العنوان، القيمة، نص؟، عرض بالأعمدة، الاختيارات)] — يرجع الخانات بالترتيب نفسه. الاختيارات (2.17.2):
+        قائمةٌ يُختار منها (نوع الصرف…)، أو دالةٌ تعطي الأسماء فتُكتب باقتراحاتها (الاسم، من حساب…)."""
         card = ctk.CTkFrame(parent, corner_radius=12, fg_color=(UI["surface"], "#171C23"),
                             border_width=1, border_color=(UI["line"], "#2A313B"))
         card.pack(fill="x", padx=18, pady=6)
@@ -17810,16 +17819,35 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                          wraplength=80 * span, justify="center",
                          text_color=(UI["ink"], "#E5E7EB")).grid(row=2 * row, column=col, columnspan=span,
                                                                   padx=5, pady=(10, 3), sticky="s")
-            ent = ctk.CTkEntry(card, justify="right" if is_text else "center", font=(UI_FONT, 15),
-                               width=88, height=38)
-            if value not in (None, ""):
-                ent.insert(0, str(value))
+            choices = spec[4] if len(spec) > 4 else None
+            if choices:
+                ent = self.edit_choice_box(card, choices, value)
+            else:
+                small = span == 1 and label.startswith("التاريخ")        # عشرة أحرف في عمودٍ واحد: لا يُقصّ آخرها
+                ent = ctk.CTkEntry(card, justify="right" if is_text else "center", font=(UI_FONT, 13 if small else 15),
+                                   width=88, height=38)
+                if value not in (None, ""):
+                    ent.insert(0, str(value))
             ent.grid(row=2 * row + 1, column=col, columnspan=span, padx=5, pady=(0, 12), sticky="ew")
             entries.append(ent)
             used += span
         return entries
 
-    def finish_horizontal_edit_window(self, win, entries, on_save, focus=None, width=1100):
+    def edit_choice_box(self, parent, choices, value):
+        """(2.17.2) خانة اختيارٍ في نافذة تعديل: قائمةٌ ثابتة يُختار منها، أو دالةٌ تعطي الأسماء فتُكتب باقتراحاتها"""
+        free = callable(choices)
+        box = ctk.CTkComboBox(parent, values=list(choices() if free else choices), justify="right", font=(UI_FONT, 14),
+                              width=88, height=38)
+        box.set("" if value is None else str(value))
+        if free:
+            self.bind_name_autocomplete(box, choices)
+        else:
+            box.configure(state="readonly")                    # يُختار ولا يُكتب — والنقر على الخانة كلها يفتحه
+            for seq in ("<Button-1>", "<Down>", "<space>"):
+                box._entry.bind(seq, lambda _e, b=box: (b._open_dropdown_menu(), "break")[1])
+        return box
+
+    def finish_horizontal_edit_window(self, win, entries, on_save, focus=None, width=1100, on_delete=None):
         """أزرار الحفظ والإلغاء، وEnter للخانة التالية ثم الحفظ في آخر خانة، والأسهم يمين/يسار بين
         الخانات، وEsc للإلغاء — ثم النافذة بعرض يتسع للخانات في منتصف النظام"""
         btns = ctk.CTkFrame(win, fg_color="transparent")
@@ -17830,6 +17858,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         ctk.CTkButton(btns, text="إلغاء", font=(UI_FONT, 14, "bold"), height=40, width=110,
                       fg_color=UI["neutral"], hover_color=UI["neutral_hover"],
                       command=win.destroy).pack(side="right", padx=8)
+        if on_delete is not None:
+            ctk.CTkButton(btns, text="🗑️ حذف الحركة", font=(UI_FONT, 14, "bold"), height=40, width=150,
+                          command=on_delete, **BUTTON_STYLES["danger"]).pack(side="left")
         HelpLabel(btns, text="Enter: الخانة التالية ثم الحفظ   ·   ← →: بين الخانات   ·   Esc: إلغاء",
                      font=(UI_FONT, 12), text_color=(UI["muted"], "#9AA3AF")).pack(side="left")
         self.bind_enter_navigation(entries, on_last=on_save)
@@ -17859,7 +17890,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         return btn_save
 
     def open_stage_op_edit_dialog(self, ids, madin_type, qabd_type, title, with_trees=False, status_text="",
-                                  recover_name=None, sarf_label=None, qabd_enabled=True):
+                                  recover_name=None, operations=None):
         """نافذة تعديل موحّدة لصف في شاشات العمليات — أفقية مثل صف الإدخال: رقم الصف، والصرف والقبض
         (ومسترجع الأشجار وعدد الأشجار)، ورقم التشغيل والتاريخ والبيان. Enter والأسهم بين الخانات، وEnter
         في آخر خانة يحفظ.
@@ -17867,6 +17898,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
           • ما تعرضه الخانة = ما في الجدول: مجموع حركات النوع في الصف، والحفظ يجعلها حركة واحدة
             بالقيمة المكتوبة (كانت تعرض أول حركة وحدها فيبقى في الصف ما لم يُعدَّل ويخالف ما كُتب).
           • لا يُنقل الصف إلى رقم صف مستخدم في القسم نفسه (كان الصفّان يندمجان).
+          • (2.17.2) خاناتها خانات الإدخال كلها: نوع الصرف ونوع القبض حيث يُختاران عند الترحيل، و«العملية»
+            (operations: {اسم العملية: اسم حركتها} — فاقد وليزر في بوليش 1).
           • الحفظ خطوة تراجع واحدة."""
         if not self.check_edit_permission():
             return
@@ -17893,11 +17926,15 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         base_inv = (sarf_invs or qabd_invs or [None])[0]
         common_note = (base_inv.get("البيان") or "") if base_inv else ""
         # نوع القبض (سبيكة/واير/لحام) ونوع الصرف (كسر/سبيكة/شجر) في أول بيان حركتهما يخصّها: لا يظهر في البيان
-        # المشترك ويبقى معها عند الحفظ
-        qabd_head = next((self.note_head(i) for i in qabd_invs if self.note_head(i) in self.RECEIPT_KINDS), "")
-        sarf_head = next((self.note_head(i) for i in sarf_invs if self.note_head(i) in self.ISSUE_HEADS), "")
+        # المشترك — له خانته حيث يُختار (2.17.2) ويبقى مع حركته عند الحفظ
         if self.note_head(base_inv) in self.RECEIPT_KINDS + self.ISSUE_HEADS:
             common_note = self.with_note_head("", common_note)
+        sarf_kinds, sarf_kind = self.move_kind_field(madin_type, ref_name, sarf_invs)
+        qabd_kinds, qabd_kind = self.move_kind_field(qabd_type, ref_name, qabd_invs)
+        operations = dict(operations or {})
+        cur_op = next((k for k, v in operations.items() if v == ref_name), "")
+        if ref_name == self.LASER_NAME:                      # أول بيان الليزر اسمه: يُكتب وحده ويبقى بيان المستخدم في خانته
+            common_note = self.laser_note_text(common_note)
         ref_set = (base_inv.get("set_number", "") or "") if base_inv else ""
         cur_trees = max([(i.get("trees_count", 0.0) or 0.0) for i in invs] or [0.0])
 
@@ -17921,29 +17958,33 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             HelpLabel(head, text="ℹ️ في الصف أكثر من حركة للنوع نفسه — الخانة مجموعها، وتبقى حركاته كلها (الفرق على أحدثها)",
                          font=(UI_FONT, 12, "bold"), text_color=(UI["primary"], "#9CC0F5")).pack(side="left")
 
-        specs = [("رقم الصف:", ref_row, False), (sarf_label or "الصرف (مدين):", shown(total(sarf_invs)), False)]
-        if qabd_enabled:        # صف الليزر في بوليش 1: صرفٌ وحده، بلا قبض
-            specs.append(("القبض (دائن):", shown(total(qabd_invs)), False))
+        fields = [("row", ("رقم الصف:", ref_row, False))]
+        if operations:
+            fields.append(("op", ("العملية:", cur_op, True, 1, tuple(operations))))
+        fields.append(("sarf", ("الصرف (مدين):", shown(total(sarf_invs)), False)))
+        if sarf_kinds:
+            fields.append(("sarf_kind", ("نوع الصرف:", sarf_kind, True, 1, sarf_kinds)))
+        fields.append(("qabd", ("القبض (دائن):", shown(total(qabd_invs)), False)))
+        if qabd_kinds:
+            fields.append(("qabd_kind", ("نوع القبض:", qabd_kind, True, 1, qabd_kinds)))
         if row_extra:
-            specs.append((f"{row_extra[1]}:", shown(total(rec_invs)), False))
+            fields.append(("rec", (f"{row_extra[1]}:", shown(total(rec_invs)), False)))
         if with_trees:
-            specs.append(("عدد الأشجار:", f"{cur_trees:g}" if cur_trees else "", False))
-        specs += [("رقم التشغيل:", ref_set, False), ("التاريخ:", str(ref_dt)[:10], False),
-                  ("البيان:", common_note, True, 2)]
+            fields.append(("trees", ("عدد الأشجار:", f"{cur_trees:g}" if cur_trees else "", False)))
+        fields += [("set", ("رقم التشغيل:", ref_set, False)), ("date", ("التاريخ:", str(ref_dt)[:10], False)),
+                   ("note", ("البيان:", common_note, True, 2))]
+        specs = [spec for _k, spec in fields]
         entries = self.build_horizontal_edit_fields(win, specs, per_row=10)
-        ent_row_no, ent_sarf = entries[0], entries[1]
-        pos = 2
-        ent_qabd = ent_rec = ent_trees = None
-        if qabd_enabled:
-            ent_qabd, pos = entries[pos], pos + 1
-        if row_extra:
-            ent_rec, pos = entries[pos], pos + 1
-        if with_trees:
-            ent_trees, pos = entries[pos], pos + 1
-        ent_set_no, ent_date, ent_note = entries[pos], entries[pos + 1], entries[pos + 2]
+        box = dict(zip([k for k, _s in fields], entries))
+        ent_row_no, ent_sarf, ent_qabd = box["row"], box["sarf"], box["qabd"]
+        ent_rec, ent_trees = box.get("rec"), box.get("trees")
+        ent_set_no, ent_date, ent_note = box["set"], box["date"], box["note"]
 
         def num(ent, default=0.0):
-            return round(float(ent.get().strip() or 0), 2) if ent is not None else default
+            v = self._read_weight(ent) if ent is not None else default
+            if v is None:
+                raise ValueError
+            return v
 
         def save_edit():
             try:
@@ -17966,13 +18007,16 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             new_note = ent_note.get().strip()
             new_row_no = ent_row_no.get().strip()
             new_set_no = ent_set_no.get().strip()
+            new_name = operations.get(box["op"].get(), ref_name) if operations else ref_name
+            if new_name == self.LASER_NAME and new_qabd > 0:
+                messagebox.showwarning("الليزر صرفٌ وحده", "الليزر بلا قبض — اجعل القبض صفراً أو اختر عملية «فاقد».", parent=win)
+                return
 
-            new_date = ent_date.get().strip()
-            if len(new_date) < 10 or new_date[4] != "-":
-                messagebox.showerror("خطأ", "الرجاء إدخال التاريخ بالصيغة YYYY-MM-DD.", parent=win)
+            new_date = self.read_entry_date(ent_date.get(), parent=win)
+            if not new_date:
                 return
             # لا يُنقل الصف إلى رقم صف مستخدم في القسم نفسه: كان الصفّان يندمجان فتختلط بياناتهما
-            if self.stage_row_number_taken(new_row_no, ref_row, ref_name, madin_type, qabd_type,
+            if self.stage_row_number_taken(new_row_no, ref_row if new_name == ref_name else "", new_name, madin_type, qabd_type,
                                            ref_period, [i["رقم الفاتورة"] for i in invs], recover_name):
                 self.warn_row_number_taken(new_row_no, parent=win)
                 ent_row_no.focus_set()
@@ -17983,23 +18027,31 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             new_dt = f"{new_date} {old_time}"
             # (1.97) التاريخ والبيان والأشجار تتغيّر حين يغيّرها المستخدم وحدها
             date_changed = new_date != str(ref_dt)[:10]
-            note_changed = new_note != common_note
+            note_changed = new_note != common_note or new_name != ref_name
             trees_changed = abs(new_trees - cur_trees) >= 0.005
+            if new_name == self.LASER_NAME:
+                new_note = f"{self.LASER_NAME} — {new_note}" if new_note else self.LASER_NAME
+            # (2.17.2) النوع يتغيّر حين يُختار غيره وحده: كل حركةٍ يبقى نوعها في أول بيانها ما لم يُغيَّر
+            sarf_new = box["sarf_kind"].get() if sarf_kinds else sarf_kind
+            qabd_new = box["qabd_kind"].get() if qabd_kinds else qabd_kind
 
             # الحفظ كله خطوة تراجع واحدة (Ctrl+Z يعيد الصف كما كان)
             self.push_undo(f"تعديل الصف ({ref_row or 'بدون ترقيم'}) — {ref_name}")
             any_blocked = False
 
-            def upsert(existing_list, value, op_type, name=ref_name, note=new_note, set_no=new_set_no, trees=None):
+            def upsert(existing_list, value, op_type, name=new_name, note=None, set_no=new_set_no, trees=None, kind=None):
                 """القيمة المكتوبة = النوع كله في الصف. حركاته كلها تبقى (والفرق على أحدثها) ما أمكن، وإلا حركة واحدة
-                بها وما زاد عليها يُحذف (إلى المحذوفات)"""
+                بها وما زاد عليها يُحذف (إلى المحذوفات). note: بيانٌ خاص (مسترجع الأشجار) لا يتغيّر بالبيان المشترك؛
+                kind: النوع المختار حين غُيّر"""
                 nonlocal any_blocked
                 keep = self.row_slot_plan(existing_list, value)
                 if keep is not None:
                     for k, (inv, weight) in enumerate(keep):
-                        inv.update({"الوزن": weight, "row_number": new_row_no, "set_number": set_no})
-                        if note_changed:
+                        inv.update({"الوزن": weight, "row_number": new_row_no, "set_number": set_no, "الاسم": name})
+                        if note is not None:
                             inv["البيان"] = note
+                        elif note_changed or kind is not None:
+                            inv["البيان"] = self.edited_move_note(inv, new_note if note_changed else None, kind)
                         if date_changed:
                             inv["التاريخ"] = new_dt
                         if trees is not None:
@@ -18016,10 +18068,13 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 trees = new_trees if trees is None else trees
                 if value > 0:
                     if existing:
-                        existing.update({"الوزن": value, "trees_count": trees, "النوع": op_type,
+                        existing.update({"الوزن": value, "trees_count": trees, "النوع": op_type, "الاسم": name,
                                          "row_number": new_row_no, "set_number": set_no})
-                        if note_changed or len(existing_list) > 1:
+                        if note is not None:
                             existing["البيان"] = note
+                        elif note_changed or kind is not None or len(existing_list) > 1:
+                            existing["البيان"] = self.edited_move_note(
+                                existing, new_note if note_changed or len(existing_list) > 1 else None, kind)
                         if date_changed or len(existing_list) > 1:
                             existing["التاريخ"] = new_dt
                         if not self.save_invoice_to_db(existing["رقم الفاتورة"], existing):
@@ -18027,7 +18082,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                     else:
                         self.invoice_counter += 1
                         inv_data = {"رقم الفاتورة": self.invoice_counter, "التاريخ": new_dt, "الاسم": name,
-                                    "النوع": op_type, "الوزن": value, "البيان": note, "settled_status": "ACTIVE",
+                                    "النوع": op_type, "الوزن": value, "settled_status": "ACTIVE",
+                                    "البيان": note if note is not None else self.edited_move_note({}, new_note, kind),
                                     "trees_count": trees, "قبل": 0.0, "بعد": 0.0,
                                     "set_number": set_no, "row_number": new_row_no, "period": ref_period}
                         self.invoices[self.invoice_counter] = inv_data
@@ -18037,15 +18093,18 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                     if not self.delete_invoice_from_db(existing["رقم الفاتورة"], period=ref_period):
                         any_blocked = True
 
-            upsert(sarf_invs, new_sarf, madin_type,
-                   note=self.with_note_head(sarf_head, new_note) if sarf_head else new_note)
-            upsert(qabd_invs, new_qabd, qabd_type,
-                   note=self.with_note_head(qabd_head, new_note) if qabd_head else new_note)
+            # حركةٌ جديدة في الصف تأخذ النوع المعروض؛ والقائمة يبقى نوعها ما لم يُختر غيره
+            upsert(sarf_invs, new_sarf, madin_type, kind=sarf_new if sarf_new != sarf_kind or not sarf_invs else None)
+            upsert(qabd_invs, new_qabd, qabd_type, kind=qabd_new if qabd_new != qabd_kind or not qabd_invs else None)
 
             if row_extra:
                 # مسترجع الأشجار: قبض من فاقد الصف نفسه (لا صلة له بحساب المسترجع)
                 extra_type = madin_type if row_extra[2] > 0 else qabd_type
-                rec_note = (rec_invs[0].get("البيان") if rec_invs else "") or row_extra[0]
+                # بيانه كما في الإدخال: اسمه ثم بيان الصف — وبيانٌ كُتب له وحده يبقى
+                own, follow = (rec_invs[0].get("البيان") or "") if rec_invs else "", {}
+                for key, text in (("old", common_note), ("new", new_note)):
+                    follow[key] = f"{row_extra[0]} — {text}" if text else row_extra[0]
+                rec_note = follow["new"] if own in ("", follow["old"]) else own
                 upsert(rec_invs, new_rec, extra_type, name=row_extra[0], note=rec_note, set_no="", trees=0.0)
 
             # أي حركة أخرى في نفس الصف (غير الصرف والقبض) تتبع الترقيم الجديد
@@ -18057,6 +18116,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                     continue
                 extra["row_number"] = new_row_no
                 extra["set_number"] = new_set_no
+                if new_name != ref_name and extra.get("الاسم") == ref_name:
+                    extra["الاسم"] = new_name
                 if date_changed:
                     extra["التاريخ"] = new_dt
                 if not self.save_invoice_to_db(extra["رقم الفاتورة"], extra):
@@ -20221,13 +20282,12 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                                       fg_color="#b8860b", hover_color="#daa520", width=165, height=32,
                                       command=self.edit_selected_opening_row)
         btn_edit_open.pack(side="left", padx=5)
+        ctk.CTkButton(table_top_open, text="🖨️ طباعة القيود", font=(UI_FONT, 14, "bold"), fg_color="#144d75",
+                      hover_color="#0d3350", width=140, height=32, command=self.print_opening_screen).pack(side="left", padx=5)
 
         self.opening_table_frame = ttk.Frame(frame)
         self.opening_table_frame.pack(fill="both", expand=True, padx=15, pady=(0, 8))
         self.opening_tree = None
-
-        btn_print_opening = ctk.CTkButton(frame, text="🖨️ طباعة القيود الافتتاحية", font=(UI_FONT, 14, "bold"), fg_color="#144d75", hover_color="#0d3350", height=40, command=self.print_opening_screen)
-        btn_print_opening.pack(pady=(0, 15))
 
         self.refresh_opening_table()
 
@@ -20402,128 +20462,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         inv = self.get_selected_opening_invoice("تعديل")
         if not inv:
             return
-        inv_id = inv["رقم الفاتورة"]
-        type_map = {"وارد ذهب (عيار 18)": "ذهب", "وارد فصوص وأحجار": "فصوص وأحجار", "وارد الماس": "الماس"}
-        inv_type_map = {v: k for k, v in type_map.items()}
-        cur_type = type_map.get(inv.get("النوع"), "ذهب")
-
-        win = ctk.CTkToplevel(self)
-        win.title("تعديل القيد الافتتاحي")
-        win.geometry("520x470")
-        win.transient(self)
-        win.grab_set()
-        win.focus_force()
-
-        ctk.CTkLabel(win, text=f"✏️ تعديل القيد الافتتاحي رقم ({inv_id})", font=(UI_FONT, 17, "bold"), text_color="#d4af37").pack(pady=12)
-
-        frm = ctk.CTkFrame(win)
-        frm.pack(fill="x", padx=20, pady=8)
-
-        ctk.CTkLabel(frm, text="التاريخ:", font=(UI_FONT, 14, "bold")).grid(row=0, column=1, padx=10, pady=8, sticky="e")
-        ent_date = ctk.CTkEntry(frm, justify="center", width=190)
-        ent_date.insert(0, inv.get("التاريخ", ""))
-        ent_date.grid(row=0, column=0, padx=10, pady=8)
-
-        ctk.CTkLabel(frm, text="الاسم:", font=(UI_FONT, 14, "bold")).grid(row=1, column=1, padx=10, pady=8, sticky="e")
-        cmb_name = ctk.CTkComboBox(frm, values=self.get_supplier_name_values_no_mustarja(), justify="right", width=190)
-        cmb_name.set(inv.get("الاسم", "المصنع"))
-        cmb_name.grid(row=1, column=0, padx=10, pady=8)
-
-        ctk.CTkLabel(frm, text="النوع:", font=(UI_FONT, 14, "bold")).grid(row=2, column=1, padx=10, pady=8, sticky="e")
-        opt_type = ctk.CTkOptionMenu(frm, values=["ذهب", "الماس", "فصوص وأحجار"], width=190)
-        opt_type.set(cur_type)
-        opt_type.grid(row=2, column=0, padx=10, pady=8)
-
-        ctk.CTkLabel(frm, text="الوزن:", font=(UI_FONT, 14, "bold")).grid(row=3, column=1, padx=10, pady=8, sticky="e")
-        ent_w = ctk.CTkEntry(frm, justify="center", width=190)
-        ent_w.insert(0, f"{inv.get('قبل', inv['الوزن']) or inv['الوزن']:g}")
-        ent_w.grid(row=3, column=0, padx=10, pady=8)
-
-        ctk.CTkLabel(frm, text="العيار (للذهب فقط):", font=(UI_FONT, 14, "bold")).grid(row=4, column=1, padx=10, pady=8, sticky="e")
-        ent_carat = ctk.CTkEntry(frm, justify="center", width=190)
-        ent_carat.insert(0, f"{inv.get('بعد', 0):g}" if inv.get("بعد", 0) else "")
-        ent_carat.grid(row=4, column=0, padx=10, pady=8)
-
-        lbl_preview = ctk.CTkLabel(win, text="", font=(UI_FONT, 14, "bold"), text_color="#1f77b4")
-        lbl_preview.pack(pady=(4, 0))
-
-        def preview(event=None):
-            try:
-                w = float(ent_w.get().strip() or 0)
-                if opt_type.get() == "ذهب":
-                    c = float(ent_carat.get().strip() or 0)
-                    lbl_preview.configure(text=f"الوزن المعادل عيار ١٨ = {round(w * c / 18.0, 2):.2f} جم")
-                else:
-                    lbl_preview.configure(text=f"الوزن المعتمد = {round(w, 2):.2f}")
-            except ValueError:
-                lbl_preview.configure(text="")
-
-        ent_w.bind("<KeyRelease>", preview)
-        ent_carat.bind("<KeyRelease>", preview)
-        preview()
-
-        def save_opening_edit():
-            new_date = ent_date.get().strip()
-            if len(new_date) < 10 or new_date[4] != '-':
-                messagebox.showerror("خطأ", "الرجاء إدخال التاريخ بالصيغة الصحيحة YYYY-MM-DD.", parent=win)
-                return
-            new_name = cmb_name.get().strip()
-            if not new_name:
-                messagebox.showerror("خطأ", "الرجاء إدخال الاسم.", parent=win)
-                return
-            new_type = opt_type.get()
-            try:
-                raw_w = round(float(ent_w.get().strip()), 2)
-                if raw_w <= 0:
-                    raise ValueError
-            except ValueError:
-                messagebox.showerror("خطأ", "الرجاء إدخال وزن صحيح أكبر من صفر.", parent=win)
-                return
-
-            if new_type == "ذهب":
-                try:
-                    carat = round(float(ent_carat.get().strip()), 2)
-                    if carat <= 0:
-                        raise ValueError
-                except ValueError:
-                    messagebox.showerror("خطأ", "الرجاء إدخال عيار صحيح للذهب.", parent=win)
-                    return
-                final_w = round((raw_w * carat) / 18.0, 2)
-            else:
-                carat = 0.0
-                final_w = raw_w
-
-            if new_name != "المصنع" and not self.check_name_exists(new_name):
-                self.categories["الموردين"].append(new_name)
-                self.save_name_to_db(new_name, "الموردين")
-
-            updated = dict(inv)
-            updated["التاريخ"] = new_date if len(new_date) > 10 else f"{new_date} {inv.get('التاريخ', '')[11:] or '00:00:00'}"
-            updated["الاسم"] = new_name
-            updated["النوع"] = inv_type_map[new_type]
-            updated["قبل"] = raw_w
-            updated["بعد"] = carat
-            updated["الوزن"] = final_w
-            updated["البيان"] = "قيد افتتاحي"
-            updated["trees_count"] = 1.0
-
-            if not self.save_invoice_to_db(inv_id, updated):
-                return  # تم المنع (رسالة ظهرت بالفعل)
-            self.invoices[inv_id] = updated
-
-            # إعادة حساب شاملة لكل النظام بعد التعديل (الخزينة، الأرصدة، الكشوف، التقارير)
-            self.update_period_selector()
-            self.recalculate_all()
-            self.refresh_opening_table()
-            win.destroy()
-            self.lbl_opening_status.configure(text="✅ تم تعديل القيد الافتتاحي وتحديث كل أرصدة النظام")
-            self.after(3000, lambda: self.lbl_opening_status.configure(text=""))
-            messagebox.showinfo("تم", "تم تعديل القيد الافتتاحي وإعادة حساب الخزينة وكل الأرصدة المرتبطة.")
-
-        btn_save_open = ctk.CTkButton(win, text="حفظ التعديلات 💾", font=(UI_FONT, 16, "bold"), fg_color="#2ecc71",
-                                      hover_color="#27ae60", height=42, command=save_opening_edit)
-        btn_save_open.pack(pady=16)
-        self.apply_edit_lock_to_button(btn_save_open, win)
+        self.open_edit_invoice_ui(inv["رقم الفاتورة"])        # نافذة الحركة بخانات الافتتاحي (2.17.2)
 
     # =========================================================================
     # --- مراحل التصنيع: الكاستنج / المصنعين / المركبين / التلميع ---
@@ -22261,57 +22200,58 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                                        recover_name=recover_name)
 
     def open_recovery_op_edit_dialog(self, inv_id, title, status_text=""):
-        """تعديل حركة واحدة من «صب وتحليل»: الوزن كما كُتب والعيار (فيُعاد حساب المعادل لعيار 18)
-        والتاريخ والبيان. القديم قبل 1.78 بلا عيار: وزنه وتاريخه وبيانه. والوزن صفر يحذفها"""
+        """تعديل حركة واحدة من «صب وتحليل» بخانات إدخالها كلها (2.17.2): العملية (أبيض/أصفر) وصرف/قبض، والوزن كما
+        كُتب والعيار (فيُعاد حساب المعادل لعيار 18)، والتاريخ والبيان. القديم قبل 1.78 بلا عيار: وزنه كما هو ما لم
+        يُكتب عياره. والوزن صفر يحذفها"""
         if not self.check_edit_permission():
             return
         inv = self.invoices.get(inv_id)
         if not inv:
             messagebox.showwarning("تنبيه", "الحركة المحددة لم تعد موجودة. حدّث الشاشة وحاول مجدداً.")
             return
-        is_receipt = inv.get("النوع") != "صرف كاستنج"
-        kind = "القبض (يُخصم من الفاقد الحالي)" if is_receipt else "الصرف (يزيد الفاقد الحالي)"
         try:
             raw0, carat0 = float(inv.get("قبل") or 0), float(inv.get("بعد") or 0)
         except (TypeError, ValueError):
             raw0 = carat0 = 0.0
         with_carat = raw0 > 0 and carat0 > 0
+        op0, dir0 = str(inv.get("الاسم") or ""), "صرف" if inv.get("النوع") == "صرف كاستنج" else "قبض"
+        ops = tuple(self.CAST_ANALYSIS_OPS) + (() if op0 in self.CAST_ANALYSIS_OPS else (op0,))
 
         win = ctk.CTkToplevel(self)
         win.title(title)
         win.resizable(True, False)
         win.transient(self)
         win.configure(fg_color=(UI["canvas"], "#10141A"))
-        ctk.CTkLabel(win, text=f"✏️ {title} — {kind}", font=(UI_FONT, 17, "bold"),
+        ctk.CTkLabel(win, text=f"✏️ {title}", font=(UI_FONT, 17, "bold"),
                      text_color=UI_TITLE).pack(anchor="e", padx=18, pady=(14, 4))
-        specs = [("الوزن:", f"{(raw0 if with_carat else inv.get('الوزن', 0)):g}", False)]
-        if with_carat:
-            specs.append(("العيار:", f"{carat0:g}", False))
-        specs += [("التاريخ:", str(inv.get("التاريخ", ""))[:10], False), ("البيان:", inv.get("البيان") or "", True, 3)]
-        entries = self.build_horizontal_edit_fields(win, specs, per_row=6 if with_carat else 5)
-        ent_w, ent_carat = entries[0], (entries[1] if with_carat else None)
-        ent_date, ent_note = entries[-2], entries[-1]
+        # (2.17.2) خانات الإدخال كلها: العملية (أبيض/أصفر) وصرف/قبض والوزن والعيار والتاريخ والبيان
+        specs = [("العملية:", op0, True, 2, ops), ("صرف / قبض:", dir0, True, 1, ("صرف", "قبض")),
+                 ("الوزن:", f"{(raw0 if with_carat else inv.get('الوزن', 0)):g}", False),
+                 ("العيار:", f"{carat0:g}" if with_carat else "", False),
+                 ("التاريخ:", str(inv.get("التاريخ", ""))[:10], False), ("البيان:", inv.get("البيان") or "", True, 3)]
+        entries = self.build_horizontal_edit_fields(win, specs, per_row=9)
+        ent_op, ent_dir, ent_w, ent_carat, ent_date, ent_note = entries
 
         def save_edit():
-            try:
-                new_raw = round(float(ent_w.get().strip() or 0), 2)
-            except ValueError:
+            new_raw = self._read_weight(ent_w)
+            if new_raw is None:
                 messagebox.showerror("خطأ", "الرجاء إدخال وزن صحيح.", parent=win)
                 return
             if new_raw < 0:
                 messagebox.showerror("خطأ", "لا يمكن إدخال قيمة بالسالب.", parent=win)
                 return
+            carat_text = ent_carat.get().strip().translate(self._SET_DIGITS)
+            by_carat = with_carat or bool(carat_text)            # القديم بلا عيار يبقى بوزنه ما لم يُكتب عياره
             new_carat, new_w = 0.0, new_raw
-            if with_carat and new_raw > 0:
-                new_w = self.carat_equivalent(new_raw, ent_carat.get().strip())
+            if by_carat and new_raw > 0:
+                new_w = self.carat_equivalent(new_raw, carat_text)
                 if not new_w:
                     messagebox.showerror("خطأ", "حدّد العيار: بالقيراط (مثل 18 أو 21 أو 24) أو بالألف (مثل 750).",
                                          parent=win)
                     return
-                new_carat = round(float(ent_carat.get().strip()), 2)
-            new_date = ent_date.get().strip()
-            if len(new_date) < 10 or new_date[4] != "-":
-                messagebox.showerror("خطأ", "الرجاء إدخال التاريخ بالصيغة YYYY-MM-DD.", parent=win)
+                new_carat = round(float(carat_text), 2)
+            new_date = self.read_entry_date(ent_date.get(), parent=win)
+            if not new_date:
                 return
             self.push_undo(title)
             if new_raw <= 0:
@@ -22322,8 +22262,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             else:
                 old_time = str(inv.get("التاريخ", ""))[11:] or datetime.datetime.now().strftime("%H:%M:%S")
                 inv["الوزن"] = new_w
-                if with_carat:
+                if by_carat:
                     inv["قبل"], inv["بعد"] = new_raw, new_carat
+                inv["الاسم"] = ent_op.get() or op0
+                inv["النوع"] = "صرف كاستنج" if ent_dir.get() == "صرف" else "قبض كاستنج"
                 inv["التاريخ"] = f"{new_date} {old_time}"
                 inv["البيان"] = ent_note.get().strip()
                 if not self.save_invoice_to_db(inv_id, inv):
@@ -22334,8 +22276,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 self.lbl_op_status.configure(text=status_text)
                 self.after(2500, lambda: self.lbl_op_status.configure(text=""))
 
-        self.finish_horizontal_edit_window(win, list(entries), save_edit, focus=ent_w,
-                                           width=880 if with_carat else 760)
+        self.finish_horizontal_edit_window(win, list(entries), save_edit, focus=ent_w, width=1000)
 
     # ---------------------------------------------------------------
     # ------------------------- شاشة التلميع -------------------------
@@ -22680,13 +22621,16 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if any(self.invoices.get(i, {}).get("الاسم") == self.SB_NAME for i in ids):
             # صف القالب: كل رقم يُعدَّل من القالب — كشف أرقامه يفتح أي رقم فيه
             return self.open_sb_stage_statement("p1")
-        # صف الليزر: صرفه وحده (لا قبض للّيزر)
-        laser = all(self.invoices.get(i, {}).get("الاسم") == self.LASER_NAME for i in ids)
         label = self.get_display_label("التلميع/البف")
-        self.open_stage_op_edit_dialog(ids, "صرف تلميع بف", "قبض تلميع بف",
-                                       f"تعديل الليزر — {label}" if laser else f"تعديل حركة {label}",
+        # «العملية» كما في الإدخال: فاقد أو ليزر (الليزر صرفٌ وحده)
+        self.open_stage_op_edit_dialog(ids, "صرف تلميع بف", "قبض تلميع بف", f"تعديل حركة {label}",
                                        status_text=f"✏️ تم تعديل حركة {label}",
-                                       sarf_label="الليزر (صرف):" if laser else None, qabd_enabled=not laser)
+                                       operations={"فاقد": "التلميع/البف", "ليزر": self.LASER_NAME})
+
+    def laser_note_text(self, note):
+        """بيان المستخدم في حركة ليزر البوليش بلا اسمها في أوله («ليزر البوليش — بيان»)"""
+        note = str(note or "").strip()
+        return note[len(self.LASER_NAME):].lstrip(" —").strip() if note.startswith(self.LASER_NAME) else note
 
     def update_op_names(self, cat):
         names = self.categories.get(cat, [])
@@ -22929,6 +22873,47 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if first in cls.NOTE_HEADS:
             note = note[len(first):].lstrip(" —").strip()
         return " — ".join(x for x in (head, note) if x)
+
+    # ── (2.17.2) نوع الحركة في نوافذ التعديل: الأنواع نفسها التي في خانته عند الإدخال ──
+    def move_kind_choices(self, op_type, name):
+        """أنواع الحركة كما تُختار عند ترحيلها (الأول: بلا نوع)، أو () لحركةٍ لا نوع لها"""
+        cats = self.categories
+        mfg = name in cats.get("المصنعين", ())
+        if mfg or name in cats.get("المركبين", ()):
+            if op_type == "قبض ذهب":
+                return self.LIVE_QABD_TYPES
+            if mfg and op_type == "صرف ذهب":
+                return self.MFG_SARF_KINDS
+            if mfg and op_type == "المفنش ٨ بالالف":
+                return ("شغل 8", self.CHAINS_HEAD)
+            return ()
+        if op_type == "صرف كاستنج":
+            return () if name in self.CAST_ANALYSIS_OPS else ("عام",) + self.CAST_SARF_KINDS
+        if name in cats.get("أقسام_خياس_إضافية", ()):
+            madin_type, qabd_type, _m = self.get_stage_config(name)
+            if op_type == madin_type:
+                return ("عام",) + self.STAGE_SARF_KINDS
+            if op_type == qabd_type:
+                return ("عام",) + self.RECEIPT_KINDS
+        return ()
+
+    def move_kind_field(self, op_type, name, invs=()):
+        """(الأنواع، النوع الحالي) لخانة النوع في نافذة التعديل — أو ((), "") لما لا نوع له"""
+        choices = self.move_kind_choices(op_type, name)
+        if not choices:
+            return (), ""
+        head = next((self.note_head(i) for i in invs if self.note_head(i) in self.NOTE_HEADS), "")
+        if head and head not in choices:
+            choices += (head,)                       # نوعٌ قديم ليس من أنواعها الآن: يظهر كما هو ولا يضيع
+        return choices, head or choices[0]
+
+    def edited_move_note(self, inv, note=None, kind=None):
+        """بيان الحركة بعد التعديل: note=None يبقى بيانها، وkind=None يبقى نوعها في أوله — والنوع «عام» بلا نوع"""
+        cur = str(inv.get("البيان") or "").strip()
+        own = self.note_head(inv) if self.note_head(inv) in self.NOTE_HEADS else ""
+        head = own if kind is None else (kind if kind in self.NOTE_HEADS else "")
+        text = self.with_note_head("", cur) if note is None else str(note).strip()
+        return self.with_note_head(head, text) if head else text
 
     def movement_slot(self, inv):
         """خانة الحركة في صف العامل: نوعها — والسلاسل خانة مستقلة («قبض سلاسل») وإن كانت حركتها مفنش ٨، وصرف
@@ -23834,13 +23819,15 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                      ("السلك الراجع", "سلك راجع"), ("العيار بعد الفحص", "العيار بعد الفحص")],
     }
 
-    def open_row_full_edit_dialog(self, worker_name, cat, row_key):
+    def open_row_full_edit_dialog(self, worker_name, cat, row_key, month=None, ids=None):
         """تعديل كل خانات صف واحد في كشف المصنعين/المركبين — نافذة أفقية مثل صف الإدخال.
 
         كل عملية في الصف لها حركة مستقلة في الدفاتر. الخانة تعرض مجموع حركات العملية في الصف
         (كما في الجدول)، والحفظ: يُحدّث الموجود (حركة واحدة بالقيمة المكتوبة)، ويُنشئ ما أُدخل جديداً،
         ويحذف ما صُفِّر — فيبقى الصف مطابقاً لما يظهر في الجدول تماماً. ولا يُنقل الصف إلى رقم صف
         مستخدم للعامل نفسه (كان الصفّان يندمجان). الحفظ خطوة تراجع واحدة.
+        (2.17.2) وفيها خانات الإدخال كلها: الاسم (الصف كله ينتقل إلى عاملٍ آخر من القسم) ونوع القبض.
+        month: فترة الصف إن لم تكن المعروضة؛ ids: حركاتٌ بعينها (صفٌّ قديم بلا رقم).
         """
         if not self.check_edit_permission():
             return
@@ -23850,11 +23837,12 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             return
 
         row_key = (row_key or "").strip()
-        month = self.current_display_month
+        month = month or self.current_display_month
         row_invs = [inv for inv in self.invoices.values()
                     if inv.get("الاسم") == worker_name
                     and inv.get("settled_status") == "ACTIVE"
                     and (inv.get("row_number", "") or "").strip() == row_key
+                    and (ids is None or inv.get("رقم الفاتورة") in ids)
                     and self.inv_in_period(inv, month)]
 
         if not row_invs:
@@ -23894,33 +23882,37 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             HelpLabel(head, text="ℹ️ في الصف أكثر من حركة للعملية نفسها — الخانة مجموعها، وتبقى حركاتها كلها (الفرق على أحدثها)",
                          font=(UI_FONT, 12, "bold"), text_color=(UI["primary"], "#9CC0F5")).pack(side="left")
 
-        specs = ([("رقم الصف", row_key, False), ("رقم التشغيل", cur_set, False)]
-                 + [(label, shown(op_type), False) for op_type, label in fields]
-                 + [("التاريخ", str(ref_dt)[:10], False, 2), ("البيان", cur_note, True, 2)])
-        all_entries = self.build_horizontal_edit_fields(win, specs, per_row=99)
-        ent_row_no, ent_set_no = all_entries[0], all_entries[1]
-        entries = {op_type: all_entries[2 + i] for i, (op_type, _l) in enumerate(fields)}
-        ent_date, ent_note = all_entries[-2], all_entries[-1]
+        qabd_kinds, qabd_kind = self.move_kind_field("قبض ذهب", worker_name, by_type.get("قبض ذهب") or ())
+        layout = [("name", ("الاسم", worker_name, True, 2, tuple(self.categories.get(cat, ())) or (worker_name,))),
+                  ("row", ("رقم الصف", row_key, False)), ("set", ("رقم التشغيل", cur_set, False))]
+        for op_type, label in fields:
+            layout.append((op_type, (label, shown(op_type), False)))
+            if op_type == "قبض ذهب" and qabd_kinds:
+                layout.append(("kind", ("نوع القبض", qabd_kind, True, 1, qabd_kinds)))
+        layout += [("date", ("التاريخ", str(ref_dt)[:10], False)), ("note", ("البيان", cur_note, True, 2))]
+        specs = [spec for _k, spec in layout]
+        all_entries = self.build_horizontal_edit_fields(win, specs, per_row=10)
+        entries = dict(zip([k for k, _s in layout], all_entries))
+        ent_name, ent_row_no, ent_set_no = entries["name"], entries["row"], entries["set"]
+        ent_date, ent_note = entries["date"], entries["note"]
 
         def save_row():
             new_row_no = ent_row_no.get().strip()
             new_set_no = ent_set_no.get().strip()
             new_note = ent_note.get().strip()
+            new_name = ent_name.get().strip() or worker_name
 
-            new_date = ent_date.get().strip()
-            if len(new_date) < 10 or new_date[4] != "-":
-                messagebox.showerror("خطأ", "الرجاء إدخال التاريخ بالصيغة YYYY-MM-DD.", parent=win)
+            new_date = self.read_entry_date(ent_date.get(), parent=win)
+            if not new_date:
                 return
 
             values = {}
             for op_type, label in fields:
-                raw = entries[op_type].get().strip()
-                if raw == "":
+                if entries[op_type].get().strip() == "":
                     values[op_type] = 0.0
                     continue
-                try:
-                    v = round(float(raw), 2)
-                except ValueError:
+                v = self._read_weight(entries[op_type])
+                if v is None:
                     messagebox.showerror("خطأ", f"القيمة في خانة ({label}) ليست رقماً صحيحاً.", parent=win)
                     return
                 if v < 0:
@@ -23928,8 +23920,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                     return
                 values[op_type] = v
 
+            if new_name != worker_name and new_row_no == row_key:        # رقم الصف لم يُكتب: كما عند الترحيل إلى العامل الجديد
+                new_row_no = self.moved_row_number(new_name, row_key, month, [i["رقم الفاتورة"] for i in row_invs])
             # لا يُنقل الصف إلى رقم صف مستخدم للعامل نفسه: كان الصفّان يندمجان فتختلط بياناتهما
-            if self.worker_row_number_taken(worker_name, new_row_no, row_key, month,
+            if self.worker_row_number_taken(new_name, new_row_no, row_key if new_name == worker_name else "", month,
                                             [i["رقم الفاتورة"] for i in row_invs]):
                 self.warn_row_number_taken(new_row_no, parent=win)
                 ent_row_no.focus_set()
@@ -23950,6 +23944,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             # وبياناتها على أول حركة
             date_changed = new_date != str(ref_dt)[:10]
             note_changed = new_note != cur_note
+            # (2.17.2) نوع القبض يتغيّر حين يُختار غيره وحده، والقبض الجديد يأخذ المختار
+            new_kind = entries["kind"].get() if "kind" in entries else qabd_kind
 
             # الحفظ كله خطوة تراجع واحدة (Ctrl+Z يعيد الصف كما كان)
             self.push_undo(f"تعديل الصف ({row_key or 'بدون ترقيم'}) — {worker_name}")
@@ -23963,12 +23959,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 if keep is not None:
                     # حركات العملية كلها تبقى (والفرق على أحدثها) — لا يُحذف سطر
                     for inv, weight in keep:
-                        inv["الوزن"] = weight
+                        inv["الوزن"], inv["الاسم"] = weight, new_name
                         inv["row_number"], inv["set_number"] = new_row_no, new_set_no
-                        if note_changed:
-                            inv_head = (self.SLOT_HEADS.get(slot) or (self.note_head(inv) if self.note_head(inv)
-                                                                      in self.NOTE_HEADS else ""))
-                            inv["البيان"] = self.with_note_head(inv_head, new_note)
+                        kind = new_kind if slot == "قبض ذهب" and new_kind != qabd_kind else self.SLOT_HEADS.get(slot)
+                        if note_changed or (slot == "قبض ذهب" and kind is not None):
+                            inv["البيان"] = self.edited_move_note(inv, new_note if note_changed else None, kind)
                         if date_changed:
                             inv["التاريخ"] = new_dt
                         if not self.save_invoice_to_db(inv["رقم الفاتورة"], inv):
@@ -23985,13 +23980,18 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 head = (self.SLOT_HEADS.get(slot)
                         or (self.note_head(existing) if existing and self.note_head(existing) in self.NOTE_HEADS
                             else ""))
+                kind_changed = slot == "قبض ذهب" and (new_kind != qabd_kind or not existing)
+                if kind_changed:
+                    head = new_kind if new_kind in self.NOTE_HEADS else ""
                 move_note = self.with_note_head(head, new_note)
 
                 if value > 0 or (keep_zero and existing and entries[slot].get().strip() != ""):
                     if existing:
-                        existing["الوزن"] = value
+                        existing["الوزن"], existing["الاسم"] = value, new_name
                         if note_changed or len(existing_list) > 1:
                             existing["البيان"] = move_note
+                        elif kind_changed:
+                            existing["البيان"] = self.edited_move_note(existing, None, new_kind)
                         existing["row_number"] = new_row_no
                         existing["set_number"] = new_set_no
                         if date_changed or len(existing_list) > 1:
@@ -24002,7 +24002,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                         self.invoice_counter += 1
                         inv_data = {
                             "رقم الفاتورة": self.invoice_counter, "التاريخ": new_dt,
-                            "الاسم": worker_name, "النوع": op_type, "الوزن": value,
+                            "الاسم": new_name, "النوع": op_type, "الوزن": value,
                             "البيان": move_note, "settled_status": "ACTIVE", "trees_count": 0.0,
                             "قبل": 0.0, "بعد": 0.0, "set_number": new_set_no,
                             "row_number": new_row_no, "period": month,
@@ -24020,8 +24020,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             for inv in row_invs:
                 if inv.get("النوع") in handled or inv.get("رقم الفاتورة") not in self.invoices:
                     continue
-                inv["row_number"] = new_row_no
-                inv["set_number"] = new_set_no
+                inv["row_number"], inv["set_number"], inv["الاسم"] = new_row_no, new_set_no, new_name
                 if date_changed:
                     inv["التاريخ"] = new_dt
                 if not self.save_invoice_to_db(inv["رقم الفاتورة"], inv):
@@ -24039,7 +24038,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             win.destroy()
             self.toast("✅ تم تحديث كل خانات الصف — وللتراجع: ↩️ تراجع (Ctrl+Z)", "success")
 
-        self.finish_horizontal_edit_window(win, all_entries, save_row, focus=all_entries[2], width=1240)
+        self.finish_horizontal_edit_window(win, all_entries, save_row, focus=entries["صرف ذهب"], width=1180)
 
     # ══ (2.08) استبعاد صفٍّ في المصنعين/المركبين — يبقى ظاهراً مظلّلاً بسببه، وخارج كل حساب كأنه محذوف ══
     EXCLUDE_CATS = ("المصنعين", "المركبين")
@@ -24167,90 +24166,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if not invs_to_edit:
             return
 
-        edit_win = ctk.CTkToplevel(self)
-        edit_win.title(f"تعديل سجلات الحركة المجمعة - {ref_dt}")
-        edit_win.geometry("900x450")
-        edit_win.transient(self)
-        edit_win.grab_set()
-        edit_win.focus_force()
-
-        HelpLabel(edit_win, text="قم بتعديل الأرقام في أي عمود وسيتحدث النظام بالكامل", font=(UI_FONT, 18, "bold"), text_color="#d4af37").pack(pady=10)
-
-        fields_frame = ctk.CTkFrame(edit_win)
-        fields_frame.pack(fill="both", expand=True, padx=20, pady=10)
-
-        current_vals = {}
-        inv_ids = {}
-        common_note = ""
-        common_set = ""
-        for inv in invs_to_edit:
-            current_vals[inv["النوع"]] = inv["الوزن"]
-            inv_ids[inv["النوع"]] = inv["رقم الفاتورة"]
-            if inv["البيان"] and inv["البيان"] not in common_note:
-                common_note += (" | " if common_note else "") + inv["البيان"]
-            if inv.get("set_number") and not common_set:
-                common_set = inv["set_number"]
-
-        fields = [("قبل", "قبل "), ("بعد", "بعد "), ("خياس الاله/المكائن", "الخياس")]
-
-        entries = {}
-        for i, (f_key, f_name) in enumerate(fields):
-            row = i // 4 * 2
-            col = i % 4
-            lbl = ctk.CTkLabel(fields_frame, text=f_name, font=(UI_FONT, 16, "bold"))
-            lbl.grid(row=row, column=col, padx=15, pady=(10, 0))
-            ent = ctk.CTkEntry(fields_frame, justify="center", font=(UI_FONT, 16), width=120)
-
-            if worker_category == "الآلة/المكائن" and f_key in ["قبل", "بعد"]:
-                val_to_show = 0.0
-                for inv in invs_to_edit:
-                    val_to_show = inv.get(f_key, 0.0)
-                    if val_to_show > 0: break
-                ent.insert(0, str(val_to_show))
-            else:
-                ent.insert(0, str(current_vals.get(f_key, 0.0)))
-
-            ent.grid(row=row+1, column=col, padx=15, pady=(0, 15))
-            entries[f_key] = ent
-
-        bottom_frame = ctk.CTkFrame(edit_win, fg_color="transparent")
-        bottom_frame.pack(fill="x", padx=20, pady=5)
-
-        ctk.CTkLabel(bottom_frame, text="رقم التشغيل:", font=(UI_FONT, 16, "bold")).pack(side="right", padx=5)
-        ent_set = ctk.CTkEntry(bottom_frame, justify="center", font=(UI_FONT, 16), width=120)
-        ent_set.insert(0, common_set)
-        ent_set.pack(side="right", padx=10)
-
-        ctk.CTkLabel(bottom_frame, text="البيان:", font=(UI_FONT, 16, "bold")).pack(side="right", padx=5)
-        ent_note = ctk.CTkEntry(bottom_frame, justify="right", font=(UI_FONT, 16), width=350)
-        ent_note.insert(0, common_note)
-        ent_note.pack(side="right", padx=10)
-
-        def save_advanced_changes():
-            new_set = ent_set.get().strip()
-            new_note = ent_note.get().strip()
-
-            saved_ok = True
-            try:
-                w_b, w_a, w_k = (float(self.normalize_set_number(entries[k].get()).replace("٫", ".") or 0)
-                                 for k in ("قبل", "بعد", "خياس الاله/المكائن"))
-            except ValueError:
-                messagebox.showerror("قيمة غير مفهومة", "اكتب الأرقام مثل 12.5 — لم يُحفظ شيء.", parent=edit_win)
-                return
-            if "خياس الاله/المكائن" in inv_ids:
-                idx = inv_ids["خياس الاله/المكائن"]
-                self.invoices[idx].update({"قبل": w_b, "بعد": w_a, "الوزن": w_k, "البيان": new_note})
-                saved_ok = self.save_invoice_to_db(idx, self.invoices[idx])
-
-            if not saved_ok:
-                return  # تم المنع (رسالة "غير مسموح" ظهرت بالفعل)
-            self.recalculate_all()
-            edit_win.destroy()
-            messagebox.showinfo("تم", "تم تحديث الأرقام الجديدة لجميع الأعمدة بنجاح!")
-
-        btn_save = ctk.CTkButton(edit_win, text="حفظ التعديلات الشاملة 💾", font=(UI_FONT, 17, "bold"), fg_color="#2ecc71", hover_color="#27ae60", height=45, command=save_advanced_changes)
-        self.apply_edit_lock_to_button(btn_save, edit_win)
-        btn_save.pack(pady=15)
+        self.open_edit_invoice_ui(invs_to_edit[0]["رقم الفاتورة"])      # نافذة الحركة بخاناتها كلها (2.17.2)
 
     def open_row_operations_detail(self, worker_name, row_num):
         """يعرض تفصيل كل العمليات المسجلة تحت رقم صف معيّن، كل عملية بتاريخها الخاص (المصنعين/المركبين) —
@@ -27664,160 +27580,13 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                             if inv.get("الاسم") == worker_name and inv.get("التاريخ") == ref_dt
                             and inv.get("settled_status") == "ACTIVE" and self.inv_in_period(inv, win_period)]
             if not invs_to_edit: return
-            # الخانة الجديدة تنضمّ لصف الحركة نفسه وفترتها (كانت تُنشأ بلا رقم صف فتظهر صفاً
-            # منفصلاً «بدون ترقيم»، وبفترة الشاشة المعروضة لا فترة الحركة)
-            ref_row = next((i.get("row_number") for i in invs_to_edit if i.get("row_number")), "")
-            ref_period = self.inv_period(invs_to_edit[0])
-            
-            edit_win = ctk.CTkToplevel(self)
-            edit_win.title(f"تعديل سجلات الحركة المجمعة - {ref_dt}")
-            edit_win.geometry("900x450")
-            
-            # إصلاح الخلل: ضمان عدم اختفاء النافذة عبر التركيز الإجباري
-            edit_win.transient(win)
-            edit_win.grab_set()
-            edit_win.focus_force()
-            
-            HelpLabel(edit_win, text="قم بتعديل الأرقام في أي عمود وسيتحدث النظام بالكامل", font=(UI_FONT, 18, "bold"), text_color="#d4af37").pack(pady=10)
-            
-            fields_frame = ctk.CTkFrame(edit_win)
-            fields_frame.pack(fill="both", expand=True, padx=20, pady=10)
-            
-            current_vals = {}
-            inv_ids = {}
-            common_note = ""
-            common_set = ""
-            for inv in invs_to_edit:
-                current_vals[inv["النوع"]] = inv["الوزن"]
-                inv_ids[inv["النوع"]] = inv["رقم الفاتورة"]
-                if inv["البيان"] and inv["البيان"] not in common_note:
-                    common_note += (" | " if common_note else "") + inv["البيان"]
-                if inv.get("set_number") and not common_set:
-                    common_set = inv["set_number"]
-                    
-            if worker_category == "المركبين":
-                fields = [("صرف ذهب", "صرف"), ("قبض ذهب", "قبض"), ("الليز", "الليز"), ("السلك الراجع", "سلك راجع"), ("العيار بعد الفحص", "العيار بعد الفحص")]
-            elif worker_category == "المصنعين":
-                fields = [("صرف ذهب", "صرف"), ("قبض ذهب", "قبض"), ("الليز", "الليز"), ("البوليش", "بوليش"), ("المفنش ٨ بالالف", "مفنش 8"), ("المفنش ٤ بالالف", "مفنش 4"), ("السلك الراجع", "سلك راجع"), ("العيار بعد الفحص", "عيار بعد الفحص")]
-            else: # مكائن
-                fields = [("قبل", "قبل التشغيل"), ("بعد", "بعد التشغيل"), ("خياس الاله/المكائن", "الخياس")]
-                
-            entries = {}
-            for i, (f_key, f_name) in enumerate(fields):
-                row = i // 4 * 2
-                col = i % 4
-                lbl = ctk.CTkLabel(fields_frame, text=f_name, font=(UI_FONT, 16, "bold"))
-                lbl.grid(row=row, column=col, padx=15, pady=(10, 0))
-                ent = ctk.CTkEntry(fields_frame, justify="center", font=(UI_FONT, 16), width=120)
-                
-                if worker_category == "الآلة/المكائن" and f_key in ["قبل", "بعد"]:
-                    val_to_show = 0.0
-                    for inv in invs_to_edit:
-                        val_to_show = inv.get(f_key, 0.0)
-                        if val_to_show > 0: break
-                    ent.insert(0, str(val_to_show))
-                else:
-                    ent.insert(0, str(current_vals.get(f_key, 0.0)))
-                    
-                ent.grid(row=row+1, column=col, padx=15, pady=(0, 15))
-                entries[f_key] = ent
-                
-            bottom_frame = ctk.CTkFrame(edit_win, fg_color="transparent")
-            bottom_frame.pack(fill="x", padx=20, pady=5)
-            
-            ctk.CTkLabel(bottom_frame, text="رقم التشغيل:", font=(UI_FONT, 16, "bold")).pack(side="right", padx=5)
-            ent_set = ctk.CTkEntry(bottom_frame, justify="center", font=(UI_FONT, 16), width=120)
-            ent_set.insert(0, common_set)
-            ent_set.pack(side="right", padx=10)
-            
-            ctk.CTkLabel(bottom_frame, text="البيان:", font=(UI_FONT, 16, "bold")).pack(side="right", padx=5)
-            ent_note = ctk.CTkEntry(bottom_frame, justify="right", font=(UI_FONT, 16), width=350)
-            ent_note.insert(0, common_note)
-            ent_note.pack(side="right", padx=10)
-            
-            def save_advanced_changes():
-                new_set = ent_set.get().strip()
-                new_note = ent_note.get().strip()
-                any_blocked = False
-                
-                if worker_category == "الآلة/المكائن":
-                    try:
-                        w_b, w_a, w_k = (float(self.normalize_set_number(entries[k].get()).replace("٫", ".") or 0)
-                                         for k in ("قبل", "بعد", "خياس الاله/المكائن"))
-                    except ValueError:
-                        messagebox.showerror("قيمة غير مفهومة", "اكتب الأرقام مثل 12.5 — لم يُحفظ شيء.", parent=edit_win)
-                        return
-                    if "خياس الاله/المكائن" in inv_ids:
-                        idx = inv_ids["خياس الاله/المكائن"]
-                        self.invoices[idx].update({"قبل": w_b, "بعد": w_a, "الوزن": w_k, "البيان": new_note})
-                        if not self.save_invoice_to_db(idx, self.invoices[idx]):
-                            any_blocked = True
-                else:
-                    # (2.14.0) تُقرأ الخانات كلها أولاً: قيمةٌ غير مفهومة («12,5» أو حرف) تُوقف الحفظ برسالة — كانت تُحسب
-                    # صفراً فتُحذف الحركة بصمت؛ والصفر المقصود يُسأل عنه بالاسم والافتراضي «لا»
-                    vals, bad, gone = {}, [], []
-                    names_of = dict(fields)
-                    for f_key, ent in entries.items():
-                        raw = self.normalize_set_number(ent.get()).replace("٫", ".") or "0"
-                        try:
-                            val = round(float(raw), 2)
-                        except ValueError:
-                            bad.append(names_of.get(f_key, f_key))
-                            continue
-                        if val < 0:
-                            bad.append(names_of.get(f_key, f_key))
-                            continue
-                        vals[f_key] = val
-                        if val == 0 and f_key in inv_ids and f_key != "العيار بعد الفحص":
-                            gone.append(f"• {names_of.get(f_key, f_key)}: {current_vals.get(f_key, 0.0):g}")
-                    if bad:
-                        messagebox.showerror("قيمة غير مفهومة", f"صحّح: {'، '.join(bad)}\n\nاكتب الأرقام مثل 12.5 — "
-                                                                "لم يُحفظ ولم يُحذف شيء.", parent=edit_win)
-                        return
-                    if gone and not messagebox.askyesno(
-                            "تأكيد الحذف", "هذه الخانات صفر — ستُحذف حركاتها:\n" + "\n".join(gone)
-                            + "\n\n(تذهب إلى «🗑️ المحذوفات» وتُستعاد منها) هل تريد المتابعة؟",
-                            parent=edit_win, default=messagebox.NO):
-                        return
-                    self.push_undo(f"تعديل حركات ({worker_name}) — {ref_dt}")
-                    set_changed, note_changed = new_set != common_set, new_note != common_note
-                    for f_key, val in vals.items():
-                        if val > 0:
-                            if f_key in inv_ids:
-                                idx = inv_ids[f_key]
-                                self.invoices[idx]["الوزن"] = val
-                                if set_changed:
-                                    self.invoices[idx]["set_number"] = new_set
-                                if note_changed:
-                                    self.invoices[idx]["البيان"] = new_note
-                                if not self.save_invoice_to_db(idx, self.invoices[idx]):
-                                    any_blocked = True
-                            else:
-                                self.invoice_counter += 1
-                                inv_data = {
-                                    "رقم الفاتورة": self.invoice_counter, "التاريخ": ref_dt,
-                                    "الاسم": worker_name, "النوع": f_key, "الوزن": val,
-                                    "البيان": new_note, "settled_status": "ACTIVE",
-                                    "trees_count": 0.0, "قبل": 0.0, "بعد": 0.0, "set_number": new_set,
-                                    "row_number": ref_row, "period": ref_period
-                                }
-                                self.invoices[self.invoice_counter] = inv_data
-                                if not self.save_invoice_to_db(self.invoice_counter, inv_data):
-                                    any_blocked = True
-                        elif val == 0 and f_key in inv_ids and f_key != "العيار بعد الفحص":
-                            if not self.delete_invoice_from_db(inv_ids[f_key], period=win_period):
-                                any_blocked = True
-
-                if any_blocked:
-                    return  # تم منع تعديل/حذف حركة موجودة (رسالة "غير مسموح" ظهرت بالفعل)
-                self.recalculate_all()
-                edit_win.destroy()
-                win.destroy()
-                messagebox.showinfo("تم", "تم تحديث الأرقام الجديدة لجميع الأعمدة بنجاح!")
-                
-            btn_save = ctk.CTkButton(edit_win, text="حفظ التعديلات الشاملة 💾", font=(UI_FONT, 17, "bold"), fg_color="#2ecc71", hover_color="#27ae60", height=45, command=save_advanced_changes)
-            self.apply_edit_lock_to_button(btn_save, edit_win)
-            btn_save.pack(pady=15)
+            # (2.17.2) نافذة الصف نفسها التي في مراحل التصنيع بخاناتها كلها (كانت نافذةً أخرى تنقصها خاناتٌ)
+            win.destroy()
+            if worker_category == "الآلة/المكائن":
+                return self.open_edit_invoice_ui(invs_to_edit[0]["رقم الفاتورة"])
+            ref_row = next((str(i.get("row_number") or "").strip() for i in invs_to_edit if i.get("row_number")), "")
+            self.open_row_full_edit_dialog(worker_name, worker_category, ref_row, month=win_period,
+                                           ids=None if ref_row else [i["رقم الفاتورة"] for i in invs_to_edit])
 
         # شريط عرض الإجماليات أسفل النافذة باللغة العربية بناءً على طلبك وخط عريض وواضح
         totals_frame = ctk.CTkFrame(win, fg_color=(UI["surface_alt"], "#1D232B"), corner_radius=8, height=45)
@@ -28744,14 +28513,15 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.account_statement_tree = None
 
         balance_bar = ctk.CTkFrame(tab, corner_radius=10, fg_color=(UI["surface_alt"], "#1D232B"))
-        balance_bar.pack(fill="x", padx=20, pady=(0, 6))
+        # (2.17.2) الرصيد والأزرار يُحجز مكانهما أسفل الشاشة قبل الجدول: كان يدفعهما خارجها على الشاشات الصغيرة
+        balance_bar.pack(side="bottom", fill="x", padx=20, pady=(0, 6), before=self.account_statement_table_frame)
         self.lbl_account_statement_balance = ctk.CTkLabel(balance_bar, text="", font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"), text_color="#f1c40f")
         self.lbl_account_statement_balance.pack(pady=10)
 
         HelpLabel(tab, text="اضغط مرتين على أي سطر لمعاينة فاتورته (إن وُجدت)، أو حدّده واضغط تعديل", font=(UI_FONT, 11), text_color="#aaaaaa").pack(pady=(0, 4))
 
         btns_row = ctk.CTkFrame(tab, fg_color="transparent")
-        btns_row.pack(pady=(0, 12))
+        btns_row.pack(side="bottom", pady=(0, 12), before=balance_bar)
         btn_print = ctk.CTkButton(btns_row, text="🖨️ طباعة كشف الحساب", font=(UI_FONT, 14, "bold"), fg_color="#144d75", hover_color="#0d3350", height=42, command=self.print_account_statement)
         btn_print.pack(side="right", padx=5)
         btn_edit_row = ctk.CTkButton(btns_row, text="✏️ تعديل السطر المحدد", font=(UI_FONT, 14, "bold"), fg_color="#8b6d00", hover_color="#6b5400", height=42, command=self.edit_selected_account_statement_row)
@@ -29109,16 +28879,20 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         scored.sort(key=lambda x: (x[0], x[1]))
         return [n for _k, _l, n in scored[:limit]]
 
-    def _name_popup(self):
+    def _name_popup(self, owner=None):
         """قائمة الاقتراحات العائمة (واحدة للنظام كله، تُنقل تحت الخانة النشطة)"""
+        # (2.17.2) تُنشأ داخل نافذة خانتها: نافذةٌ محتجزة (نوافذ التعديل) لا يصل النقر إلى ما هو خارجها، وتُغلق معها
+        home = owner.winfo_toplevel() if owner is not None else self
         pop = getattr(self, "_ac_popup", None)
         if pop is not None:
             try:
                 if pop.winfo_exists():
-                    return pop
+                    if pop.master is home:
+                        return pop
+                    pop.destroy()
             except Exception:
                 pass
-        pop = tk.Toplevel(self)
+        pop = tk.Toplevel(home)
         pop.withdraw()
         pop.overrideredirect(True)
         try:
@@ -29133,6 +28907,12 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         lb.pack(fill="both", expand=True)
         pop._lb = lb
         pop._owner = None
+
+        def on_click(event):
+            idx = lb.nearest(event.y)
+            if 0 <= idx < lb.size() and getattr(pop, "_apply", None):
+                pop._apply(lb.get(idx))
+        lb.bind("<ButtonRelease-1>", on_click)
         self._ac_popup = pop
         return pop
 
@@ -29167,7 +28947,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 on_pick(value)
 
         def show(items):
-            pop = self._name_popup()
+            pop = self._name_popup(combobox)
             lb = pop._lb
             lb.delete(0, "end")
             for n in items:
@@ -29265,16 +29045,6 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         combobox.bind("<KP_Enter>", on_return)
         combobox.bind("<Escape>", on_escape)
         combobox.bind("<FocusOut>", on_focus_out)
-
-        pop = self._name_popup()
-        if not getattr(pop, "_click_bound", False):
-            def on_click(event=None):
-                lb = pop._lb
-                idx = lb.nearest(event.y) if event is not None else None
-                if idx is not None and 0 <= idx < lb.size() and getattr(pop, "_apply", None):
-                    pop._apply(lb.get(idx))
-            pop._lb.bind("<ButtonRelease-1>", on_click)
-            pop._click_bound = True
 
     INBOUND_DEFAULT_ACCOUNT = "الخزينة (وارد عادي)"
 
@@ -29388,23 +29158,53 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         btn_edit_in = ctk.CTkButton(table_top_in, text="تعديل الحركة المحددة ✏️", font=(UI_FONT, 14, "bold"), fg_color="#b8860b", hover_color="#daa520", width=170, height=32, command=self.edit_selected_inout_row)
         btn_edit_in.pack(side="left", padx=5)
 
+        # (2.17.2) المعاينة والطباعة هنا، والإجمالي أسفل الشاشة يُحجز قبل الجدول: كانت بعد الجدول فيدفعها خارج الشاشة
+        for text, color, hover, cmd in (("👁️ معاينة السطر", "#1f77b4", "#144d75", self.preview_selected_inout_row),
+                                        ("🖨️ طباعة الكشف", "#144d75", "#0d3350", self.print_inout_screen)):
+            ctk.CTkButton(table_top_in, text=text, font=(UI_FONT, 14, "bold"), fg_color=color, hover_color=hover, width=140,
+                          height=32, command=cmd).pack(side="left", padx=5)
+        balance_bar = ctk.CTkFrame(main_frame, corner_radius=10, fg_color=(UI["surface_alt"], "#1D232B"))
+        balance_bar.pack(side="bottom", fill="x", padx=15, pady=(4, 6))
+        self.lbl_in_summary = ctk.CTkLabel(balance_bar, text="إجمالي الوارد: 0.00 جم", font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"), text_color="#f1c40f")
+        self.lbl_in_summary.pack(pady=6)
         in_table_frame.pack(fill="both", expand=True, padx=15, pady=(2, 4))
         self.tree_in.bind("<Double-1>", lambda e: self.edit_inout_record(self.tree_in))
-
-        HelpLabel(main_frame, text="اضغط مرتين على أي سطر لتعديله، أو حدّده واضغط معاينة", font=(UI_FONT, 11), text_color="#aaaaaa").pack(pady=(0, 4))
-        btn_preview_in_row = ctk.CTkButton(main_frame, text="👁️ معاينة السطر المحدد", font=(UI_FONT, 13, "bold"), fg_color="#1f77b4", hover_color="#144d75", height=36, command=self.preview_selected_inout_row)
-        btn_preview_in_row.pack(pady=(0, 6))
-
-        balance_bar = ctk.CTkFrame(main_frame, corner_radius=10, fg_color=(UI["surface_alt"], "#1D232B"))
-        balance_bar.pack(fill="x", padx=15, pady=(4, 6))
-        self.lbl_in_summary = ctk.CTkLabel(balance_bar, text="إجمالي الوارد: 0.00 جم", font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"), text_color="#f1c40f")
-        self.lbl_in_summary.pack(pady=10)
-
-        btn_print_in = ctk.CTkButton(main_frame, text="🖨️ طباعة كشف الوارد", font=(UI_FONT, 14, "bold"), fg_color="#144d75", hover_color="#0d3350", height=40, command=self.print_inout_screen)
-        btn_print_in.pack(pady=(0, 10))
         # الحفظ التلقائي (1.93): حركة وارد كُتبت ولم تُرحَّل تعود بعد انقطاع أو إغلاق
         self.watch_draft_widgets("inbound", [getattr(self, a, None) for a, _u in self.FORM_DRAFT_FIELDS["inbound"]])
         self.restore_form_draft("inbound")
+
+    @staticmethod
+    def is_opening_move(inv):
+        """قيدٌ افتتاحي (وعلامته بيانه وعددٌ ١ — فلا يُغيَّر بيانه بالتعديل)"""
+        return inv.get("البيان") == "قيد افتتاحي" and float(inv.get("trees_count") or 0) == 1.0
+
+    INBOUND_KINDS = {"ذهب": "وارد ذهب (عيار 18)", "الماس": "وارد الماس", "فصوص وأحجار": "وارد فصوص وأحجار"}
+
+    def inbound_account_name(self, supplier, to_account, note):
+        """«الاسم» و«إلى حساب» والبيان ← (اسم الحركة، بيانها، أسماء المسترجعات).
+        «إلى حساب» مسترجع مرحلة: الحركة تُسجَّل باسم حساب مسترجع المرحلة، ومصدرها الفعلي (المصنع أو غيره) يُحفظ في
+        البيان. المسترجع لا يمسّ فاقد المرحلة الحالي ولا يُقفل شيئاً — الإقفال بزر الإقفال وحده"""
+        if to_account and to_account != self.INBOUND_DEFAULT_ACCOUNT:
+            source = supplier
+            supplier = to_account
+            if source and source != to_account:
+                note = f"{note} — من {source}" if note else f"من {source}"
+        # اسم صندوق خياس (أو اسم مسترجعه) في خانة الاسم يُعامل مسترجعاً لذلك الصندوق
+        mustarja_map = {}  # اسم حساب الصندوق -> اسم حساب مسترجعه
+        for _stage_cat in self.get_all_stage_categories() + ["المصنعين", "المركبين"]:
+            _box_acc = self.get_box_account_name(_stage_cat)
+            _mustarja_name = self.get_box_recovery_name(_stage_cat)
+            if _box_acc and _mustarja_name:
+                mustarja_map[_box_acc] = _mustarja_name
+        return mustarja_map.get(supplier, supplier), note, set(mustarja_map.values())
+
+    def inbound_account_split(self, name, note):
+        """عكسها (2.17.2): اسم حركة الوارد وبيانها ← (الاسم، إلى حساب، البيان) كما كُتبت عند التسجيل — لنافذة تعديلها"""
+        name, note = str(name or ""), str(note or "")
+        if name not in self.get_inbound_account_options()[1:]:
+            return name, self.INBOUND_DEFAULT_ACCOUNT, note
+        m = re.match(r"^(?:(.*) — )?من ([^—]+)$", note, re.S)
+        return (m.group(2).strip(), name, m.group(1) or "") if m else (name, name, note)
 
     def submit_inbound(self):
         try:
@@ -29430,35 +29230,17 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 carat = round(float(self.in_carat.get()), 2)
                 if carat <= 0: raise ValueError
                 final_w = round((raw_w * carat) / 18.0, 2)
-                op_type = "وارد ذهب (عيار 18)"
+                op_type = self.INBOUND_KINDS[in_type]
             else:
                 carat = 0.0
                 final_w = raw_w
-                op_type = {"فصوص وأحجار": "وارد فصوص وأحجار", "الماس": "وارد الماس"}[in_type]
+                op_type = self.INBOUND_KINDS[in_type]
 
             # البيان يبقى فارغاً تماماً إلا لو سجّل المستخدم بياناً فعلياً
             note = self.in_note.get().strip()
 
-            # «إلى حساب» مسترجع مرحلة: الحركة تُسجَّل باسم حساب مسترجع المرحلة، ومصدرها
-            # الفعلي (المصنع أو غيره) يُحفظ في البيان. المسترجع لا يمسّ فاقد المرحلة
-            # الحالي ولا يُقفل شيئاً — الإقفال بزر الإقفال وحده
             to_account = self.in_to_account.get() if hasattr(self, "in_to_account") else ""
-            if to_account and to_account != self.INBOUND_DEFAULT_ACCOUNT:
-                source = supplier
-                supplier = to_account
-                if source and source != to_account:
-                    note = f"{note} — من {source}" if note else f"من {source}"
-
-            # اسم صندوق خياس (أو اسم مسترجعه) في خانة الاسم يُعامل مسترجعاً لذلك الصندوق
-            mustarja_map = {}  # اسم حساب الصندوق -> اسم حساب مسترجعه
-            for _stage_cat in self.get_all_stage_categories() + ["المصنعين", "المركبين"]:
-                _box_acc = self.get_box_account_name(_stage_cat)
-                _mustarja_name = self.get_box_recovery_name(_stage_cat)
-                if _box_acc and _mustarja_name:
-                    mustarja_map[_box_acc] = _mustarja_name
-            if supplier in mustarja_map:
-                supplier = mustarja_map[supplier]
-            fixed_names = set(mustarja_map.values())
+            supplier, note, fixed_names = self.inbound_account_name(supplier, to_account, note)
 
             confirm_msg = "هل أنت متأكد من ترحيل حركة الوارد؟"
             if supplier in fixed_names:
@@ -35520,7 +35302,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         else:
             res, lines, _ids = self.live_run(
                 "update_set_move", inv_id, date=params.get("date"), weight=params.get("weight"),
-                row=params.get("row"), set_number=params.get("set"), note=params.get("note"), force=True)
+                row=params.get("row"), set_number=params.get("set"), note=params.get("note"), name=params.get("name"),
+                kind=params.get("kind"), force=True)
         ok, msg = res
         return {"ok": bool(ok), "lines": [("✔ " if ok else "✖ ") + f"الحركة ({inv_id}): {msg}"] + self.live_lines(lines)}
 
@@ -35813,31 +35596,31 @@ function(){O.innerHTML='<div class="note">📴</div>'});
             return self.live_form_html(params, dict(base, a="any_del", mid=inv_id), [], {}, submit=text, compact=True,
                                        confirm="تأكيد الحذف", danger=True)
 
+        def form(action, submit, rename=None):
+            """نموذج التعديل بخانات نافذته على الجهاز نفسها (move_edit_specs)"""
+            fields = []
+            for k, spec in self.move_edit_specs(inv, self.journal_partner(inv) if t in self.JOURNAL_TYPES else None):
+                label, value, is_text = spec[0], spec[1], spec[2]
+                choices = spec[4] if len(spec) > 4 else None
+                mode = ("date" if k == "date" else "list" if callable(choices) else "select" if choices
+                        else "text" if is_text or k in ("row", "set", "voucher") else "num")
+                if k == "name" and mode == "text" and self.set_move_editable(inv):
+                    continue                              # اسم القسم نفسه: لا يُختار
+                fields.append(((rename or {}).get(k, k), label, mode,
+                               list(choices() if callable(choices) else choices) if choices else None, str(value or "")))
+            return self.live_form_html(params, dict(base, a=action, mid=inv_id), fields, {}, submit=submit, compact=True)
+
+        eq = f'<div class="hint">المعادل لعيار 18 الآن: {float(inv.get("الوزن") or 0):.2f}</div>'
         if self.set_move_editable(inv):
-            fields = [("date", "التاريخ", "date", None, vals["date"]), ("weight", "الوزن", "num", None, vals["weight"]),
-                      ("row", "الصف", "text", None, vals["row"]), ("set", "رقم التشغيل", "text", None, vals["set"]),
-                      ("note", "البيان", "text", None, vals["note"])]
-            save = self.live_form_html(params, dict(base, a="move_save", mid=inv_id), fields, {},
-                                       submit="💾 حفظ التعديل", compact=True)
-            return head + save + delete() + "</div>"
-        if t == "وارد ذهب (عيار 18)":
-            fields = [("date", "التاريخ", "date", None, vals["date"]),
-                      ("raw", "الوزن كما وصل", "num", None, f"{float(inv.get('قبل') or 0):g}"),
-                      ("carat", "العيار", "num", None, f"{float(inv.get('بعد') or 0):g}"),
-                      ("voucher", "رقم الفاتورة", "text", None, vals["set"]), ("note", "البيان", "text", None, vals["note"])]
-            save = self.live_form_html(params, dict(base, a="inb_save", mid=inv_id), fields, {},
-                                       submit="💾 حفظ (يُعاد المعادل لعيار 18)", compact=True)
-            return head + f'<div class="hint">المعادل لعيار 18 الآن: {float(inv.get("الوزن") or 0):.2f}</div>' + save + \
-                delete() + "</div>"
+            return head + form("move_save", "💾 حفظ التعديل") + delete() + "</div>"
+        if t in self.INBOUND_TYPES:
+            return head + (eq if t == self.INBOUND_KINDS["ذهب"] else "") + form(
+                "inb_save", "💾 حفظ التعديل", {"weight": "raw"}) + delete() + "</div>"
         if t in self.JOURNAL_TYPES:
             legs = self.journal_legs(inv)
             names = " ← ".join(f"{x.get('الاسم', '')}" for x in sorted(legs, key=lambda x: x.get("النوع") != "قيد يومي مدين"))
-            fields = [("date", "التاريخ", "date", None, vals["date"]), ("amount", "القيمة", "num", None, vals["weight"]),
-                      ("note", "البيان", "text", None, vals["note"])]
-            save = self.live_form_html(params, dict(base, a="je_save", mid=inv_id), fields, {},
-                                       submit="💾 حفظ القيد (طرفاه)", compact=True)
-            return head + f'<div class="hint">القيد {esc(vals["set"])}: {esc(names)}</div>' + save + \
-                delete("🗑️ حذف القيد (طرفاه)") + "</div>"
+            return head + f'<div class="hint">القيد {esc(vals["set"])}: {esc(names)}</div>' + form(
+                "je_save", "💾 حفظ القيد (طرفاه)", {"weight": "amount"}) + delete("🗑️ حذف القيد (طرفاه)") + "</div>"
         if t in self.SALE_TYPES or t == "خياس طقوم":
             recs = self.get_sale_invoice_records(self.sale_key_of(inv))
             total = sum(float(r.get("الوزن") or 0) for r in recs if r.get("النوع") in self.SALE_TYPES)
@@ -35847,22 +35630,17 @@ function(){O.innerHTML='<div class="note">📴</div>'});
                     f'<a class="btn" href="{esc(edit)}">✏️ تعديل الفاتورة وسطورها</a>'
                     + delete("🗑️ حذف الفاتورة كاملة") + "</div>")
         if self.is_carat_recovery_move(inv):
-            fields = [("date", "التاريخ", "date", None, vals["date"]),
+            fields = [("op", "العملية", "select", list(self.CAST_ANALYSIS_OPS), str(inv.get("الاسم") or "")),
+                      ("dir", "صرف / قبض", "select", ["صرف", "قبض"], "صرف" if t == "صرف كاستنج" else "قبض"),
+                      ("date", "التاريخ", "date", None, vals["date"]),
                       ("raw", "الوزن كما كُتب", "num", None, f"{float(inv.get('قبل') or 0):g}"),
                       ("carat", "العيار", "num", None, f"{float(inv.get('بعد') or 0):g}"),
                       ("note", "البيان", "text", None, vals["note"])]
             save = self.live_form_html(params, dict(base, a="rec_save", mid=inv_id), fields, {},
                                        submit="💾 حفظ (يُعاد المعادل لعيار 18)", compact=True)
-            return head + f'<div class="hint">المعادل لعيار 18 الآن: {float(inv.get("الوزن") or 0):.2f}</div>' + save + \
-                delete() + "</div>"
+            return head + eq + save + delete() + "</div>"
         if t == "خياس الاله/المكائن":
-            fields = [("date", "التاريخ", "date", None, vals["date"]),
-                      ("before", "قبل", "num", None, f"{float(inv.get('قبل') or 0):g}"),
-                      ("after", "بعد", "num", None, f"{float(inv.get('بعد') or 0):g}"),
-                      ("khayas", "الخياس", "num", None, vals["weight"]), ("note", "البيان", "text", None, vals["note"])]
-            save = self.live_form_html(params, dict(base, a="mach_save", mid=inv_id), fields, {},
-                                       submit="💾 حفظ التعديل", compact=True)
-            return head + save + delete() + "</div>"
+            return head + form("mach_save", "💾 حفظ التعديل") + delete() + "</div>"
         return (head + '<div class="grid">' + "".join(
             f"<div><span>{esc(lbl)}</span><b>{esc(vals[k])}</b></div>" for k, lbl in self.SET_MOVE_FIELDS)
             + "</div>" + delete() + "</div>")
@@ -35902,57 +35680,56 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         old_time = str(inv.get("التاريخ", "") or "")[11:19] or "00:00:00"
         return text if len(text) > 10 else f"{text[:10]} {old_time}"
 
-    def update_inbound_move(self, inv_id, date=None, raw=None, carat=None, voucher=None, note=None):
-        """وارد الذهب بعياره: الوزن كما وصل والعيار ← المعادل لعيار 18 (معادلة الوارد نفسها) — بقواعد الحفظ"""
-        inv = self.invoices.get(inv_id)
-        if inv is None or inv.get("النوع") != "وارد ذهب (عيار 18)":
-            return False, "ليست حركة وارد ذهب"
-        new = dict(inv)
-        try:
-            if date is not None:
-                new["التاريخ"] = self._parse_move_date(date, inv)
-            raw_v = round(float(str(raw if raw is not None else inv.get("قبل") or 0).translate(self._SET_DIGITS)), 2)
-            carat_v = round(float(str(carat if carat is not None else inv.get("بعد") or 0).translate(self._SET_DIGITS)), 2)
-        except ValueError:
-            return False, "التاريخ YYYY-MM-DD، والوزن والعيار أرقام"
-        if raw_v <= 0 or carat_v <= 0:
-            return False, "الوزن والعيار أكبر من صفر"
-        new.update({"قبل": raw_v, "بعد": carat_v, "الوزن": round(raw_v * carat_v / 18.0, 2)})
-        if voucher is not None:
-            new["set_number"] = str(voucher).strip()
-        if note is not None:
-            new["البيان"] = str(note).strip()
-        self.push_undo(f"تعديل وارد ({inv_id})")
-        if not self.save_invoice_to_db(inv_id, new):
-            return False, "لم يُحفظ (الفترة مقفلة)"
+    def _apply_move_edit(self, inv, partner, typed, new_names=False):
+        """تعديل حركةٍ من الرابط بخانات نافذتها (move_from_edit ثم save_edited_move). يرجع (الحركة، نص الخطأ)"""
+        new, other, error = self.move_from_edit(inv, partner, typed)
+        if error:
+            return None, error
+        if not new_names:
+            known = set(self.get_journal_entry_account_options())
+            for old_leg, leg in ((inv, new), (partner, other)):
+                if leg is not None and leg["الاسم"] != old_leg["الاسم"] and leg["الاسم"] not in known:
+                    return None, f"({leg['الاسم']}) غير مسجّل في شجرة الحسابات — اختره من القائمة"
+        error = self.save_edited_move(inv, new, partner, other)
+        if error is None:
+            return None, "لم يُحفظ (الفترة مقفلة)"
+        if error:
+            return None, error
         self.update_period_selector()
         self.recalculate_all()
-        return True, f"✔ عُدِّل الوارد: {raw_v:g} عيار {carat_v:g} ← {new['الوزن']:.2f} لعيار 18"
+        return new, ""
 
-    def update_journal_entry(self, inv_id, date=None, amount=None, note=None):
-        """القيد اليومي بطرفيه معاً: التاريخ والقيمة والبيان — بقواعد الحفظ وخطوة تراجع واحدة"""
+    def update_inbound_move(self, inv_id, date=None, raw=None, carat=None, voucher=None, note=None, name=None,
+                            account=None, kind=None):
+        """الوارد بخاناته كلها: الوزن كما وصل والعيار ← المعادل لعيار 18 (معادلة الوارد نفسها)، ورقم الفاتورة، والاسم
+        و«إلى حساب» والنوع (2.17.2) — بقواعد الحفظ نفسها"""
+        inv = self.invoices.get(inv_id)
+        if inv is None or inv.get("النوع") not in self.INBOUND_TYPES:
+            return False, "ليست حركة وارد"
+        if name is None and account is None:             # صفحةٌ محفوظة على الجوال من قبل: الاسم والبيان كما هما في الحركة
+            name, account = inv.get("الاسم"), self.INBOUND_DEFAULT_ACCOUNT
+            note = inv.get("البيان") if note is None else note
+        new, error = self._apply_move_edit(inv, None, {"date": date, "weight": raw, "carat": carat, "voucher": voucher,
+                                                       "note": note, "name": name, "account": account, "kind": kind},
+                                           new_names=True)
+        if error:
+            return False, error
+        if new["النوع"] != self.INBOUND_KINDS["ذهب"]:
+            return True, f"✔ عُدِّل الوارد: {new['الوزن']:.2f}"
+        return True, f"✔ عُدِّل الوارد: {new['قبل']:g} عيار {new['بعد']:g} ← {new['الوزن']:.2f} لعيار 18"
+
+    def update_journal_entry(self, inv_id, date=None, amount=None, note=None, from_name=None, to_name=None):
+        """القيد اليومي بطرفيه معاً: التاريخ والحسابان (2.17.2) والقيمة والبيان — بقواعد الحفظ وخطوة تراجع واحدة"""
         inv = self.invoices.get(inv_id)
         if inv is None or inv.get("النوع") not in self.JOURNAL_TYPES:
             return False, "ليست حركة قيد"
-        try:
-            value = round(float(str(amount if amount is not None else inv.get("الوزن")).translate(self._SET_DIGITS)), 2)
-            when = self._parse_move_date(date, inv) if date is not None else inv.get("التاريخ")
-        except ValueError:
-            return False, "التاريخ YYYY-MM-DD، والقيمة رقم"
-        if value <= 0:
-            return False, "القيمة أكبر من صفر"
-        self.push_undo(f"تعديل القيد ({inv.get('set_number', '')})")
-        for leg in self.journal_legs(inv):
-            new = dict(leg, **{"الوزن": value, "التاريخ": when})
-            if note is not None:
-                new["البيان"] = str(note).strip()
-            if not self.save_invoice_to_db(leg["رقم الفاتورة"], new):
-                return False, "لم يُحفظ (الفترة مقفلة)"
-        self.update_period_selector()
-        self.recalculate_all()
-        return True, f"✔ عُدِّل القيد ({inv.get('set_number', '')}) بطرفيه: {value:.2f}"
+        new, error = self._apply_move_edit(inv, self.journal_partner(inv), {
+            "date": date, "weight": amount, "note": note, "from": from_name, "to": to_name})
+        if error:
+            return False, error
+        return True, f"✔ عُدِّل القيد ({inv.get('set_number', '')}) بطرفيه: {new['الوزن']:.2f}"
 
-    def update_recovery_move(self, inv_id, date=None, raw=None, carat=None, note=None):
+    def update_recovery_move(self, inv_id, date=None, raw=None, carat=None, note=None, direction=None, op=None):
         """(1.99) حركة «صب وتحليل» بعيارها: الوزن كما كُتب والعيار ← المعادل لعيار 18 (carat_equivalent) — بقواعد نافذتها
         على الجهاز (open_recovery_op_edit_dialog)، والحذف بزرّه"""
         inv = self.invoices.get(inv_id)
@@ -35974,6 +35751,10 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         new.update({"قبل": raw_v, "بعد": round(float(carat_t), 2), "الوزن": w})
         if note is not None:
             new["البيان"] = str(note).strip()
+        if direction in ("صرف", "قبض"):                    # (2.17.2) كما في الإدخال: صرف/قبض وأبيض/أصفر
+            new["النوع"] = "صرف كاستنج" if direction == "صرف" else "قبض كاستنج"
+        if op in self.CAST_ANALYSIS_OPS:
+            new["الاسم"] = op
         self.push_undo(f"تعديل {inv.get('الاسم', '')} ({inv_id})")
         if not self.save_invoice_to_db(inv_id, new):
             return False, "لم يُحفظ (الفترة مقفلة)"
@@ -35988,28 +35769,17 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         except (TypeError, ValueError):
             return False
 
-    def update_machine_move(self, inv_id, date=None, before=None, after=None, khayas=None, note=None):
-        """(1.99) «خياس الآلة/المكائن»: قبل وبعد والخياس والبيان (كنافذته على الجهاز) والتاريخ"""
+    def update_machine_move(self, inv_id, date=None, before=None, after=None, khayas=None, note=None, trees=None,
+                            name=None):
+        """(1.99) «خياس الآلة/المكائن» بخانات تسجيله: قبل وبعد (والخياس = قبل − بعد) وعدد الشجر للصب، أو الخياس وحده"""
         inv = self.invoices.get(inv_id)
         if inv is None or inv.get("النوع") != "خياس الاله/المكائن":
             return False, "ليست حركة خياس مكائن"
-        new = dict(inv)
-        try:
-            if date is not None:
-                new["التاريخ"] = self._parse_move_date(date, inv)
-            for key, val in (("قبل", before), ("بعد", after), ("الوزن", khayas)):
-                if val is not None and str(val).strip() != "":
-                    new[key] = round(float(str(val).strip().translate(self._SET_DIGITS)), 2)
-        except ValueError:
-            return False, "التاريخ YYYY-MM-DD، والقيم أرقام"
-        if note is not None:
-            new["البيان"] = str(note).strip()
-        self.push_undo(f"تعديل خياس المكائن ({inv_id})")
-        if not self.save_invoice_to_db(inv_id, new):
-            return False, "لم يُحفظ (الفترة مقفلة)"
-        self.update_period_selector()
-        self.recalculate_all()
-        return True, f"✔ عُدِّل خياس {inv.get('الاسم', '')}: {new['الوزن']:.2f}"
+        if name is not None and name != inv.get("الاسم") and name not in self.movement_name_mates(inv):
+            return False, "الاسم ليس من أسماء القسم"
+        new, error = self._apply_move_edit(inv, None, {"date": date, "before": before, "after": after, "khayas": khayas,
+                                                       "note": note, "trees": trees, "name": name}, new_names=True)
+        return (False, error) if error else (True, f"✔ عُدِّل خياس {new['الاسم']}: {new['الوزن']:.2f}")
 
     def _live_mid(self, params):
         try:
@@ -36029,13 +35799,15 @@ function(){O.innerHTML='<div class="note">📴</div>'});
     def live_do_recovery(self, params):
         (ok, msg), lines, _ids = self.live_run(
             "update_recovery_move", self._live_mid(params), date=params.get("date"), raw=params.get("raw"),
-            carat=params.get("carat"), note=params.get("note"), force=True)
+            carat=params.get("carat"), note=params.get("note"), direction=params.get("dir"), op=params.get("op"),
+            force=True)
         return {"ok": bool(ok), "lines": [msg] + self.live_lines(lines)}
 
     def live_do_machine(self, params):
         (ok, msg), lines, _ids = self.live_run(
             "update_machine_move", self._live_mid(params), date=params.get("date"), before=params.get("before"),
-            after=params.get("after"), khayas=params.get("khayas"), note=params.get("note"), force=True)
+            after=params.get("after"), khayas=params.get("khayas"), note=params.get("note"), trees=params.get("trees"),
+            name=params.get("name"), force=True)
         return {"ok": bool(ok), "lines": [msg] + self.live_lines(lines)}
 
     def live_sale_cols(self, kind):
@@ -36165,13 +35937,15 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         inv_id = self._live_mid(params)
         (ok, msg), lines, _ids = self.live_run(
             "update_inbound_move", inv_id, date=params.get("date"), raw=params.get("raw"), carat=params.get("carat"),
-            voucher=params.get("voucher"), note=params.get("note"), force=True)
+            voucher=params.get("voucher"), note=params.get("note"), name=params.get("name"), account=params.get("account"),
+            kind=params.get("kind"), force=True)
         return {"ok": bool(ok), "lines": [msg] + self.live_lines(lines)}
 
     def live_do_journal(self, params):
         inv_id = self._live_mid(params)
         (ok, msg), lines, _ids = self.live_run("update_journal_entry", inv_id, date=params.get("date"),
-                                               amount=params.get("amount"), note=params.get("note"), force=True)
+                                               amount=params.get("amount"), note=params.get("note"),
+                                               from_name=params.get("from"), to_name=params.get("to"), force=True)
         return {"ok": bool(ok), "lines": [msg] + self.live_lines(lines)}
 
     def live_fill(self, params):
@@ -42370,7 +42144,7 @@ margin-left:4px}
         t = inv.get("النوع")
         if t in self.SALE_TYPES or t == "خياس طقوم" or t in self.JOURNAL_TYPES or t == "خياس الاله/المكائن":
             return False
-        if t == "وارد ذهب (عيار 18)":
+        if t in self.INBOUND_TYPES:                  # (2.17.2) والماس والفصوص: رقم الفاتورة والنوع و«إلى حساب» في نافذته
             return False
         if inv.get("الاسم") in self.CAST_ANALYSIS_OPS and (inv.get("بعد") or 0) and (inv.get("قبل") or 0):
             return False
@@ -42455,46 +42229,31 @@ margin-left:4px}
         rows += self.set_sale_lines(key)
         return rows
 
-    def update_set_move(self, inv_id, date=None, weight=None, row=None, set_number=None, note=None):
-        """يعدّل خانات حركة في مكانها ويحفظها بقواعد الحفظ نفسها (قفل التعديل والفترة، والتراجع، وسجل التغييرات) ثم
-        يُعاد الحساب فيظهر التعديل في كل الشاشات. يرجع (تمّ؟، الرسالة)"""
+    def update_set_move(self, inv_id, date=None, weight=None, row=None, set_number=None, note=None, name=None, kind=None):
+        """يعدّل خانات حركة في مكانها ويحفظها بقواعد الحفظ نفسها (قفل التعديل والفترة، والتراجع، وسجل التغييرات)، ثم
+        يُعاد الحساب فيظهر التعديل في كل الشاشات — ومنها العامل (الصف كله) ونوع الصرف/القبض (2.17.2: kind=None يبقى
+        نوعها في أول بيانها كما كُتب). يرجع (تمّ؟، الرسالة)"""
         inv = self.invoices.get(inv_id)
         if inv is None:
             return False, "الحركة غير موجودة"
         if not self.set_move_editable(inv):
             return False, "هذه الحركة تُعدَّل من نافذتها"
-        new = dict(inv)
-        if date is not None:
-            text = str(date).strip().translate(self._DATE_DIGITS)
-            try:
-                datetime.datetime.strptime(text[:10], "%Y-%m-%d")
-            except ValueError:
-                return False, "التاريخ بالصيغة YYYY-MM-DD"
-            old_time = str(inv.get("التاريخ", "") or "")[11:19] or "00:00:00"
-            new["التاريخ"] = text if len(text) > 10 else f"{text[:10]} {old_time}"
-        if weight is not None:
-            try:
-                w = round(float(str(weight).strip().translate(self._SET_DIGITS).replace("٫", ".")), 2)
-            except ValueError:
-                return False, "الوزن رقم"
-            if w < 0 and inv.get("النوع") != "العيار بعد الفحص":
-                return False, "لا وزن بالسالب"
-            new["الوزن"] = w
-        if row is not None:
-            new["row_number"] = str(row).strip()
-        if set_number is not None:
-            new["set_number"] = self.normalize_set_number(set_number)
-        if note is not None:
-            new["البيان"] = str(note).strip()
-        if all(new.get(k) == inv.get(k) for k in ("التاريخ", "الوزن", "row_number", "set_number", "البيان")):
+        if name is not None and name != inv.get("الاسم") and name not in self.movement_name_mates(inv):
+            return False, "الاسم ليس من أسماء القسم"
+        new, _other, error = self.move_from_edit(inv, None, {"date": date, "weight": weight, "row": row, "set": set_number,
+                                                             "note": note, "name": name, "kind": kind})
+        if error:
+            return False, error
+        if kind is None:                                      # البيان كما كُتب بنوعه في أوله
+            new["البيان"] = str(inv.get("البيان") or "") if note is None else str(note).strip()
+        if all((new.get(k) or "") == (inv.get(k) or "") for k in ("التاريخ", "الوزن", "row_number", "set_number", "البيان",
+                                                                  "الاسم")):
             return True, "لا تغيير"
-        old_set = self.normalize_set_number(inv.get("set_number"))
-        self.push_undo(f"تعديل حركة ({inv_id})")           # خطوة تراجع واحدة (تُغلق وحدها بانتهاء الحدث)
-        ok = self.save_invoice_to_db(inv_id, new)
-        if not ok:
+        error = self.save_edited_move(inv, new)
+        if error is None:
             return False, "لم يُحفظ (التعديل مقفول أو الفترة مقفلة)"
-        if new.get("set_number") and new["set_number"] != old_set and inv.get("الاسم") in self.categories.get("المصنعين", []):
-            self.sb_ensure_born({new["set_number"]}, revive=True)
+        if error:
+            return False, error
         self.update_period_selector()
         self.recalculate_all()
         return True, "✔ عُدِّلت الحركة وأُعيد حساب الأرصدة"
@@ -42546,25 +42305,28 @@ margin-left:4px}
                      text_color=(UI["muted"], "#9AA4B2")).pack()
         grid = ctk.CTkFrame(win, fg_color="transparent")
         grid.pack(padx=16, pady=8)
-        vals = {"date": str(inv.get("التاريخ", "") or "")[:10], "weight": f"{float(inv.get('الوزن') or 0):g}",
-                "row": str(inv.get("row_number", "") or ""), "set": str(inv.get("set_number", "") or ""),
-                "note": str(inv.get("البيان", "") or "")}
+        # (2.17.2) خانات نافذة الحركة نفسها: ومنها العامل ونوع الصرف/القبض
+        specs = [(k, sp) for k, sp in self.move_edit_specs(inv) if k != "name" or sp[4]]
         ents = {}
-        for c, (k, title) in enumerate(self.SET_MOVE_FIELDS):
-            ctk.CTkLabel(grid, text=title, font=(UI_FONT, 12, "bold"), text_color=(UI["ink"], "#E5E7EB")).grid(
-                row=0, column=4 - c, padx=3)
-            e = ctk.CTkEntry(grid, width={"date": 110, "weight": 84, "row": 56, "set": 90, "note": 200}[k], height=32,
-                             font=(UI_FONT, 14), justify="right" if k == "note" else "center")
-            e.insert(0, vals[k])
-            e.grid(row=1, column=4 - c, padx=3)
+        for c, (k, sp) in enumerate(specs):
+            ctk.CTkLabel(grid, text=sp[0], font=(UI_FONT, 12, "bold"), text_color=(UI["ink"], "#E5E7EB")).grid(
+                row=0, column=len(specs) - 1 - c, padx=3)
+            width = {"date": 110, "name": 150, "weight": 84, "kind": 110, "row": 64, "set": 90, "note": 200}.get(k, 90)
+            if len(sp) > 4 and sp[4]:
+                e = self.edit_choice_box(grid, sp[4], sp[1])
+                e.configure(width=width, height=32)
+            else:
+                e = ctk.CTkEntry(grid, width=width, height=32, font=(UI_FONT, 14), justify="right" if k == "note" else "center")
+                e.insert(0, sp[1])
+            e.grid(row=1, column=len(specs) - 1 - c, padx=3)
             ents[k] = e
         msg = ctk.CTkLabel(win, text="", font=(UI_FONT, 13, "bold"))
         msg.pack()
 
         def save(_e=None):
             v = {k: e.get() for k, e in ents.items()}
-            ok_, text = self.update_set_move(inv_id, date=v["date"], weight=v["weight"], row=v["row"],
-                                             set_number=v["set"], note=v["note"])
+            ok_, text = self.update_set_move(inv_id, date=v["date"], weight=v["weight"], row=v["row"], set_number=v["set"],
+                                             note=v["note"], name=v.get("name"), kind=v.get("kind"))
             msg.configure(text=text, text_color=(UI["success"], "#7EE2B8") if ok_ else (UI["danger"], "#F08A8F"))
             if ok_:
                 if on_done:
@@ -43896,13 +43658,16 @@ margin-left:4px}
         self.lbl_je_status = ctk.CTkLabel(tab, text="", font=(UI_FONT, 13, "bold"), text_color="#2ecc71")
         self.lbl_je_status.pack()
 
-        ctk.CTkLabel(tab, text="آخر القيود اليومية المرحّلة", font=(UI_FONT, 14, "bold"), text_color="#d4af37").pack(pady=(15, 4))
+        je_top = ctk.CTkFrame(tab, fg_color="transparent")          # الأزرار أعلى الجدول: بعده كان يدفعها خارج الشاشة
+        je_top.pack(fill="x", padx=20, pady=(12, 4))
+        ctk.CTkLabel(je_top, text="آخر القيود اليومية المرحّلة", font=(UI_FONT, 15, "bold"), text_color="#d4af37").pack(side="right")
+        ctk.CTkButton(je_top, text="✏️ تعديل القيد", font=(UI_FONT, 14, "bold"), fg_color=UI["edit"], hover_color=UI["edit_hover"],
+                      width=140, height=32, command=self.edit_selected_journal_row).pack(side="left", padx=5)
+        ctk.CTkButton(je_top, text="🖨️ طباعة القيود", font=(UI_FONT, 14, "bold"), fg_color="#144d75", hover_color="#0d3350",
+                      width=140, height=32, command=self.print_journal_entries_screen).pack(side="left", padx=5)
         self.je_table_frame = ttk.Frame(tab)
         self.je_table_frame.pack(fill="both", expand=True, padx=20, pady=(0, 8))
         self.je_tree = None
-
-        btn_print_je = ctk.CTkButton(tab, text="🖨️ طباعة القيود اليومية", font=(UI_FONT, 14, "bold"), fg_color="#144d75", hover_color="#0d3350", height=40, command=self.print_journal_entries_screen)
-        btn_print_je.pack(pady=(0, 15))
 
         self.refresh_journal_entries_table()
         # الحفظ التلقائي (1.93): قيدٌ كُتب ولم يُرحَّل يعود بعد انقطاع أو إغلاق
@@ -44065,10 +43830,21 @@ margin-left:4px}
             d = debit_by_ref.get(ref)
             cr = credit_by_ref.get(ref)
             base = d or cr
-            self.je_tree.insert("", "end", values=(
+            self.je_tree.insert("", "end", iid=str(base["رقم الفاتورة"]), values=(
                 base.get("التاريخ", ""), d.get("الاسم", "-") if d else "-", cr.get("الاسم", "-") if cr else "-",
                 f"{base.get('الوزن', 0):.2f}", self.journal_note(d, cr)
             ))
+        self.je_tree.bind("<Double-1>", lambda _e: self.edit_selected_journal_row() if self.je_tree.selection() else None)
+
+    def edit_selected_journal_row(self):
+        """(2.17.2) تعديل القيد المحدد من شاشته (كان تعديله من كشف الحساب وحده)"""
+        if not self.check_edit_permission():
+            return
+        sel = self.je_tree.selection() if getattr(self, "je_tree", None) else ()
+        if not sel:
+            messagebox.showwarning("تنبيه", "الرجاء تحديد القيد المراد تعديله أولاً.")
+            return
+        self.open_edit_invoice_ui(int(sel[0]))
 
     # =========================================================================
     # --- شاشة الخسائر: إقفال صناديق الخياس (الكاستنج/التلميع/التلميع-البف) عبر قيد يومي ---
@@ -45791,7 +45567,7 @@ margin-left:4px}
 
         # ====== لوحة إجراءات الفاتورة المحددة ======
         action_bar = ctk.CTkFrame(tab, corner_radius=10, fg_color=(UI["surface_alt"], "#1D232B"))
-        action_bar.pack(fill="x", padx=20, pady=(0, 15))
+        action_bar.pack(side="bottom", fill="x", padx=20, pady=(0, 15), before=self.archive_table_frame)
         self.lbl_archive_selected = ctk.CTkLabel(action_bar, text="", font=(UI_FONT, 13, "bold"), text_color="#aaaaaa")
         self.lbl_archive_selected.pack(side="right", padx=15, pady=12)
 
@@ -46248,6 +46024,16 @@ margin-left:4px}
 
         tree.bind("<Double-1>", lambda e: open_record())
 
+    def confirm_voucher_repeat(self, inv, parent=None):
+        """رقم فاتورة الوارد مسجّلٌ بحركة وارد أخرى؟ يُسأل كما عند التسجيل. يرجع True للمتابعة"""
+        voucher = inv.get("set_number")
+        if inv.get("النوع") not in self.INBOUND_TYPES or not voucher or not any(
+                x.get("set_number") == voucher and x.get("settled_status") == "ACTIVE" and x.get("النوع") in self.INBOUND_TYPES
+                for k, x in self.invoices.items() if k != inv.get("رقم الفاتورة")):
+            return True
+        return messagebox.askyesno("رقم فاتورة مكرر", f"رقم الفاتورة ({voucher}) مسجل من قبل بحركة وارد أخرى.\n"
+                                                      "هل تريد المتابعة برغم ذلك؟", parent=parent)
+
     def confirm_movement_rename(self, inv, new_name, partner=None, parent=None):
         """(2.17) تغيير اسم حركةٍ واحدة من نافذة تعديلها: لا يُقبل ما يُخفيها من شاشتها — اسمٌ فارغ، أو اسمٌ ليس في قسم صاحبها
         (المصنّع إلى مصنّع والمركّب إلى مركّب)، أو طرفا القيد باسمٍ واحد. واسمٌ جديد في القيد يُؤكَّد كما عند تسجيله"""
@@ -46265,8 +46051,7 @@ margin-left:4px}
             return True
         if op_type.startswith("وارد") or op_type.startswith("رصيد"):
             return True                                  # موردٌ جديد يُسجَّل باسمه (register_movement_name) كما في شاشة الوارد
-        mates = next((names for names in self.categories.values() if old_name in names), ())
-        if new_name in mates:
+        if new_name in self.movement_name_mates(inv):
             return True
         messagebox.showwarning("اسم غير مسجّل", f"({new_name}) ليس من أسماء القسم نفسه الذي فيه ({old_name}).\n"
                                                 "اكتب الاسم كما هو مسجّل في قسمه.", parent=parent)
@@ -46324,155 +46109,45 @@ margin-left:4px}
         if inv["النوع"] in self.JOURNAL_TYPES:
             partner = self.journal_partner(self.invoices.get(inv_id) or inv)
 
+        specs = self.move_edit_specs(inv, partner)
         win = ctk.CTkToplevel(self)
-        win.title(f"تعديل الفاتورة رقم: {inv_id}")
-        win.geometry("500x520" if partner else "500x480")
-        win.attributes("-topmost", True)
-
-        entries_edit = []
-
-        entry_date = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="center", width=300, height=35)
-        entry_date.insert(0, inv["التاريخ"])
-        entry_date.pack(pady=10)
-        entries_edit.append(entry_date)
-
-        entry_name = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="right", width=300, height=35)
-        entry_name.insert(0, inv["الاسم"])
-        entry_name.pack(pady=10)
-        if inv_id == 1000: entry_name.configure(state="disabled")
-        else: entries_edit.append(entry_name)
-
-        if inv["النوع"] == "خياس الاله/المكائن":
-            if "الصب الداخلي" in inv["الاسم"]:
-                entry_before = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="right", width=300, height=35)
-                entry_before.insert(0, str(inv["قبل"]))
-                entry_before.pack(pady=8)
-                entries_edit.append(entry_before)
-                
-                entry_after = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="right", width=300, height=35)
-                entry_after.insert(0, str(inv["بعد"]))
-                entry_after.pack(pady=8)
-                entries_edit.append(entry_after)
-                
-                entry_trees = ctk.CTkEntry(win, placeholder_text="عدد الشجر", font=(UI_FONT, 14), justify="right", width=300, height=35)
-                entry_trees.insert(0, str(inv.get("trees_count", 0.0)))
-                entry_trees.pack(pady=8)
-                entries_edit.append(entry_trees)
-            elif "التلميع النهائي" in inv["الاسم"]:
-                entry_weight = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="right", width=300, height=35)
-                entry_weight.insert(0, str(inv["الوزن"]))
-                entry_weight.pack(pady=8)
-                entries_edit.append(entry_weight)
-            else:
-                entry_before = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="right", width=300, height=35)
-                entry_before.insert(0, str(inv["قبل"]))
-                entry_before.pack(pady=8)
-                entries_edit.append(entry_before)
-                
-                entry_after = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="right", width=300, height=35)
-                entry_after.insert(0, str(inv["بعد"]))
-                entry_after.pack(pady=8)
-                entries_edit.append(entry_after)
-                
-        elif inv["النوع"] == "وارد ذهب (عيار 18)":
-            entry_before = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="right", width=300, height=35)
-            entry_before.insert(0, str(inv["قبل"]))
-            entry_before.pack(pady=8)
-            entries_edit.append(entry_before)
-            
-            entry_after = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="right", width=300, height=35)
-            entry_after.insert(0, str(inv["بعد"]))
-            entry_after.pack(pady=8)
-            entries_edit.append(entry_after)
-        else:
-            entry_weight = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="right", width=300, height=35)
-            entry_weight.insert(0, str(inv["الوزن"]))
-            entry_weight.pack(pady=8)
-            entries_edit.append(entry_weight)
-
-        entry_note = ctk.CTkEntry(win, font=(UI_FONT, 14), justify="right", width=300, height=35)
-        entry_note.insert(0, inv["البيان"])
-        entry_note.pack(pady=8)
-        entries_edit.append(entry_note)
-        if partner is not None:
-            HelpLabel(win, text=f"قيد يومي ({inv.get('set_number') or '-'}): المبلغ والتاريخ والبيان والحذف تُطبَّق "
-                                   f"على طرفيه معاً — والطرف الآخر «{partner.get('الاسم')}»",
-                         font=(UI_FONT, 12), wraplength=440, text_color=(UI["muted"], "#9AA4B2")).pack(pady=(0, 4))
-
-        def valid_date(text):
-            text = (text or "").strip()
-            try:
-                datetime.datetime.strptime(text[:10], "%Y-%m-%d")
-                return True
-            except ValueError:
-                return False
+        win.title(f"تعديل الحركة رقم: {inv_id}")
+        win.resizable(True, False)
+        win.transient(self)
+        win.configure(fg_color=(UI["canvas"], "#10141A"))
+        ctk.CTkLabel(win, text=f"✏️ تعديل {self.move_edit_title(inv)} — رقم {inv_id}", font=(UI_FONT, 18, "bold"),
+                     text_color=UI_TITLE).pack(anchor="e", padx=18, pady=(14, 4))
+        entries_edit = self.build_horizontal_edit_fields(win, [spec for _k, spec in specs], per_row=6)
+        box = dict(zip([k for k, _s in specs], entries_edit))
+        if "name" in box and (inv_id == 1000 or not (dict(specs)["name"][4] or str(inv["النوع"] or "").startswith("رصيد"))):
+            box["name"].configure(state="disabled")      # اسمٌ لا يُختار عند التسجيل (اسم القسم نفسه)
 
         def save_changes():
-            if not valid_date(entry_date.get()):
-                messagebox.showerror("خطأ", "الرجاء إدخال التاريخ بالصيغة YYYY-MM-DD.", parent=win)
+            typed = {k: w.get() for k, w in box.items()}
+            new, other, error = self.move_from_edit(inv, partner, typed)
+            if error:
+                messagebox.showerror("خطأ", error, parent=win)
                 return
-            old_name, new_name = str(inv["الاسم"]), entry_name.get().strip()
-            if new_name != old_name and not self.confirm_movement_rename(inv, new_name, partner, win):
-                entry_name.focus_set()
+            for old_leg, new_leg, mate in ((inv, new, other), (partner, other, None)):
+                if new_leg is not None and new_leg["الاسم"] != old_leg["الاسم"] and not self.confirm_movement_rename(
+                        old_leg, new_leg["الاسم"], mate, win):
+                    return
+            if new.get("set_number") != inv.get("set_number") and not self.confirm_voucher_repeat(new, win):
                 return
-            try:
-                if inv["النوع"] == "خياس الاله/المكائن":
-                    if "الصب الداخلي" in new_name:
-                        b = round(float(entry_before.get()), 2)
-                        a = round(float(entry_after.get()), 2)
-                        t = round(float(entry_trees.get()), 2)
-                        inv["قبل"] = b; inv["بعد"] = a; inv["الوزن"] = round(b - a, 2)
-                        inv["trees_count"] = t
-                    elif "التلميع النهائي" in new_name:
-                        w = round(float(entry_weight.get()), 2)
-                        inv["الوزن"] = w; inv["قبل"] = 0.0; inv["بعد"] = 0.0
-                    else:
-                        b = round(float(entry_before.get()), 2)
-                        a = round(float(entry_after.get()), 2)
-                        inv["قبل"] = b; inv["بعد"] = a; inv["الوزن"] = round(b - a, 2)
-                elif inv["النوع"] == "وارد ذهب (عيار 18)":
-                    raw_w = round(float(entry_before.get()), 2)
-                    carat = round(float(entry_after.get()), 2)
-                    if raw_w <= 0 or carat <= 0:         # (2.17) كما في التسجيل: كان يقبل السالب والصفر فينقص رصيد الخزينة
-                        messagebox.showerror("خطأ", "الوزن والعيار أكبر من صفر.\n(لإلغاء الحركة: زر الحذف)", parent=win)
-                        return
-                    inv["قبل"] = raw_w; inv["بعد"] = carat; inv["الوزن"] = round((raw_w * carat) / 18.0, 2)
-                else:
-                    new_w = round(float(entry_weight.get()), 2)
-                    if new_w < 0:
-                        messagebox.showerror("خطأ", "لا يمكن إدخال وزن بالسالب.", parent=win)
-                        return
-                    inv["الوزن"] = new_w
-
-                inv["التاريخ"] = entry_date.get().strip()
-                inv["الاسم"] = new_name
-                inv["البيان"] = entry_note.get().strip()
-                
-                step = self.push_undo(f"تعديل حركة ({new_name} — {inv['النوع']})")
-                saved_ok = self.save_invoice_to_db(inv_id, inv)
-                if not saved_ok:
-                    return  # تم المنع (رسالة "غير مسموح" ظهرت بالفعل) — لا تحدّث أي حاجة ولا تقفل النافذة
-                if inv_id in self.invoices: self.invoices[inv_id] = inv
-                if new_name != old_name:
-                    self.register_movement_name(inv, new_name)
-                if partner is not None:
-                    # الطرف الآخر بالمبلغ والتاريخ والبيان نفسها (اسمه يبقى كما هو)
-                    partner["الوزن"] = inv["الوزن"]
-                    partner["التاريخ"] = inv["التاريخ"]
-                    partner["البيان"] = inv["البيان"]
-                    if not self.save_invoice_to_db(partner["رقم الفاتورة"], partner):
-                        self.abort_step(step)                # (2.14.0) القيد بطرفيه أو لا شيء
-                        return
-                
-                if is_archived or inv.get("settled_status") == "SETTLED" or inv.get("settled_status") == "SETTLED_INOUT":
-                    self.sync_all_archives()
-                    
-                self.update_period_selector()
-                self.recalculate_all()
-                messagebox.showinfo("نجاح", "تم التحديث وإعادة حساب الخزينة والأرصدة بنجاح.")
-                win.destroy()
-            except ValueError:
-                messagebox.showerror("خطأ", "تأكد من صحة الأرقام والتاريخ المدخل", parent=win)
+            error = self.save_edited_move(inv, new, partner, other)
+            if error is None:
+                return      # تم المنع (رسالة "غير مسموح" ظهرت بالفعل) — لا تحدّث أي حاجة ولا تقفل النافذة
+            if error:
+                messagebox.showwarning("لم يُحفظ", error, parent=win)
+                return
+            if is_archived or inv.get("settled_status") in ("SETTLED", "SETTLED_INOUT"):
+                self.sync_all_archives()
+            self.update_period_selector()
+            self.recalculate_all()
+            if self.is_opening_move(inv) and getattr(self, "opening_tree", None):
+                self.refresh_opening_table()
+            messagebox.showinfo("نجاح", "تم التحديث وإعادة حساب الخزينة والأرصدة بنجاح.")
+            win.destroy()
 
         def delete_record():
             question = ("هل أنت متأكد من حذف هذه الحركة نهائياً؟ سيتم تحديث وتعديل جميع الأرصدة المرتبطة بها."
@@ -46497,23 +46172,191 @@ margin-left:4px}
                 messagebox.showinfo("نجاح", "تم الحذف بنجاح وتحديث الأرصدة المتأثرة.")
                 win.destroy()
 
-        # ربط التنقل بالأسهم وإنتر في نافذة التعديل
-        for i, ent in enumerate(entries_edit):
-            if i < len(entries_edit) - 1:
-                ent.bind("<Return>", lambda e, next_w=entries_edit[i+1]: next_w.focus())
-                ent.bind("<Down>", lambda e, next_w=entries_edit[i+1]: next_w.focus())
-            else:
-                ent.bind("<Return>", lambda e: save_changes())
-            if i > 0:
-                ent.bind("<Up>", lambda e, prev_w=entries_edit[i-1]: prev_w.focus())
-
-        btn_frame = ctk.CTkFrame(win, fg_color="transparent")
-        btn_frame.pack(pady=20)
-        
-        btn_save_edit = ctk.CTkButton(btn_frame, text="حفظ التعديلات", font=(UI_FONT, 15, "bold"), height=40, fg_color=UI["primary"], command=save_changes)
-        btn_save_edit.pack(side="right", padx=10)
-        ctk.CTkButton(btn_frame, text="حذف الحركة ❌", font=(UI_FONT, 15, "bold"), height=40, fg_color="#c0392b", hover_color="#922b21", command=delete_record).pack(side="left", padx=10)
+        btn_save_edit = self.finish_horizontal_edit_window(
+            win, entries_edit, save_changes, focus=box.get("weight") or box.get("before"), width=940,
+            on_delete=delete_record)
         self.apply_edit_lock_to_button(btn_save_edit, win)
+
+    # ── (2.17.2) خانات تعديل الحركة = خانات تسجيلها كلها: مصدرٌ واحد لنافذتها على الجهاز ولصفحتها في الرابط ──
+    def move_edit_title(self, inv):
+        t = str(inv.get("النوع") or "")
+        if t in self.JOURNAL_TYPES:
+            return f"القيد اليومي ({inv.get('set_number') or '-'})"
+        if self.is_opening_move(inv):
+            return f"القيد الافتتاحي — {inv.get('الاسم') or ''}"
+        return f"{t} — {inv.get('الاسم') or ''}"
+
+    @staticmethod
+    def machine_fields(name):
+        """خانات حركة الآلة/المكائن بحسب اسمها كما في الإدخال: الخياس وحده، أو قبل وبعد (وعدد الشجر للصب)"""
+        name = str(name or "")
+        if "التلميع النهائي" in name:
+            return ("khayas",)
+        return ("before", "after", "trees") if name == "الكاستينج" or "الصب الداخلي" in name else ("before", "after")
+
+    def move_edit_specs(self, inv, partner=None):
+        """[(المفتاح، (العنوان، القيمة، نص؟، العرض، الاختيارات))] — لكل نوعٍ خانات شاشة تسجيله:
+        الوارد (رقم الفاتورة والاسم و«إلى حساب» والنوع والوزن والعيار)، والقيد بحسابيه، والمكائن، وحركات المراحل
+        والعمال (الصف ورقم التشغيل ونوع الصرف/القبض)"""
+        t, name = str(inv.get("النوع") or ""), str(inv.get("الاسم") or "")
+        note = str(inv.get("البيان") or "")
+
+        def num(key):
+            return f"{float(inv.get(key) or 0):g}"
+        date = ("date", ("التاريخ", str(inv.get("التاريخ") or "")[:10], False))
+        if t in self.JOURNAL_TYPES:
+            legs = {x["النوع"]: x["الاسم"] for x in (partner, inv) if x is not None}
+            out = [date] + [(key, (label, legs[lt], True, 2, self.get_journal_entry_account_options))
+                            for key, lt, label in (("from", "قيد يومي مدين", "من حساب (مدين)"),
+                                                   ("to", "قيد يومي دائن", "إلى حساب (دائن)")) if lt in legs]
+            return out + [("weight", ("القيمة", num("الوزن"), False)), ("note", ("البيان", note, True, 6))]
+        if t in self.INBOUND_TYPES:
+            supplier, account, note = self.inbound_account_split(name, note)
+            gold = t == self.INBOUND_KINDS["ذهب"]
+            kind = next(k for k, v in self.INBOUND_KINDS.items() if v == t)
+            if self.is_opening_move(inv):                      # خانات شاشة الرصيد الافتتاحي
+                return [date, ("name", ("الاسم", name, True, 2, self.get_supplier_name_values_no_mustarja)),
+                        ("kind", ("النوع", kind, True, 1, tuple(self.INBOUND_KINDS))),
+                        ("weight", ("الوزن", num("قبل") if float(inv.get("قبل") or 0) > 0 else num("الوزن"), False)),
+                        ("carat", ("العيار", num("بعد") if gold else "", False))]
+            return [date, ("voucher", ("رقم الفاتورة", inv.get("set_number") or "", False)),
+                    ("name", ("الاسم", supplier, True, 2, self.get_supplier_name_values)),
+                    ("account", ("إلى حساب", account, True, 2, tuple(self.get_inbound_account_options()))),
+                    ("kind", ("النوع", kind, True, 1, tuple(self.INBOUND_KINDS))),
+                    ("weight", ("الوزن", num("قبل") if float(inv.get("قبل") or 0) > 0 else num("الوزن"), False)),
+                    ("carat", ("العيار", num("بعد") if gold else "", False)), ("note", ("البيان", note, True, 3))]
+        if t == "خياس الاله/المكائن":
+            parts = self.machine_fields(name)
+            same = tuple(n for n in self.categories.get("الآلة/المكائن", ()) if self.machine_fields(n) == parts)
+            keys = {"before": ("قبل", "قبل"), "after": ("بعد", "بعد"), "trees": ("عدد الشجر", "trees_count"),
+                    "khayas": ("الخياس الفعلي", "الوزن")}
+            return ([date, ("name", ("الاسم", name, True, 2, same if name in same else same + (name,)))]
+                    + [(k, (keys[k][0], num(keys[k][1]), False)) for k in parts] + [("note", ("البيان", note, True, 6))])
+        kinds, kind = self.move_kind_field(t, name, (inv,))
+        if kinds:
+            note = self.with_note_head("", note)
+        out = [date, ("name", ("الاسم", name, True, 2, self.movement_name_mates(inv) or None)),
+               ("row", ("رقم الصف", inv.get("row_number") or "", False)),
+               ("set", ("رقم التشغيل", inv.get("set_number") or "", False)), ("weight", ("الوزن", num("الوزن"), False))]
+        if kinds:
+            out.append(("kind", ("نوع القبض" if t.startswith("قبض") or t.startswith("المفنش") else "نوع الصرف", kind, True, 1,
+                                 kinds)))
+        return out + [("note", ("البيان", note, True, 5 if kinds else 6))]
+
+    def movement_name_mates(self, inv):
+        """أسماء القسم نفسه التي تصحّ لحركة عاملٍ أو مكينة، أو () لما لا يُختار اسمه عند تسجيله"""
+        name = inv.get("الاسم")
+        return next((tuple(self.categories.get(c, ())) for c in ("المصنعين", "المركبين", "الآلة/المكائن")
+                     if name in self.categories.get(c, ())), ())
+
+    def move_from_edit(self, inv, partner, typed):
+        """خانات التعديل (typed — والناقصة تبقى كما هي) ← الحركة وطرف القيد الآخر كما لو سُجّلت بها من البداية.
+        يرجع (الحركة، الطرف الآخر أو None، نص الخطأ أو \"\")"""
+        t = str(inv.get("النوع") or "")
+        new, other = dict(inv), (dict(partner) if partner is not None else None)
+        v = {k: str(spec[1] if spec[1] is not None else "") for k, spec in self.move_edit_specs(inv, partner)}
+        v.update({k: str(x or "").strip() for k, x in typed.items() if k in v and x is not None})
+        if v["date"] != str(inv.get("التاريخ") or "")[:10]:        # اليوم لم يتغيّر: وقت الحركة كما هو حرفياً
+            try:
+                new["التاريخ"] = self._parse_move_date(v["date"].replace("/", "-"), inv)
+            except ValueError:
+                return None, None, "الرجاء إدخال التاريخ بالصيغة YYYY-MM-DD."
+
+        def num(key):
+            text = v[key].translate(self._SET_DIGITS).replace("٫", ".")
+            return round(float(text), 2) if text else 0.0
+        try:
+            if t in self.JOURNAL_TYPES:
+                new["الوزن"], new["البيان"] = num("weight"), v["note"]
+                for leg in (new, other):
+                    if leg is not None:
+                        leg["الاسم"] = v["from" if leg["النوع"] == "قيد يومي مدين" else "to"]
+                        if not leg["الاسم"]:
+                            return None, None, "الرجاء إدخال اسم حساب المدين واسم حساب الدائن."
+                if new["الوزن"] <= 0:
+                    return None, None, "القيمة أكبر من صفر.\n(لإلغاء الحركة: زر الحذف)"
+                if other is not None:
+                    if other["الاسم"] == new["الاسم"]:
+                        return None, None, "لا يمكن أن يكون حساب المدين وحساب الدائن نفس الاسم."
+                    # الطرف الآخر بالمبلغ والتاريخ والبيان نفسها
+                    other.update({k: new[k] for k in ("الوزن", "التاريخ", "البيان")})
+                return new, other, ""
+            if t in self.INBOUND_TYPES:
+                kind = v["kind"] if v["kind"] in self.INBOUND_KINDS else "ذهب"
+                raw, carat = num("weight"), num("carat") if kind == "ذهب" else 0.0
+                if raw <= 0 or (kind == "ذهب" and carat <= 0):   # (2.17) كما في التسجيل: كان يقبل السالب والصفر فينقص الخزينة
+                    return None, None, "الوزن والعيار أكبر من صفر.\n(لإلغاء الحركة: زر الحذف)"
+                if not v["name"]:
+                    return None, None, "الاسم مطلوب."
+                new.update({"النوع": self.INBOUND_KINDS[kind], "قبل": raw, "بعد": carat, "الاسم": v["name"],
+                            "الوزن": round((raw * carat) / 18.0, 2) if kind == "ذهب" else raw})
+                if "voucher" in v:                                # القيد الافتتاحي بلا رقمٍ ولا حساب
+                    if not v["voucher"] and str(inv.get("set_number") or "").strip():
+                        return None, None, "رقم الفاتورة مطلوب."
+                    new["الاسم"], new["البيان"], _fixed = self.inbound_account_name(v["name"], v["account"], v["note"])
+                    new["set_number"] = v["voucher"]
+                return new, None, ""
+            new["الاسم"], new["البيان"] = v["name"], v["note"]
+            if t == "خياس الاله/المكائن":
+                if "khayas" in v:
+                    new.update({"الوزن": num("khayas"), "قبل": 0.0, "بعد": 0.0})
+                else:
+                    new.update({"قبل": num("before"), "بعد": num("after")})
+                    new["الوزن"] = round(new["قبل"] - new["بعد"], 2)
+                    if "trees" in v:
+                        new["trees_count"] = num("trees")
+                return new, None, ""
+            new["الوزن"] = num("weight")
+        except ValueError:
+            return None, None, "تأكد من صحة الأرقام والتاريخ المدخل"
+        if new["الوزن"] < 0:
+            return None, None, "لا يمكن إدخال وزن بالسالب."
+        new["row_number"], new["set_number"] = v["row"], self.normalize_set_number(v["set"])
+        if "kind" in v:
+            new["البيان"] = self.edited_move_note(inv, v["note"], v["kind"])
+        return new, None, ""
+
+    def save_edited_move(self, inv, new, partner=None, other=None):
+        """حفظ ما رجع من move_from_edit بخطوة تراجع واحدة: الحركة، وطرف القيد الآخر، والاسم الجديد يُسجَّل. وحركةٌ من
+        صفٍّ فيه غيرها نُقلت إلى عاملٍ آخر: يُسأل أينتقل الصف كله (فلا يتفرّق رقم التشغيل على عاملين) أم هي وحدها.
+        يرجع "" إن حُفظ، أو None إن مُنع (ظهرت رسالته)، أو نص السبب"""
+        inv_id, old_name, name = inv["رقم الفاتورة"], str(inv.get("الاسم") or ""), new["الاسم"]
+        mates = ()
+        if name != old_name and old_name in (self.categories.get("المصنعين", []) + self.categories.get("المركبين", [])):
+            row, period = str(inv.get("row_number") or "").strip(), self.inv_period(inv)
+            if row:
+                mates = [x for x in self.worker_row_invoices(old_name, row, period, (inv.get("settled_status"),))
+                         if x["رقم الفاتورة"] != inv_id]
+            if mates and not messagebox.askyesno(
+                    "نقل الصف كله", f"الصف ({row}) فيه {len(mates)} حركة أخرى لـ({old_name}).\n\n"
+                                    f"نعم: ينتقل الصف كله إلى ({name})\nلا: هذه الحركة وحدها"):
+                mates = ()
+            own = [inv_id] + [x["رقم الفاتورة"] for x in mates]
+            if str(new.get("row_number") or "").strip() == row:                   # رقم الصف لم يُكتب غيره
+                new["row_number"] = self.moved_row_number(name, row, period, own)
+            elif self.worker_row_number_taken(name, new.get("row_number"), "", period, own):
+                return f"رقم الصف ({new.get('row_number')}) فيه بيانات لصف آخر عند ({name}) — اختر رقماً غير مستخدم."
+        step = self.push_undo(f"تعديل حركة ({name} — {new['النوع']})")
+        if not self.save_invoice_to_db(inv_id, new):
+            return None
+        if name != old_name:
+            self.register_movement_name(new, name)
+        if other is not None:
+            if not self.save_invoice_to_db(partner["رقم الفاتورة"], other):
+                self.abort_step(step)                # (2.14.0) القيد بطرفيه أو لا شيء
+                return None
+            if other["الاسم"] != partner["الاسم"]:
+                self.register_movement_name(other, other["الاسم"])
+        for x in mates:
+            if not self.save_invoice_to_db(x["رقم الفاتورة"], dict(
+                    x, الاسم=name, row_number=new.get("row_number") or "",
+                    set_number=new["set_number"] if new["set_number"] != (inv.get("set_number") or "") else x.get("set_number"))):
+                self.abort_step(step)
+                return None
+        if (new.get("set_number") and name in self.categories.get("المصنعين", [])
+                and new["set_number"] != self.normalize_set_number(inv.get("set_number"))):
+            self.sb_ensure_born({new["set_number"]}, revive=True)      # رقم تشغيلٍ أُعطي لشغل مصنّع: يولد قالبه
+        return ""
 
 class SyncDownWindow(ctk.CTkToplevel):
     """شاشة تجهيز بيانات المصنع عند الدخول.

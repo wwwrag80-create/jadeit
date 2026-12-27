@@ -717,7 +717,7 @@ led = member("refresh_op_ledger_table")
 assert 'field = "سلاسل"' in led and "- data['سلاسل']" in led and "(data['مفنش 8'] + data['سلاسل']) * r8" in led
 assert '"سلاسل"' in member("build_op_ledger_columns")
 stage_edit = member("open_stage_op_edit_dialog")
-assert "self.with_note_head(qabd_head, new_note)" in stage_edit
+assert "self.move_kind_field(qabd_type, ref_name, qabd_invs)" in stage_edit and "self.edited_move_note(" in stage_edit
 gen = member("build_generic_stage_ui")
 assert '("qabd_kind", "نوع القبض")' in gen and 'kind_buttons={"sarf": ("عام",) + self.STAGE_SARF_KINDS}' in gen
 gen_post = member("post_generic_stage")
@@ -731,7 +731,7 @@ bsp = member("build_stage_panel")
 assert 'w.setdefault("fields", {})[f"{k}_kind"] = kb' in bsp and "cell = holders.get(k, widget_of[k])" in bsp
 assert "weight=0 if k in toggles else 1" in bsp, "خانة الاختيار لا تأخذ عرضاً موحّداً بعد تبديل العملية"
 edit_dlg = member("open_stage_op_edit_dialog")
-assert "note=self.with_note_head(sarf_head, new_note) if sarf_head else new_note" in edit_dlg, "نوع الصرف يبقى بالتعديل"
+assert "kind=sarf_new if sarf_new != sarf_kind or not sarf_invs else None" in edit_dlg, "نوع الصرف يبقى بالتعديل ما لم يُختر غيره"
 assert 'self.lbl_live_treasury.bind("<Button-1>", lambda e: self.show_treasury_breakdown())' in src
 assert "self.tabview.treasury_click_callback = self.show_treasury_breakdown" in src
 panel = member("sb_build_mfg_panel")

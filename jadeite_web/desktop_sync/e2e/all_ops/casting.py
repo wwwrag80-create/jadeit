@@ -47,9 +47,9 @@ op("الكاستنج: صفٌّ ثانٍ صرفٌ وحده", cast(row_num="2", sa
 op("الكاستنج: إكمال قبض الصف الثاني", cast(row_num="2", qabd="98.7"), lambda: len(mv(app.CAST_NAME, row_number="2")) == 2)
 w = None
 op("تعديل صف الكاستنج: كل الخانات", edit_in("الكاستنج", CT, app.edit_selected_casting_row, ("1", "500.50"),
-   {1: "501", 2: "491", 3: "5.5", 4: "5"}), lambda: bool(mv(app.CAST_NAME, "صرف كاستنج", الوزن=501.0)) and bool(mv(app.CAST_NAME, "قبض كاستنج", الوزن=491.0))
+   {"الصرف (مدين)": "501", "القبض (دائن)": "491", "مسترجع الأشجار": "5.5", "عدد الأشجار": "5"}), lambda: bool(mv(app.CAST_NAME, "صرف كاستنج", الوزن=501.0)) and bool(mv(app.CAST_NAME, "قبض كاستنج", الوزن=491.0))
    and bool(mv(app.TREE_RETURN_NAME, الوزن=5.5)) or [(i["النوع"], i["الوزن"], i["trees_count"]) for i in app.invoices.values()])
-op("نقل صف الكاستنج 2 ← 9", edit_in("الكاستنج", CT, app.edit_selected_casting_row, ("2", "100.00"), {0: "9"}), lambda: len(mv(app.CAST_NAME, row_number="9")) == 2)
+op("نقل صف الكاستنج 2 ← 9", edit_in("الكاستنج", CT, app.edit_selected_casting_row, ("2", "100.00"), {"رقم الصف": "9"}), lambda: len(mv(app.CAST_NAME, row_number="9")) == 2)
 op("تحليل أبيض: صرف 10 عيار 21", analysis("صب وتحليل / أبيض", "صرف", "10", "21"), lambda: bool(mv("صب وتحليل / أبيض", الوزن=11.67)))
 op("تحليل أصفر: قبض 8 عيار 24", analysis("صب وتحليل / أصفر", "قبض", "8", "24"), lambda: bool(mv("صب وتحليل / أصفر", الوزن=10.67)))
 
@@ -83,13 +83,13 @@ def pbuff(kind="فاقد", **f):
 
 
 op("التلميع/البف: صرف وقبض", polish(row_num="1", sarf="200", qabd="199.1", note="ت"), lambda: len(mv("التلميع")) == 2)
-op("التلميع/البف: تعديل", edit_in("التلميع", lambda: app.polish_tree, app.edit_selected_polish_row, ("1", "200.00"), {1: "205", 2: "204"}),
+op("التلميع/البف: تعديل", edit_in("التلميع", lambda: app.polish_tree, app.edit_selected_polish_row, ("1", "200.00"), {"الصرف (مدين)": "205", "القبض (دائن)": "204"}),
    lambda: bool(mv("التلميع", "صرف تلميع", الوزن=205.0)) and bool(mv("التلميع", "قبض تلميع", الوزن=204.0)))
 op("التلميع/البف: وزنٌ خطأ", polish(row_num="5", sarf="3", qabd="x"), lambda: not mv("التلميع", row_number="5"), expect_warn=True)
 for e in (app.polish_sarf, app.polish_qabd, app.polish_row_num): fill(e, "")
 op("بوليش 1: فاقد", pbuff(row_num="1", sarf="150", qabd="149.4"), lambda: len(mv("التلميع/البف")) == 2)
 op("بوليش 1: ليزر", pbuff("ليزر", row_num="1", sarf="2.2"), lambda: len(mv(app.LASER_NAME)) == 1)
-op("بوليش 1: تعديل", edit_in("التلميع/البف", lambda: app.pbuff_tree, app.edit_selected_polish_buff_row, ("1", "150.00"), {1: "151", 2: "150"}),
+op("بوليش 1: تعديل", edit_in("التلميع/البف", lambda: app.pbuff_tree, app.edit_selected_polish_buff_row, ("1", "150.00"), {"الصرف (مدين)": "151", "القبض (دائن)": "150"}),
    lambda: bool(mv("التلميع/البف", "صرف تلميع بف", الوزن=151.0)))
 op("بوليش 1: حذف الفاقد وحده", delete_in("التلميع/البف", lambda: app.pbuff_tree, "1", "151.00"), lambda: not mv("التلميع/البف") and len(mv(app.LASER_NAME)) == 1)
 
@@ -118,7 +118,7 @@ def generic(stage, sarf, qabd, row):
 
 GEN = lambda s: (lambda: app.dynamic_stage_widgets[s]["tree"])
 op("القسم المضاف: صرف وقبض", generic("قسم التعبئة", "77", "76.2", "1"), lambda: len(mv("قسم التعبئة")) == 2)
-op("القسم المضاف: تعديل", edit_in("قسم التعبئة", GEN("قسم التعبئة"), lambda: app.edit_selected_generic_stage_row("قسم التعبئة"), ("1", "77.00"), {1: "78", 2: "77.5"}),
+op("القسم المضاف: تعديل", edit_in("قسم التعبئة", GEN("قسم التعبئة"), lambda: app.edit_selected_generic_stage_row("قسم التعبئة"), ("1", "77.00"), {"الصرف (مدين)": "78", "القبض (دائن)": "77.5"}),
    lambda: bool(mv("قسم التعبئة", الوزن=78.0)) and bool(mv("قسم التعبئة", الوزن=77.5)))
 op("القسم المضاف: وزنٌ خطأ", generic("قسم التعبئة", "5", "4..", "3"), lambda: not mv("قسم التعبئة", row_number="3"), expect_warn=True)
 for k in ("sarf", "qabd", "row_num"): fill(app.dynamic_stage_widgets["قسم التعبئة"][k], "")
