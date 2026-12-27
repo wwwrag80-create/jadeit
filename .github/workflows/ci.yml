@@ -65,3 +65,26 @@ jobs:
       - name: فحوص نسخة العميل
         working-directory: jadeite_web/desktop_sync
         run: xvfb-run -a python run_all_checks.py rageh-CLIENT.py
+
+  # (2.17) كل عملية في كل شاشة على البرنامج نفسه: النتيجة، والشاشات = القاعدة، والحساب المستقل، والتراجع
+  operations:
+    name: العمليات (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [workers, casting, books, names, sales, sets, buttons]
+    defaults:
+      run:
+        working-directory: jadeite_web/desktop_sync
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pillow customtkinter
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb python3-tk
+      - run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          HOME="$RUNNER_TEMP/home" xvfb-run -a -s "-screen 0 1366x768x24" python e2e/all_ops_e2e.py "$PWD" rageh-CLIENT.py ${{ matrix.group }}

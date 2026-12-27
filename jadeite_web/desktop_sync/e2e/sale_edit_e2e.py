@@ -317,7 +317,7 @@ app.sales_ops_tree.selection_set(next(i for i, k in app.sales_ops_map.items() if
 import sqlite3 as sq3
 with sq3.connect(app.db_path) as c: c.execute("DELETE FROM settings WHERE key IN ('set_build:801','set_build:802','set_build:803','set_build:804','set_build:805')"); c.commit()
 app._sb_all_cache = None
-app.post_sale_rows([dict(set_number="801", row_number="1", ذهب=21, فصوص=0, أحجار=3, الماس=0, خياس=.5, البيان="ب", **{"أحجار بعد الخصم": .9, "خياس البوليش": .25}), dict(set_number="804", row_number="2", ذهب=12, خياس=.2), dict(set_number="805", row_number="3", ذهب=4, أحجار=1, الماس=.3, **{"أحجار بعد الخصم": 1, "_kind": "الماس"})], SUP, app.current_display_month + "-24 10:00:00", "E-1", kind="ذهب")
+app.post_sale_rows([dict(set_number="801", row_number="1", ذهب=21, فصوص=0, أحجار=3, الماس=0, خياس=.5, البيان="ب", **{"أحجار بعد الخصم": .9, "خياس البوليش": .25}), dict(set_number="804", row_number="2", ذهب=12, خياس=.2), dict(set_number="805", row_number="3", ذهب=4, أحجار=1, الماس=.3, **{"أحجار بعد الخصم": 1, "_kind": "الماس"})], SUP, app.get_smart_default_date() + " 10:00:00", "E-1", kind="ذهب")
 app.recalculate_all(); app.refresh_sales_ops_table(); B = state()
 for k in A: ok(A[k] == B[k], f"المعدّلة = الجديدة: {k}" + ("" if A[k] == B[k] else f"\n      {A[k]}\n      {B[k]}"))
 I = app.run_integrity_checks()[0]; ok(all(not v[1] for v in I.values()), f"فحص سلامة النظام بعد كل التعديلات: { {k: v[1] for k, v in I.items() if v[1]} }")

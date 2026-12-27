@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """(2.17) كل عملية في كل شاشة على البرنامج الحقيقي بخاناته وأزراره (HOME نظيف):
     HOME=<مجلد فارغ> xvfb-run -a -s "-screen 0 1366x768x24" python e2e/all_ops_e2e.py <desktop_sync> <build> <مجموعة>
-المجموعات: workers casting books names sales sets
+المجموعات: workers casting books names sales sets buttons
 لكل عملية (إضافة، تعديل، حذف، نقل، إقفال، تغيير اسم…):
   ١) نتيجتها هي المطلوبة (تحققٌ خاص بها)                      ٢) الذاكرة = القاعدة لكل حركة
   ٣) كل الشاشات الست عشرة بأقسامها = ما يظهر بعد إعادة التحميل  (لا شاشة على رقمٍ قديم)
