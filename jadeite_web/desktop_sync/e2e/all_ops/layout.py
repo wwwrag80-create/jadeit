@@ -58,5 +58,5 @@ def period_bar(what):
 app.show_home_screen(); period_bar("الشهر الحالي"); shown = app.current_display_month
 G.missing_rows = lambda self, month=None: [] if self.current_display_month == shown else [{}] * 12
 app.combo_active_period.set("2025-01"); app.on_period_changed("2025-01"); period_bar("شهرٌ مضى له صفوفٌ ناقصة")
-x = lambda w: w.winfo_rootx(); clear = [w for w in walk(app.period_column) if isinstance(w, ctk.CTkButton) and "تصفير" in label(w)]
+x = lambda w: w.winfo_rootx(); clear = [w for w in walk(app.period_column) if isinstance(w, ctk.CTkButton) and w.winfo_manager() and "تصفير" in label(w)]
 ok(app.btn_missing_rows.winfo_manager() and (not clear or 0 < x(clear[0]) - x(app.btn_missing_rows) - app.btn_missing_rows.winfo_width() < 20), "و«صفوف ناقصة» يسار «تصفير البيانات» مباشرة")
