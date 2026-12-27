@@ -505,7 +505,7 @@ for fn in ('"submit_unified_op"', '"submit_casting_op"', '"submit_polish_op"', '
 assert "self.stage_sale_row()" in member("live_sale_post") and "self.commit_sale_invoice()" in member("live_sale_post")
 assert '"update_set_move"' in member("live_do_move") and '"delete_set_move"' in member("live_do_move")
 assert 'params.get("c") != "1"' in member("live_do_move")
-assert "self.unified_op_fields(" in member("render_unified_fields"), "خانات الشاشة والرابط من مصدرٍ واحد"
+assert "self.unified_op_fields(" in member("unified_form_fields") and "self.unified_form_fields(cat)" in member("render_unified_fields"), "خانات الشاشة والرابط من مصدرٍ واحد"
 html = member("live_html")
 assert html.count("esc(") >= 15 and 'onchange="this.form.submit()"' in html
 assert ns["live_escape"]('"><script>x</script>') == "&quot;&gt;&lt;script&gt;x&lt;/script&gt;"

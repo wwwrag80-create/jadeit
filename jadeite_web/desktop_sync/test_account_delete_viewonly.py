@@ -21,7 +21,7 @@ def member(name):
 
 MEMBERS = ("UNDO_LIMIT", "INVOICE_COLUMNS", "OPENING_ACCOUNT", "DELETED_ACCOUNTS_KEY", "deleted_account_names",
            "_store_deleted_accounts", "revive_deleted_accounts", "system_account_names", "delete_account", "get_supplier_name_values",
-           "get_supplier_name_values_no_mustarja", "get_account_statement_options", "save_name_to_db",
+           "get_supplier_name_values_no_mustarja", "get_account_statement_options", "save_name_to_db", "mark_all_screens_dirty", "SCREEN_REFRESHERS",
            "set_setting", "get_setting", "push_undo", "_close_undo_step", "_undo_note_row", "_undo_note_name",
            "undo_step_label", "can_undo", "apply_undo_step", "invoice_from_row", "delete_worker_from_db",
            "check_delete_permission", "view_only_blocked", "save_invoice_to_db", "guard_stale_write", "invalid_movement_numbers", "warn_invalid_number", "MOVEMENT_NUMBER_FIELDS", "MOVEMENT_NUMBER_LIMIT", "LOCKED_PERIODS_KEY", "locked_periods", "is_period_locked", "period_lock_blocked", "CHANGE_LOG_SQL", "CHANGE_LOG_FIELDS", "BIN_TABLE_SQL", "BIN_CONTEXT_SQL", "BIN_TRIGGER_SQL", "DELETE_REASONS", "ensure_recycle_bin", "_bin_reason", "delete_reason_hint", "_log_change", "_change_detail", "_log_auto_fix", "undo_step_periods", "_view_only_restore",

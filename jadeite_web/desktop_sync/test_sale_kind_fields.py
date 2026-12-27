@@ -154,7 +154,7 @@ print("✔ التحويل إلى الماس يجعل «الأحجار بعد ا�
 
 # ═══ ٤) الخانة المخفية لا تُقرأ، ولا يُتنقّل إليها، وعمودها خارج الجدول ═══
 stage = member("stage_sale_row")
-assert "hidden = self.sale_hidden_keys()" in stage and "if key in hidden: return 0.0" in flat(stage)
+assert "hidden = self.sale_hidden_keys()" in stage and "return 0.0 if key in hidden else (self._read_weight(entry) or 0.0)" in stage
 assert 'diamond_v = safe_val(self.sale_diamond, "الماس")' in stage
 assert '"البيان": "" if "البيان" in hidden else self.sale_row_note.get().strip()' in stage
 build = member("build_sales_tab")

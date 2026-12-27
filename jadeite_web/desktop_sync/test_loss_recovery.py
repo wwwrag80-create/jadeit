@@ -68,7 +68,7 @@ METHODS = [
     # الوارد والقيد اليومي
     "submit_inbound", "submit_journal_entry",
     # الكاستنج
-    "get_cast_operation", "_read_weight", "submit_casting_op", "submit_casting_loss_op", "post_casting_loss",
+    "get_cast_operation", "_read_weight", "submit_casting_op", "submit_casting_loss_op", "reject_bad_weights", "post_casting_loss",
     "note_head", "with_note_head",
     "submit_casting_recovery_op", "collect_stage_ops_rows", "render_stage_ops_table", "section_ops_khayas_text",
     "is_row_recovery", "is_recovery_op", "row_sort_key", "stage_row_extra", "norm_row_no",

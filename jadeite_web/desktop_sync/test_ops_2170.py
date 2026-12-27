@@ -263,6 +263,11 @@ assert not lib.windows and lib.made == 2
 c.depth = 0; lib.blit = 0; c.raise_(); c.lower(); r.run()
 assert not lib.windows and lib.handles == 0, "تعذّر تصوير النافذة: لا ستارة ولا مقابض باقية"
 r, lib, c = curtain(); c.api = None; c.raise_(); c.lower(); assert not r.jobs
+# ما يُنهى قبل الرفع (ضبط أعمدة الجداول المؤجَّل): والستارة ما زالت فوق النافذة، وخطؤه لا يُبقيها
+r, lib, c = curtain(); seen = []; c.settle = lambda: seen.append(len(lib.windows)); c.raise_(); c.lower(); r.run(0); r.run(0)
+assert seen and set(seen) == {1} and not lib.windows
+c.settle = lambda: 1 / 0; c.raise_(); c.lower(); r.run(0); r.run(0); assert not lib.windows and logged; logged.clear()
+assert "ScreenCurtain(self, self.flush_table_fits)" in member("frozen_redraw") and "due[str(t)] = (t, refit)" in member("fit_columns_to_content")
 frozen = member("frozen_redraw")
 assert "finally:" in frozen and "curtain.lower()" in frozen and "winfo_viewable()" in frozen
 print("✔ الستارة: واحدةٌ مهما تداخلت الانتقالات، تُرفع بعد الرسم، ولا تبقى أبداً (المهلة ترفعها)، ولا مقابض متروكة")

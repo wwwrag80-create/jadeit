@@ -34,7 +34,7 @@ ns = {"re": re, "os": os, "sqlite3": sqlite3, "datetime": datetime, "MEMO_STATUS
       "KHAYAS_MARK_NET": 9.0, "KHAYAS_MARK_ASSEMBLER": 5.0}
 exec("class Base:\n" + "\n".join(textwrap.indent(member_src(m), "    ") for m in
                                  ("_DATE_RE", "_PERIOD_RE", "JOURNAL_TYPES", "statement_balance",
-                                  "run_integrity_checks", "integrity_report_text")), ns)
+                                  "run_integrity_checks", "SALE_TYPES", "edit_copies", "integrity_report_text")), ns)
 
 P = ["2026-08", "2026-09"]
 

@@ -3006,8 +3006,9 @@ class ScreenCurtain:
     MAX_MS = 900
     PASSES = 2
 
-    def __init__(self, root):
+    def __init__(self, root, settle=None):
         self.root, self.hwnd, self.depth, self.jobs = root, None, 0, []
+        self.settle = settle                          # ما يُنهى قبل الرفع (ضبط أعمدة الجداول المؤجَّل)
         self.api = self._load()
 
     @staticmethod
@@ -3115,10 +3116,17 @@ class ScreenCurtain:
         self.paint_now()
         if self.hwnd is not None:
             self.jobs.append(self.root.after(0, self._finish, self.PASSES))
+        elif self.settle is not None:
+            self.root.after(0, self.settle)          # بلا ستارة: ضبط الأعمدة فوراً بعد أخذ الجدول عرضه، لا بعد خُمس ثانية
 
     def _finish(self, left):
         """الرسم في Tk على مرحلتين: ويندوز يطلب الرسم (RedrawWindow) فتدخل أحداثه الطابور، ثم تُرسم الأدوات بعد معالجتها.
         المؤقّت الفوري يأتي بعدها دائماً — فتُعاد الدورة PASSES مرة حتى لا يبقى إطارٌ بلا خلفيته، ثم تُرفع الستارة"""
+        if self.settle is not None:
+            try:
+                self.settle()
+            except Exception as e:
+                log_cloud_error("تعذّر إنهاء ما قبل رفع الستارة", e)
         self.paint_now()
         if left > 1:
             self.jobs.append(self.root.after(0, self._finish, left - 1))
@@ -11123,6 +11131,44 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 pass
         self._warm_job = self.after(delay, lambda: self._prebuild_screens(self.warm_order()))
 
+    def realize_hidden(self, root):
+        """نوافذ الأدوات المطوية (تبويبٌ أو قسمٌ لم يُفتح) تُنشأ في الفراغ لا عند أول فتح — وهي أبطأ ما في أول فتحٍ على ويندوز.
+        يرجع عدد ما أُنشئ"""
+        made, stack = 0, [root]
+        while stack:
+            w = stack.pop()
+            try:
+                if not w.winfo_ismapped():
+                    w.winfo_id()                     # Tk ينشئ نافذة الأداة عند طلب رقمها
+                    made += 1
+                stack.extend(w.winfo_children())
+            except Exception:
+                continue
+        return made
+
+    def warm_inside(self):
+        """خطوةٌ واحدة: قسمٌ من مراحل التصنيع يُبنى قبل أن يُفتح، ثم خانات المصنعين والمركبين. يرجع True ما دام بقي شيء"""
+        if "مراحل التصنيع" not in getattr(self, "_built_screens", set()):
+            return False
+        for stage, (container, _b) in getattr(self, "_stage_builders", {}).items():
+            if id(container) not in self._built_stage_containers:
+                self.build_stage_on_demand(stage)
+                self.realize_hidden(container)
+                return True
+        forms = self.__dict__.setdefault("_unified_forms", {})
+        for cat in ("المصنعين", "المركبين"):
+            fields = self.unified_form_fields(cat)
+            if (cat, tuple(fields)) not in forms:
+                form = forms[(cat, tuple(fields))] = self._build_unified_form(cat, fields)
+                self.realize_hidden(form["frame"])
+                return True
+        for name in list(self._built_screens):
+            if name not in self.__dict__.setdefault("_realized_screens", set()) and name in self.tabview._wrappers:
+                self._realized_screens.add(name)
+                if self.realize_hidden(self.tabview._wrappers[name]):
+                    return True
+        return False
+
     def _prebuild_screens(self, names):
         """يجهّز الشاشات المطلوبة تباعاً في الخلفية بلا إظهارها: يبني ما لم يُبنَ،
         ويحدّث ما تغيّرت بياناته — شاشة واحدة في كل خطوة.
@@ -11132,7 +11178,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         """
         self._warm_job = None
         names = [n for n in names if self.screen_needs_warm(n)]
-        if not names:
+        if not names and self.__dict__.get("_inside_warm"):
             return
         if not getattr(self, "_input_watch", False):
             self._input_watch = True
@@ -11145,6 +11191,15 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         if (time.monotonic() - getattr(self, "_last_user_input", 0.0) < 1.5
                 or getattr(self, "_intro_cv", None) is not None):
             self._warm_job = self.after(700, lambda: self._prebuild_screens(names))
+            return
+        if not names:                       # الشاشات كلها جاهزة: ما بداخلها (الأقسام والتبويبات المطوية)
+            try:
+                self._inside_warm = not self.warm_inside()
+            except Exception as e:
+                log_cloud_error("تعذّر تجهيز أقسام الشاشات مسبقاً", e)
+                self._inside_warm = True
+            if not self._inside_warm:
+                self._warm_job = self.after(self.WARM_STEP_MS, lambda: self._prebuild_screens([]))
             return
         # خطوة واحدة صغيرة في كل مرة (بناء، أو تحديث، أو رسم مسبق) — فأطول توقّف
         # محتمل تحت يد المستخدم جزء من شاشة واحدة لا شاشة كاملة
@@ -16307,6 +16362,19 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             widths[i] = max(20, widths[i] + diff)
         return widths
 
+    def flush_table_fits(self):
+        """(2.17) ضبط الأعمدة المؤجَّل يُنفَّذ الآن: جدولٌ أخذ عرضه الحقيقي والستارة ما زالت فوقه — فلا تُرى أعمدته تتحرك بعد رفعها"""
+        due = self.__dict__.get("_fits_due") or {}
+        for path, (tree, refit) in list(due.items()):
+            due.pop(path, None)
+            try:
+                if not tree.winfo_exists():
+                    continue
+                tree.after_cancel(tree._fit_job)
+                refit()
+            except Exception:
+                continue
+
     def fit_columns_to_content(self, tree, table_key=None, min_width=46, max_width=200, padding=16):
         """يضبط أعمدة الجدول على محتواها ثم يوزّع عرضه عليها فيملؤه تماماً.
 
@@ -16485,8 +16553,13 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                             t.after_cancel(job)
                         except Exception:
                             pass
-                    t._fit_job = t.after(200, lambda: self.fit_columns_to_content(
-                        t, k, min_width, max_width, padding))
+                    due = self.__dict__.setdefault("_fits_due", {})
+
+                    def refit():
+                        due.pop(str(t), None)
+                        self.fit_columns_to_content(t, k, min_width, max_width, padding)
+                    t._fit_job = t.after(200, refit)
+                    due[str(t)] = (t, refit)
 
                 tree.bind("<Configure>", on_resize, add="+")
                 tree._fit_bound = True
@@ -19650,7 +19723,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         try:
             # نافذة غير ظاهرة أصلاً (أو تحت غطاء الدخول): لا ستارة
             if self.winfo_viewable() and getattr(self, "_intro_cv", None) is None:
-                curtain = self.__dict__.setdefault("_curtain", None) or ScreenCurtain(self)
+                curtain = self.__dict__.setdefault("_curtain", None) or ScreenCurtain(self, self.flush_table_fits)
                 self._curtain = curtain
                 curtain.raise_()
             yield
@@ -22657,12 +22730,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         # الاسم قد يأتي من القائمة حاملاً علامة الاتجاه، فيُنظَّف قبل أي استخدام
         name = self.clean_name(name)
         self.current_win_entries = {}
-        # تم إزالة تفريغ النوع من هنا ليحتفظ بآخر قيمة في حال تم تعيينها سابقاً
-        if not hasattr(self, 'selected_qabd_type'):
-            self.selected_qabd_type = "عام"
-        if not hasattr(self, 'selected_sarf_type'):
-            self.selected_sarf_type = "ذهب"
-            
+        # نوعا القبض والصرف لا يُفرَّغان هنا: يبقى آخر اختيار
         cat = self.current_op_cat
         if cat == "الآلة/المكائن":
             if name == "الكاستينج":
@@ -22673,14 +22741,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 fields = [("before", "قبل "), ("after", "بعد ")]
             self.current_win_labels = dict(fields)
         else:
-            # خانات المصنعين أو المركبين — من مصدرٍ واحد مع نماذج الرابط المباشر (unified_op_fields)؛
-            # المصنعون: «رقم الصف» أول خانة. والمركبون (2.14.0 بطلب المستخدم): «رقم الصف» بعد «رقم التشغيل» — رقمٌ مسجّل
-            # يملؤها بصفّه، وفارغةٌ ← صفٌّ جديد تلقائياً. (ترقيم خانات الرابط f0… من unified_op_fields لا يتغيّر)
-            fields = self.unified_op_fields(cat if cat == "المركبين" else "المصنعين")
-            if cat == "المركبين":
-                row_f = next(f for f in fields if f[0] == "رقم الصف")
-                fields = [f for f in fields if f is not row_f]
-                fields.insert(next(i for i, f in enumerate(fields) if f[0] == "رقم التشغيل") + 1, row_f)
+            fields = self.unified_form_fields(cat)
             self.current_win_labels = self.unified_op_labels(cat)
         # عرض كل حقول العملية في صف أفقي واحد مضغوط (تسمية أعلى وخانة أصغر أسفلها)، بأعمدة متساوية تتمدّد مع عرض الشاشة.
         # (2.17) لكل قسمٍ نموذجه: يُبنى مرة ثم يُطوى ويُعاد بخاناتٍ فارغة — كانت الخانات تُهدم وتُبنى مع كل اسمٍ وكل قسم
@@ -22708,6 +22769,19 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         # تحديث كشف حركة العامل/المكينة المعروض أسفل الشاشة فور تغيير الاختيار
         self.refresh_op_ledger_table()
+
+    def unified_form_fields(self, cat):
+        """خانات المصنعين أو المركبين بترتيبها على الشاشة — من مصدرٍ واحد مع نماذج الرابط المباشر (unified_op_fields)؛
+        المصنعون: «رقم الصف» أول خانة. والمركبون (2.14.0 بطلب المستخدم): «رقم الصف» بعد «رقم التشغيل» — رقم تشغيلٍ مسجّل
+        يملؤها بصفّه، وفارغةٌ ← صفٌّ جديد تلقائياً. (ترقيم خانات الرابط f0… من unified_op_fields لا يتغيّر)"""
+        fields = self.unified_op_fields(cat if cat == "المركبين" else "المصنعين")
+        if cat == "المركبين":
+            row_f = next(f for f in fields if f[0] == "رقم الصف")
+            fields = [f for f in fields if f is not row_f]
+            fields.insert(next(i for i, f in enumerate(fields) if f[0] == "رقم التشغيل") + 1, row_f)
+        return fields
+
+    selected_qabd_type, selected_sarf_type = "عام", "ذهب"          # نوع القبض ونوع الصرف المختاران
 
     def _build_unified_form(self, cat, fields):
         """خانات قسمٍ في إطارٍ واحد: {"frame", "entries": {الخانة: الأداة أو (الأداة، زر النوع)}, "order": [الأدوات]}"""

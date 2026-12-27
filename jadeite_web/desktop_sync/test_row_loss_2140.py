@@ -279,8 +279,8 @@ assert a.restore_cross_losses(g) == (0, 0, []) and a.offer_cross_loss_restore() 
 print("✔ الفترة المقفلة والصف المكتوب من جديد وما تُراجع عنه وما قبل «المحذوفات»: كلٌّ بحاله، ولا تكرار")
 
 # ═══ ٥) الشاشة ═══
-render = ast.get_source_segment(src, funcs["render_unified_fields"])
-assert 'f[0] == "رقم التشغيل") + 1, row_f)' in render, "المركبون: «رقم الصف» بعد «رقم التشغيل»"
+render = ast.get_source_segment(src, funcs["unified_form_fields"])
+assert 'f[0] == "رقم التشغيل") + 1, row_f)' in render and "self.unified_form_fields(cat)" in src, "المركبون: «رقم الصف» بعد «رقم التشغيل»"
 unified = ast.get_source_segment(src, funcs["unified_op_fields"])
 assert unified.index('"رقم الصف"') < unified.index('"صرف ذهب"'), "ترتيب خانات الرابط f0… لم يتغيّر"
 layout = ast.get_source_segment(src, funcs["create_layout"])
