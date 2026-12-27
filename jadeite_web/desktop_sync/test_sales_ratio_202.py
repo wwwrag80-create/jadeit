@@ -40,7 +40,7 @@ for fn in ("sale_standing_weight", "sale_bound_weight"):
 MEMBERS = ("ADD_PCT_LABEL", "RECENT_PCTS_SETTING", "pct_text", "recent_discount_pcts", "discount_pct_choices",
            "note_recent_pct", "discount_pct_menu", "sale_row_pct", "SALE_CHANGE_FIELDS", "SALE_EDIT_FIELDS", "sale_value_present", "sale_row_changes",
            "sale_change_text", "sale_invoice_changes", "sale_rows_totals", "SALE_TOTAL_LABELS", "sale_changes_brief",
-           "sale_edit_summary", "_SET_DIGITS", "normalize_set_number", "inv_period", "ASSEMBLER_KHAYAS_STATUSES",
+           "sale_edit_summary", "SALE_ROW_NOTE_BLANK", "_SET_DIGITS", "normalize_set_number", "inv_period", "ASSEMBLER_KHAYAS_STATUSES",
            "SALE_TYPES", "set_worker_groups", "set_worker_index", "set_manufacturer_names", "set_sale_info", "set_sale_lines",
            "get_invoice_group_data", "SALE_NOTE_SEP", "sale_note_of", "SALE_ROW_NUM_KEYS", "sale_rows_from_form",
            "next_free_sale_row_number", "SALE_KIND_GOLD", "SALE_KIND_DIAMOND", "SALE_KIND_DERIVED",
