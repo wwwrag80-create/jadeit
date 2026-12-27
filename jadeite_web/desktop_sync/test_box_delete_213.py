@@ -122,7 +122,7 @@ app.set_box_hidden("التلميع", False, step)
 assert not app.box_hidden("التلميع") and step["settings"]["hidden_boxes_v1"] == '["التلميع"]'
 print("✔ الصندوق الأساسي يُخفى بعد حذفه ويعود بحركة أو بـ«إظهار صندوق مخفي» — والتراجع يحفظ القيمة السابقة")
 
-assert "self.set_box_hidden(stage_name, True, step)" in dele and "self.categories[stage_name] = []" in dele
+assert "self.set_box_hidden(stage_name, True, step)" in dele and "self.categories[stage_name] = [n for n in" in dele and "if n in kept]" in dele
 for fn in ("refresh_stage_buttons", "refresh_khayas_category_buttons", "refresh_losses_cards"):
     assert "self.box_hidden(" in member(fn), fn
 assert "self._hidden_boxes = None" in member("load_data_from_db")

@@ -26,7 +26,7 @@ class Box:
 
 ns = {"sys": sys, "re": re, "sqlite3": sqlite3, "datetime": datetime, "time": time, "contextlib": contextlib, "messagebox": Box(),
       "log_cloud_error": lambda *a: None, "IS_ADMIN_BUILD": False}
-MEMBERS = ["UNDO_LIMIT", "INVOICE_COLUMNS", "invoice_from_row", "push_undo", "_close_undo_step", "_undo_note_row", "save_invoice_to_db",
+MEMBERS = ["RETIRED_WORKERS_KEY", "retired_workers", "worker_names", "UNDO_LIMIT", "INVOICE_COLUMNS", "invoice_from_row", "push_undo", "_close_undo_step", "_undo_note_row", "save_invoice_to_db",
            "_save_failed", "guard_stale_write", "invalid_movement_numbers", "warn_invalid_number", "MOVEMENT_NUMBER_FIELDS",
            "MOVEMENT_NUMBER_LIMIT", "LOCKED_PERIODS_KEY", "locked_periods", "is_period_locked", "period_lock_blocked", "CHANGE_LOG_SQL",
            "CHANGE_LOG_FIELDS", "_log_change", "_change_detail", "abort_step", "apply_undo_step", "_DATE_DIGITS", "_SET_DIGITS",
@@ -37,6 +37,7 @@ MEMBERS = ["UNDO_LIMIT", "INVOICE_COLUMNS", "invoice_from_row", "push_undo", "_c
            "machine_fields", "move_edit_specs", "movement_name_mates", "move_from_edit", "save_edited_move", "worker_row_invoices",
            "worker_row_number_taken", "moved_row_number", "next_row_number", "norm_row_no", "register_movement_name", "journal_partner", "_apply_move_edit",
            "update_inbound_move", "update_journal_entry", "update_machine_move", "update_set_move", "set_move_editable"]
+ns["json"] = __import__("json")
 exec("class Base:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in MEMBERS), ns)
 CUR = "2026-12"
 REC = "مسترجع كاستنج"

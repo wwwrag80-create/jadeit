@@ -33,11 +33,12 @@ class Box:
 box, logged = Box(), []
 ns = {"sys": sys, "re": re, "sqlite3": sqlite3, "datetime": datetime, "time": time, "contextlib": contextlib, "messagebox": box,
       "log_cloud_error": lambda *a: logged.append(a), "IS_ADMIN_BUILD": False}
-MEMBERS = ["UNDO_LIMIT", "INVOICE_COLUMNS", "invoice_from_row", "push_undo", "_close_undo_step", "_undo_note_row", "save_invoice_to_db",
+MEMBERS = ["RETIRED_WORKERS_KEY", "retired_workers", "worker_names", "UNDO_LIMIT", "INVOICE_COLUMNS", "invoice_from_row", "push_undo", "_close_undo_step", "_undo_note_row", "save_invoice_to_db",
            "_save_failed", "guard_stale_write", "invalid_movement_numbers", "warn_invalid_number", "MOVEMENT_NUMBER_FIELDS",
            "MOVEMENT_NUMBER_LIMIT", "LOCKED_PERIODS_KEY", "locked_periods", "is_period_locked", "period_lock_blocked", "CHANGE_LOG_SQL",
            "CHANGE_LOG_FIELDS", "_log_change", "_change_detail", "edit_copies", "_read_weight", "reject_bad_weights",
            "confirm_movement_rename", "movement_name_mates", "register_movement_name", "_DATE_DIGITS", "add_new_period_ui", "SCREEN_NAME_LISTS", "sync_name_lists"]
+ns["json"] = __import__("json")
 exec("class Base:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in MEMBERS), ns)
 CUR = "2026-12"
 
@@ -197,7 +198,7 @@ print("✔ قوائم الأسماء في كل شاشة = المسجّل الآ�
 
 # ═══ ٥) الواجهة ═══
 lay = src[src.index("btn_add_period = "):]
-assert 'btn_clear_system.pack(side="right", padx=5, after=btn_add_period)' in lay and "CTkButton(period_frame, text=\"⚠️ تصفير البيانات\"" in lay
+assert 'btn_clear_system.pack(side="right", padx=3, after=btn_add_period)' in lay and "CTkButton(period_frame, text=\"⚠️ تصفير البيانات\"" in lay
 print("✔ «تصفير البيانات» بعد «شهر جديد» مباشرة")
 
 
