@@ -266,7 +266,7 @@ assert '("restore", 40)' in member("_build_login_form", "LoginWindow") and "if n
 pend = member("_apply_pending_restore", "LoginWindow")
 assert pend.index("acquire_db_lock(") < pend.index("restore_staged_backup(")
 bar = member("build_gold_price_bar")
-for part in ("brand_display_name", "lbl_bar_date", "lbl_bar_link", "self.lbl_access = ", "self.flow_wrap(self.gold_bar, self._bar_blocks"):
+for part in ("brand_display_name", "lbl_bar_date", "self.lbl_access = ", "self.flow_wrap(self.gold_bar, self._bar_blocks"):
     assert part in bar, part
 assert "self.bar_changed()" in member("_on_gold_price") and "self.bar_changed()" in member("set_bar_pill"), "نصٌّ تغيّر ← يُعاد الرصف"
 print("✔ البرنامج: من شاشة الدخول ومن داخله بالخطوات نفسها، ولا كتابة فوق المستعاد، والشريط السفلي خاناتٌ تُرصف عند كل تغيير")

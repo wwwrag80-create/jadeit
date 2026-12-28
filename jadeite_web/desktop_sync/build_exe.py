@@ -60,6 +60,13 @@ FONT_FILES = ("fonts/IBMPlexSansArabic-Regular.ttf", "fonts/IBMPlexSansArabic-Bo
 RUNTIME_PACKAGES = (("customtkinter", "customtkinter"), ("PIL", "Pillow"),
                     ("reportlab", "reportlab"), ("arabic_reshaper", "arabic-reshaper"),
                     ("bidi", "python-bidi"), ("supabase", "supabase"), ("serial", "pyserial"))
+# ملف تثبيت كل نسخة: رقمها عند ويندوز (لا يتغيّر أبداً: به تُعرف الترقية)، واسمها، ومجلدها، واسم ملفها
+SETUPS = {
+    "client": {"id": "8E4A1D2B-5C77-4E0B-9F1A-6B2D3C4E5F60", "title": "نظام المصنع",
+               "folder": "FactorySystem", "file": "Factory-Client-Setup"},
+    "admin": {"id": "C3F7B0A4-2E19-4D68-A5B7-91D04E6C8F23", "title": "نظام المصنع - المدير",
+              "folder": "FactorySystemAdmin", "file": "Factory-Admin-Setup"},
+}
 
 SECRET_PATTERNS = (
     re.compile(rb"sb_secret_[A-Za-z0-9_-]{8,}"),
@@ -212,6 +219,16 @@ def main():
         cmd += ["--add-data", f"{f}{os.pathsep}."]
     for d in DATA_DIRS:
         cmd += ["--add-data", f"{d}{os.pathsep}{d}"]
+    if args.target == "admin":
+        # حزمة العملاء بالإصدار نفسه داخل نسخة المدير الكاملة أيضاً (كانت في حزمة ‎.jup وحدها): يجدها «📢 نشر للعملاء»
+        import make_update_package
+        holder = os.path.join(HERE, "build", "client_package")
+        shutil.rmtree(holder, ignore_errors=True)
+        os.makedirs(holder)
+        os.replace(make_update_package.build_package("client", holder, allow_missing_notes=True),
+                   os.path.join(holder, "client.jup"))
+        cmd += ["--add-data", f"{os.path.join(holder, 'client.jup')}{os.pathsep}."]
+        ok("حزمة العملاء (client.jup) داخل نسخة المدير")
     cmd.append(t["source"])
     run(cmd, "PyInstaller")
 
@@ -242,9 +259,12 @@ def main():
             if os.path.exists(p)), None)
         if not iscc:
             fail("أداة Inno Setup 6 غير مثبّتة (ISCC.exe) — ثبّتها من jrsoftware.org أو ابنِ بلا --installer")
-        setup_name = f"Factory-{'Client' if args.target == 'client' else 'Admin'}-Setup-{version}"
+        info = SETUPS[args.target]
+        setup_name = f"{info['file']}-{version}"
         run([iscc, f"/DAppVersion={version}", f"/DAppSrc={folder}", f"/DAppExe={name}.exe",
-             f"/DOutDir={os.path.join(HERE, 'dist')}", f"/DOutName={setup_name}", "installer.iss"], "ملف التثبيت")
+             f"/DOutDir={os.path.join(HERE, 'dist')}", f"/DOutName={setup_name}",
+             f"/DAppGuid={info['id']}", f"/DAppTitle={info['title']}", f"/DAppFolder={info['folder']}",
+             f"/DAppKind={args.target}", "installer.iss"], "ملف التثبيت")
         setup = os.path.join(HERE, "dist", setup_name + ".exe")
         if not os.path.exists(setup):
             fail(f"لم يُنشأ ملف التثبيت {setup}")

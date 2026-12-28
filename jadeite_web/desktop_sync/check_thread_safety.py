@@ -65,11 +65,6 @@ elif "daemon=True" not in scl:
     problems.append("خيط الميزان ليس daemon")
 else:
     checks.append("scale_reader: خيط daemon ولا يلمس الواجهة")
-tick = next((m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == "_scale_tick"), None)
-if tick is None or "self.after(" not in ast.get_source_segment(src, tick):
-    problems.append("مؤشر الميزان لا يُحدَّث عبر after من خيط الواجهة")
-else:
-    checks.append("مؤشر الميزان يُحدَّث من خيط الواجهة بـ after (القارئ لا يلمسها)")
 
 for c in checks:
     print("✔", c)

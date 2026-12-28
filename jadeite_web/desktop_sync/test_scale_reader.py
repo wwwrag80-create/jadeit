@@ -156,11 +156,12 @@ assert app.insert_scale_weight(e3) is False and "سالب" in app.toasts[-1][1]
 print("✔ القراءة المتحرّكة تُنتظر حتى تثبت (٣ ثوانٍ) ثم تنبيه، والوزن السالب يُرفض")
 
 # الربط في البرنامج
-ind = body("build_scale_indicator")
-assert 'self.bind_all("<F2>", self._on_scale_key, add="+")' in ind and "self.open_scale_settings," in ind
-assert "self.after(500, self._scale_tick)" in body("_scale_tick")
+ind = body("bind_scale_keys")
+assert 'self.bind_all("<F2>", self._on_scale_key, add="+")' in ind and "self.open_scale_settings()" in ind and "<Control-F2>" in ind
+assert "self.start_scale_reader()" in ind and "lbl_scale" not in src and "_scale_tick" not in src, "(2.17.4) لا خانة للميزان أسفل الشاشة"
+assert "أسفل الشاشة" not in body("insert_scale_weight")
 assert "self.scale_reader.stop(" in body("on_app_closing")
-assert "if not IS_ADMIN_BUILD:\n            self.build_scale_indicator()" in src
+assert "if not IS_ADMIN_BUILD:\n            self.bind_scale_keys()" in src
 start = body("start_scale_reader")
 assert "scale_reader.ScaleReader(conf[\"port\"], conf[\"baud\"]" in start and "old.stop(" in start
 settings = body("open_scale_settings")
@@ -169,7 +170,7 @@ for key in ("scale_enabled", "scale_port", "scale_baud", "scale_preset"):
 bx = io.open(os.path.join(HERE, "build_exe.py"), encoding="utf-8").read()
 assert '"scale_reader"' in bx and '("serial", "pyserial")' in bx
 assert "pyserial" in io.open(os.path.join(HERE, "requirements-desktop.txt"), encoding="utf-8").read()
-print("✔ مؤشر الميزان في الشريط السفلي (يفتح الإعداد)، F2 في كل النوافذ، الإعداد لهذا الجهاز، "
+print("✔ الميزان بلا خانةٍ أسفل الشاشة: F2 في كل النوافذ وCtrl+F2 لإعداده، الإعداد لهذا الجهاز، "
       "والإيقاف عند الإغلاق — ونسخة المدير بلا ميزان")
 
 print("\n✅ الميزان الإلكتروني سليم")

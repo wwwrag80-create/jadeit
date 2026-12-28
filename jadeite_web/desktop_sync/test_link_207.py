@@ -457,11 +457,12 @@ btn = member("update_live_button")
 assert "🔗 مباشر · يعمل" in btn and "⛔ مباشر · منقطع" in btn and "self.update_live_button()" in member("update_link_indicator")
 assert "_HoverTip(self.btn_live_view, self.live_guard_tip)" in src and "lbl_link_guard" not in src, \
     "(2.07.3) الحارس داخل زر «مباشر» لا أسفل الشاشة"
+assert "lbl_bar_link" not in src and "update_link_pill" not in src, "(2.17.4) لا خانة للرابط أسفل الشاشة: حاله في زر «مباشر» وحده"
 assert "الحارس يفحص الطريق لحظة بلحظة ويصلحه وحده." in member("live_guard_lines") and "انقر لفتح «رابط المدير»." in \
     member("live_guard_tip")
 win = member("open_live_view_dialog")
 assert "السماح بالتسجيل من الرابط" not in win and "📖 الخطوات" not in win and "رابطٌ ثابت لا يتغير" not in win
 assert "self.live_guard_lines(events=3)" in win
-print("✔ (2.07.1) الحارس في الشريط السفلي («🔗 رابط المدير يعمل» وآخر فحصٍ وأحداثه، والنقر يفتح النافذة)، والنافذة بلا شروح "
+print("✔ (2.07.1) الحارس في زر «مباشر» وحده («🔗 رابط المدير يعمل» وآخر فحصٍ وأحداثه، والنقر يفتح النافذة)، والنافذة بلا شروح "
       "ولا «السماح» — كله تلقائي")
 print("\n✅ 2.07: رابط المدير الكامل — الخادم والأمان والأقفال والترحيل الذرّي والحارس سليمة")

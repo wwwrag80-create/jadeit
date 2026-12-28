@@ -334,6 +334,18 @@ assert "askyesno" not in fast and "self.perform_backup()" in fast and "progress.
 assert 'env=clean_relaunch_env()' in body("_relaunch") and 'env=clean_relaunch_env()' in body("_swap_to_update")
 build_src = io.open(os.path.join(os.path.dirname(os.path.abspath(TARGET)), "build_exe.py"), encoding="utf-8").read()
 assert "make_update_package.build_package(args.target" in build_src
+# (2.17.4) ملف تثبيتٍ لكل نسخة: رقمها عند ويندوز ثابت (به تُعرف الترقية)، ونسخة المدير الكاملة تحمل حزمة العملاء
+import build_exe
+ids = {k: v["id"] for k, v in build_exe.SETUPS.items()}
+assert ids == {"client": "8E4A1D2B-5C77-4E0B-9F1A-6B2D3C4E5F60", "admin": "C3F7B0A4-2E19-4D68-A5B7-91D04E6C8F23"}
+assert len({v["folder"] for v in build_exe.SETUPS.values()}) == len({v["title"] for v in build_exe.SETUPS.values()}) == 2
+iss = io.open(os.path.join(os.path.dirname(os.path.abspath(TARGET)), "installer.iss"), encoding="utf-8-sig").read()
+for name in ("AppGuid", "AppTitle", "AppFolder", "AppKind", "AppVersion", "AppSrc", "AppExe", "OutDir", "OutName"):
+    assert "{#" + name + "}" in iss or f"#if {name} ==" in iss, name
+    assert f"/D{name}=" in build_src, name
+assert "PrivilegesRequired=lowest" in iss and "[UninstallDelete]" not in iss and "JadeiteERP" not in iss.split("[Code]")[0].split("[Setup]")[1], "البيانات لا يلمسها التثبيت ولا الإزالة"
+assert '"client.jup")}{os.pathsep}."' in build_src.replace("'", '"') and 'if args.target == "admin":' in build_src
+print("✔ ملف التثبيت: لكل نسخةٍ رقمها ومجلدها واسمها، بلا لمس البيانات، ونسخة المدير تحمل حزمة العملاء")
 print("✔ البرنامج: يفتح الإصدار المثبَّت قبل أي وحدة أو خط؛ النافذة تقبل ‎.jup وتثبّت بلا سؤال "
       "إضافي بشريط تقدّم ثم تفتح الجديد، وزر الرجوع؛ وبناء exe يصنع حزمة ‎.jup بجانبه")
 

@@ -132,7 +132,9 @@ def bar_ok(app, why):
     cut = [x for x in boxes if x[2] < x[4] - 1 or x[0] < 0 or x[0] + x[2] > W + 1 or x[1] + x[3] > H + 1]
     hit = [(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:]
            if a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]]
-    ok(len(boxes) >= 5 and not cut and not hit, f"الشريط السفلي ({why}): {len(boxes)} خانات كاملة بلا تداخل {cut or hit or ''}")
+    said = " ".join(str(b.cget("text")) for b in app._bar_blocks[1:])
+    ok("رابط" not in said and "الميزان" not in said, f"لا خانة للرابط ولا للميزان أسفل الشاشة:{said}")
+    ok(len(boxes) >= 4 and not cut and not hit, f"الشريط السفلي ({why}): {len(boxes)} خانات كاملة بلا تداخل {cut or hit or ''}")
 
 
 def finish():

@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.17.3"
+APP_VERSION = "2.17.4"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -19245,7 +19245,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.remove_legacy_casting_box()
         self.build_gold_price_bar()
         if not IS_ADMIN_BUILD:
-            self.build_scale_indicator()
+            self.bind_scale_keys()
             self.build_usb_indicator()            # (2.12) النسخ التلقائي للفلاشة
         self.build_home_screen()
         self.install_tab_guard()
@@ -19357,10 +19357,6 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.add_bar_pill(f"🏭 {name if len(name) <= 26 else name[:25] + '…'}", tip=name)
         self.lbl_bar_date = self.add_bar_pill("")
         self.bar_date_tick()
-        if getattr(self, "btn_live_view", None) is not None:
-            self.lbl_bar_link = self.add_bar_pill("🔗 الرابط: متوقف", self.open_live_view_dialog)
-            _HoverTip(self.lbl_bar_link, self.live_guard_tip)
-            self.update_link_pill()
         # مدة الاشتراك: في الشريط السفلي الظاهر على كل الشاشات. تظهر فقط لحساب حدّد له المدير مدة — update_access_ui
         self.lbl_access = ctk.CTkLabel(self.gold_bar, text="", height=26, corner_radius=8, fg_color=self.BAR_PILL_BG,
                                        font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"), text_color="#AFC3E0")
@@ -19436,25 +19432,6 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         except tk.TclError:
             pass
 
-    def update_link_pill(self):
-        """حال رابط المدير في خانته أسفل الشاشة (بلا إشعارات)"""
-        lbl = getattr(self, "lbl_bar_link", None)
-        if lbl is None:
-            return
-        live = self.__dict__.get("_live") or {}
-        guard, need = live.get("guard"), self.live_need()
-        if need:
-            text, color = "يحتاج تثبيت" if need == "install" else "يحتاج دخول", "#F5C26B"
-        elif live.get("server") is None:
-            text, color = "متوقف", "#C9D6E8"
-        elif guard is not None and guard.ok:
-            text, color = "يعمل ✔", "#9FE6B8"
-        elif guard is not None and guard.ok is False:
-            text, color = "منقطع", "#FF8A8A"
-        else:
-            text, color = "يتصل…", "#C9D6E8"
-        self.set_bar_pill(lbl, f"🔗 رابط المدير: {text}", color)
-
     # ═══ إشعار عابر (toast): رسالة نجاح/تنبيه قصيرة لا توقف العمل ولا تحتاج «موافق» ═══
     TOAST_COLORS = {"info": ("#1E3A5F", "#FFFFFF"), "success": ("#1F6E4A", "#FFFFFF"),
                     "warn": ("#8A5A00", "#FFFFFF"), "error": ("#B4343C", "#FFFFFF")}
@@ -19510,28 +19487,11 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.scale_reader.start()
         return self.scale_reader
 
-    def build_scale_indicator(self):
-        """مؤشر الميزان في الشريط السفلي (الضغط عليه يفتح الإعداد) و F2 في أي نافذة"""
-        bar = getattr(self, "gold_bar", None)
-        if bar is None:
-            return
-        self.lbl_scale = self.add_bar_pill("⚖️ الميزان", self.open_scale_settings, "الميزان الإلكتروني: اضغط للإعداد — وF2 داخل أي "
-                                           "خانة وزن يكتب القراءة المستقرة")
+    def bind_scale_keys(self):
+        """الميزان بلا خانةٍ في الشريط السفلي (2.17.4): F2 في أي خانة وزن يكتب القراءة، و Ctrl+F2 يفتح إعداده"""
         self.bind_all("<F2>", self._on_scale_key, add="+")
+        self.bind_all("<Control-F2>", lambda e: (self.open_scale_settings(), "break")[1], add="+")
         self.start_scale_reader()
-        self._scale_tick()
-
-    def _scale_tick(self):
-        """يحدّث مؤشر الميزان كل نصف ثانية من خيط الواجهة (القارئ لا يلمس الواجهة)"""
-        lbl = getattr(self, "lbl_scale", None)
-        try:
-            if lbl is None or not lbl.winfo_exists():
-                return
-            reader = getattr(self, "scale_reader", None)
-            self.set_bar_pill(lbl, reader.status_text() if reader is not None else "⚖️ الميزان: غير مضبوط")
-            self.after(500, self._scale_tick)
-        except Exception:
-            pass
 
     def _on_scale_key(self, event=None):
         widget = getattr(event, "widget", None) if event is not None else None
@@ -19546,7 +19506,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         """يكتب وزن الميزان المستقر في الخانة؛ ينتظر الثبات حتى ٣ ثوانٍ ثم ينبّه"""
         reader = getattr(self, "scale_reader", None)
         if reader is None:
-            self.toast("⚖️ الميزان غير مضبوط — اضغط مؤشر الميزان أسفل الشاشة لإعداده", "warn", parent=entry)
+            self.toast("⚖️ الميزان غير مضبوط — Ctrl+F2 لإعداده", "warn", parent=entry)
             return False
         if not isinstance(entry, tk.Entry):
             self.toast("ضع المؤشر في خانة الوزن ثم اضغط F2", "warn", parent=entry)
@@ -19821,6 +19781,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         ("Esc", "العودة للقائمة الرئيسية"),
         ("Enter / الأسهم", "الانتقال بين الخانات، وEnter في آخر خانة يرحّل"),
         ("F2", "كتابة وزن الميزان الإلكتروني المستقر في الخانة"),
+        ("Ctrl + F2", "إعداد الميزان الإلكتروني"),
         ("Ctrl + Z", "التراجع عن آخر حذف أو إقفال"),
         ("Ctrl + B", "تتبّع رقم تشغيل (امسح باركود التذكرة)"),
         ("Ctrl + F", "بحث شامل: حساب، رقم تشغيل، فاتورة مبيعات، رقم حركة"),
@@ -34372,9 +34333,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         return True
 
     def update_link_indicator(self):
-        """(2.07.3) حارس الرابط داخل زر «مباشر» وخانته في الشريط السفلي: كل ثانية (ولا يُعاد الرسم إلا إن تغيّرت حاله)"""
+        """(2.07.3) حارس الرابط داخل زر «مباشر» وحده (2.17.4: بلا خانةٍ في الشريط السفلي): كل ثانية (ولا يُعاد الرسم إلا إن تغيّرت حاله)"""
         self.update_live_button()
-        self.update_link_pill()
 
     def live_guard_lines(self, events=5):
         guard = (self.__dict__.get("_live") or {}).get("guard")
