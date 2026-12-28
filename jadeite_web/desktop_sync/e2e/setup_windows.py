@@ -102,12 +102,8 @@ try:
     for s in app.SIDEBAR_PRIMARY + app.SIDEBAR_SECONDARY:
         t = time.time(); app.navigate_to_screen(s[0]); app.update(); res["screens"].append([s[0], round(time.time() - t, 2)]); pump(0.25)
         if s[0] == "مراحل التصنيع":
-            pump(0.6)
-            from PIL import ImageGrab
-            try:
-                ImageGrab.grab().save(os.path.join(tempfile.gettempdir(), "setup_test_@KIND@.png"))
-            except Exception as e:
-                res["shot"] = str(e)
+            flag = os.path.join(tempfile.gettempdir(), "setup_shot_@KIND@")        # الصورة تأخذها عملية الاختبار
+            pump(0.6); open(flag, "w").close(); pump(2.5)
     app.print_generic_table_screen("تجربة", ["الاسم", "الوزن"], [2, 1], [["مصنّع 1", "12.50"]], "setup_test")
     res["pdf"] = [os.path.getsize(p) for p in opened if p.endswith(".pdf") and os.path.isfile(p)]
     nxt = os.path.join(tempfile.gettempdir(), "setup_next_@KIND@.jup")
@@ -337,12 +333,20 @@ def open_icon(kind, secs=60):
 
 
 def sha(path):
-    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+    """بصمة كل ما في القاعدة: الجداول والصفوف (لا بايتات الملف: دمج ملف WAL يغيّرها بلا تغيير بيانات)"""
+    c = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        return hashlib.sha256("\n".join(c.iterdump()).encode()).hexdigest()
+    finally:
+        c.close()
 
 
 def rows(db):
-    with sqlite3.connect(db) as c:
+    c = sqlite3.connect(db)
+    try:
         return c.execute("SELECT COUNT(*), ROUND(SUM(weight), 2) FROM invoices").fetchone()
+    finally:
+        c.close()
 
 
 U.SetProcessDPIAware()
@@ -378,7 +382,7 @@ code, secs = silent("admin", "admin1.log")
 ok(code == 0, f"نسخة المدير: رمز الخروج {code} في {secs:.0f} ث")
 for k in SRC:
     ok(os.path.isfile(app_exe(k)) and all(os.path.isfile(p) for p in links(k)), f"{k}: البرنامج واختصارا «{TITLE[k]}» في مكانهما")
-ok(sha(DB) == before, "قاعدة البيانات كما هي بعد التثبيت (البصمة نفسها)")
+ok(sha(DB) == before, "قاعدة البيانات كما هي بعد التثبيت (بصمة كل جداولها نفسها)")
 ok(os.path.isfile(keyfile) and io.open(keyfile, encoding="utf-8").read() == "not-a-real-key-1", "مفتاح المدير وُجد بجانب برنامجه القديم وانتقل لمجلد البيانات")
 ok(os.path.isfile(old_key), "وبقي الأصل مكانه")
 inner = os.path.join(os.path.dirname(app_exe("admin")), "_internal", "client.jup")
@@ -399,6 +403,8 @@ for k in SRC:
     subprocess.run(me + ["--hot", P1[k], k], check=True, stdout=subprocess.DEVNULL)
     out, nxt = os.path.join(TEMP, f"setup_test_{k}.json"), os.path.join(TEMP, f"setup_next_{k}.json")
     open_icon(k, 5)
+    if wait(lambda: os.path.isfile(os.path.join(TEMP, f"setup_shot_{k}")) or os.path.isfile(out), 60):
+        image(f"stages_{k}", ImageGrab.grab(), 1100)
     if not ok(wait(lambda: os.path.isfile(out), 150), f"{k}: البرنامج المثبَّت شغّل الإصدار {V1[k]}"):
         kill(k); continue
     r = json.load(open(out, encoding="utf-8"))
@@ -415,10 +421,6 @@ for k in SRC:
         ok(r.get("key") == "not-a-real-key-1" and r.get("client_jup") == "client", "المدير: قرأ مفتاحه ووجد حزمة العملاء")
     else:
         ok(not r.get("key") and r.get("client_jup") is None, "العميل: بلا مفتاح مدير ولا حزمة")
-    shot = os.path.join(TEMP, f"setup_test_{k}.png")
-    if os.path.isfile(shot):
-        from PIL import Image
-        image(f"stages_{k}", Image.open(shot))
     ran = wait(lambda: os.path.isfile(nxt), 60)
     time.sleep(1)
     m = json.load(open(nxt, encoding="utf-8")) if ran else {}
@@ -436,7 +438,8 @@ for k in SRC:
     if not ok(code == 0 and was and not os.path.exists(stale), f"{k}: رمز الخروج {code} في {secs:.0f} ث (كان مفتوحاً: {bool(was)})، ومكتبات الإصدار السابق أُزيلت"):
         print(io.open(os.path.join(TEMP, f"{k}2.log"), encoding="utf-8", errors="replace").read()[-2500:], flush=True)
     kill(k)
-    os.remove(os.path.join(TEMP, f"setup_next_{k}.json"))
+    if os.path.isfile(os.path.join(TEMP, f"setup_next_{k}.json")):
+        os.remove(os.path.join(TEMP, f"setup_next_{k}.json"))
     w, t = open_icon(k)
     ok(w and wait(lambda: os.path.isfile(os.path.join(TEMP, f"setup_next_{k}.json")), 20), f"{k}: فتح بعدها في {t} ث بآخر تحديثٍ مثبَّت ({V2[k]})")
     kill(k)
