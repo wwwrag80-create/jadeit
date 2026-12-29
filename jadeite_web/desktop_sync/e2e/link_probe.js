@@ -1,12 +1,10 @@
-// تشخيص مؤقت: أي جزءٍ من الصفحة يوقف محرّك سفاري على شاشة غير الجوال
-const pw = require('playwright'), engine = pw[process.env.BROWSER || 'chromium'], { devices } = pw, http = require('http'); const BASE = process.argv[2];
+// تشخيص مؤقت: هل الصفحة حيّة على شاشة غير الجوال (تطلب خطوطها وتسأل السحابة وتُرسم) والأداة وحدها فقدتها؟
+const pw = require('playwright'), engine = pw[process.env.BROWSER || 'chromium'], { devices } = pw; const BASE = process.argv[2];
 const soft = (p, ms = 4000) => Promise.race([p.catch(e => 'ERR ' + String(e).slice(0, 150)), new Promise(z => setTimeout(z, ms, 'لا جواب'))]);
 (async () => {
-  const b0 = await engine.launch(), c0 = await b0.newContext({ ...devices['iPhone 13'], locale: 'ar' }), p0 = await c0.newPage(); await p0.goto(BASE); await p0.waitForSelector('.home a', { timeout: 15000 });
-  const html = '<!doctype html>' + await p0.evaluate(() => document.documentElement.outerHTML); await b0.close(); console.log('  ⇒ الصفحة', html.length);
-  const cut = (h, re) => h.replace(re, ''), js = /<script>[\s\S]*?<\/script>/g, css = /<style>[\s\S]*?<\/style>/g; const J = html.match(js).slice(-1)[0], part = (a, b) => { const i = J.indexOf(a), k = J.indexOf(b, i); if (i < 0 || k < 0) throw a; return html.replace(J, () => J.slice(0, i) + J.slice(k)) };
-  const V = { 'كاملة': html, 'بلا سكربت': cut(html, js), 'بلا أنماط': cut(html, css), 'بلا خطوط': html.replace(/@font-face\{[^}]*\}/g, ''), 'بلا رموز': html.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]\uFE0F?/gu, 'x'),
-    'بلا حفظ دائم': html.replace('if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()', ''), 'بلا شريط التنقل': part('var nv=document', '})();</script>'), 'بلا عامل': html.replace("SW='serviceWorker' in navigator", 'SW=false'), 'بلا سؤال': html.replace(/setTimeout\(poll,[^)]*\);/, ''), 'بلا زوم مقياس': html.replace(/<meta name="(viewport|theme-color|mobile-web-app-capable|apple-mobile[^"]*)"[^>]*>/g, '') };
-  let cur = ''; const s = http.createServer((q, r) => { const ok = /^\/jadeit\/m\//.test(q.url) && !/\/(ver|font|icon|manifest|logo)/.test(q.url); r.writeHead(ok ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8' }); r.end(ok ? cur : 'x') }); await new Promise(z => s.listen(0, '127.0.0.1', z)); const port = s.address().port;
-  for (const n in V) { cur = V[n]; const b = await engine.launch(), c = await b.newContext({ viewport: { width: 1366, height: 700 }, locale: 'ar' }), p = await c.newPage(), t = Date.now(); const g = await soft(p.goto(`http://127.0.0.1:${port}/jadeit/m/abc/`).then(() => 'فُتحت'), 8000); const r = await soft(p.evaluate(() => document.querySelectorAll('.home a').length), 4000); console.log(`  ⇒ ${n}: ${g} ${r} (${Date.now() - t}ms)`); await soft(b.close()) }
+  for (const [n, o] of [['آيفون', devices['iPhone 13']], ['1366', { viewport: { width: 1366, height: 700 } }], ['سفاري ماك', devices['Desktop Safari']]]) {
+    const b = await engine.launch(), c = await b.newContext({ ...o, locale: 'ar' }), p = await c.newPage(); console.log('@@mark ' + n); await p.goto(BASE); await new Promise(z => setTimeout(z, 15000));
+    const e = await soft(p.evaluate(() => document.querySelectorAll('.home a').length)), s = await soft(p.screenshot(), 8000), t = await soft(p.title());
+    let again = ''; if (e === 'لا جواب') { const u = p.url(); again = await soft(p.goto(u.split('#')[0] + '?v=sales').then(() => p.evaluate(() => document.title)), 9000); const q = await c.newPage(); again += ' ¦ صفحةٌ ثانية: ' + await soft(q.goto(u).then(() => q.evaluate(() => document.querySelectorAll('.home a').length)), 9000) }
+    console.log(`  ⇒ ${n}: أزرار ${e}، العنوان ${t}، الصورة ${s && s.length} بايت ${again}`); await soft(b.close()) }
   process.exit(0) })().catch(e => { console.log('  ⇒ ' + e.stack); process.exit(0) });

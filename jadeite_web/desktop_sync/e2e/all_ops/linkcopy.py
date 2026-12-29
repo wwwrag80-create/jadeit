@@ -60,7 +60,7 @@ class Cloud(http.server.BaseHTTPRequestHandler):
 
 class Page(Cloud):          # GitHub Pages: ملفات docs/ تحت /jadeit/، وغيرها 404.html برمز 404
     def do_GET(self):
-        path = self.path.split("?")[0]; name = path[len("/jadeit/"):] or "index.html"; LOG["keyleak"] += KEY in self.path; f = os.path.join(DOCS, name)
+        path = self.path.split("?")[0]; name = path[len("/jadeit/"):] or "index.html"; LOG["keyleak"] += KEY in self.path; LOG["f:" + name[:14]] += 1; f = os.path.join(DOCS, name)
         if path.startswith("/jadeit/") and "/" not in name and os.path.exists(f): data, code = open(f, "rb").read(), 200
         else: data, code, name = open(os.path.join(DOCS, "404.html"), "rb").read(), 404, "x.html"
         if name == "sw.js": data = data.replace(mod.SUPABASE_URL.encode(), CLOUD_URL.encode())
@@ -100,7 +100,10 @@ ok(max(slices) < .5, f"رسم الصفحات متقطع صفحةً صفحة: ا�
 blob = b"".join(v[1] for v in PARTS[rid].values()); ok(not any(w.encode() in blob for w in ("أحمد", "المصنعين", "table", KEY)) and rid != mod.live_key_hash(KEY), "المحفوظ في السحابة مشفّر: لا اسم ولا رقم ولا مفتاح")
 env = dict(os.environ, LIVE=f"http://127.0.0.1:{PORT}{mod.LIVE_PATH_PREFIX}/m/{KEY}/", SITE=f"{SITE}/jadeit/#127.0.0.1:{PORT}/{KEY}", OUT=OUTD, CUR=CUR, PREV=PREV, KIND=app.TREASURY_KINDS[0][0])
 if os.environ.get("PROBE"):
-    srv.stop(); copy.stop(); app._live = None; print(subprocess.run(["node", os.path.join(DESK, "e2e", "link_probe.js"), env["SITE"]], capture_output=True, text=True, encoding="utf-8", timeout=200).stdout, flush=True); os._exit(0)
+    srv.stop(); copy.stop(); app._live = None; q = subprocess.Popen(["node", os.path.join(DESK, "e2e", "link_probe.js"), env["SITE"]], stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    for l in q.stdout:
+        print(l.rstrip() if "⇒" in l else "  ⇒ الطلبات قبل: " + str({k: v for k, v in LOG.items() if k[:2] == "f:" or k == "get"}) if l.startswith("@@") else l, flush=True)
+    print("  ⇒ الطلبات آخراً: " + str({k: v for k, v in LOG.items() if k[:2] == "f:" or k == "get"}), flush=True); os._exit(0)
 p = subprocess.Popen(["node", os.path.join(DESK, "e2e", "link_copy.js")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env)
 lines = collections.deque(); threading.Thread(target=lambda: [lines.append(l.rstrip()) for l in p.stdout], daemon=True).start()
 
