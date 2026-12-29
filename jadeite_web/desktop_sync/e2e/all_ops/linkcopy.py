@@ -128,9 +128,10 @@ ok(p.returncode == 0, f"المتصفح أكمل ({p.returncode})"); ok(LOG["keyl
 print("  ", dict(LOG), f"رفع {LOG['up'] / 1024:.0f} ك.ب، تنزيل {LOG['down'] / 1024:.0f} ك.ب", flush=True)
 # والمصنع مطفأ: كل رابطٍ ظاهرٍ في كل صفحة من النسخة السحابية يفتح صفحته، على جوالٍ جديد وعلى لابتوب جديد
 if app._live: srv.stop(); copy.stop(); app._live = None
-walks = [subprocess.Popen(["node", os.path.join(DESK, "e2e", "link_walk.js"), env["SITE"], OUTD, "60"], stdout=subprocess.PIPE, text=True, encoding="utf-8", env=dict(os.environ, **w)) for w in ({}, {"WIDE": "1"})]
-for w, name in zip(walks, ("جوال", "لابتوب")):
-    for l in w.communicate()[0].splitlines(): ok(l[0] == "✔", f"النسخة السحابية على {name}: {l[2:]}") if l[:2] in ("✔ ", "✘ ") else print("  ", l, flush=True)
+def stroll(w): return subprocess.Popen(["node", os.path.join(DESK, "e2e", "link_walk.js"), env["SITE"], OUTD, "60"], stdout=subprocess.PIPE, text=True, encoding="utf-8", env=dict(os.environ, **w))
+together = os.environ.get("BROWSER", "chromium") == "chromium"; kinds = (("لابتوب", {"WIDE": "1"}), ("جوال", {})); walks = [stroll(w) for _n, w in kinds] if together else [None, None]
+for (name, w), run in zip(kinds, walks):
+    for l in (run or stroll(w)).communicate()[0].splitlines(): ok(l[0] == "✔", f"النسخة السحابية على {name}: {l[2:]}") if l[:2] in ("✔ ", "✘ ") else print("  ", l, flush=True)
 # إغلاق البرنامج بعد تغيير: آخر نسخةٍ تُرفع قبل أن يُغلق
 if app._live: copy.stop(); srv.stop()
 C.EVERY = 300; srv, PORT = up(0); copy.saved_at = 0

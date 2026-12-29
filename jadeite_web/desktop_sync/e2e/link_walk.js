@@ -8,7 +8,7 @@ const out = (ok, m) => console.log((ok ? '✔ ' : '✘ ') + m);
   page.on('pageerror', e => { if (!/\/ver due to access control/.test(e.message)) errs.push(at + ' | ' + e.message) }); page.on('console', m => m.type() === 'error' && !/Failed to load resource|\/ver due to access control/.test(m.text()) && errs.push(at + ' | ' + m.text()));
   page.on('dialog', d => d.dismiss().catch(() => {}));
   page.on('response', r => { if (r.status() >= 400 && !(cloud && /\/ver$/.test(r.url()))) bad.push(r.status() + ' ' + decodeURIComponent(r.url()).slice(-90)) });
-  const cloud = BASE.includes('#'); if (cloud) { await page.goto(BASE); await page.waitForSelector('.home a', { timeout: 30000 }).catch(async e => { console.log('  لم تُفتح:', page.url(), await page.evaluate(async () => JSON.stringify({ t: document.body.innerText.slice(0, 200), c: !!navigator.serviceWorker.controller, k: await caches.keys(), n: performance.getEntriesByType('navigation').map(x => x.type), l: Object.entries(localStorage) })).catch(x => String(x)), errs.slice(0, 4).join(' ‖ ')); throw e }); BASE = page.url().split(/[?#]/)[0]; bad.length = 0 }
+  const cloud = BASE.includes('#'); if (cloud) { await page.goto(BASE); await page.waitForSelector('.home a', { timeout: 30000 }).catch(async e => { console.log('  لم تُفتح:', page.url(), await Promise.race([new Promise(z => setTimeout(z, 5000, 'الصفحة لا تجيب')), page.evaluate(async () => JSON.stringify({ t: document.body.innerText.slice(0, 200), c: !!navigator.serviceWorker.controller, k: await caches.keys(), n: performance.getEntriesByType('navigation').map(x => x.type), l: Object.entries(localStorage) })).catch(x => String(x))]), errs.slice(0, 4).join(' ‖ ')); throw e }); BASE = page.url().split(/[?#]/)[0]; bad.length = 0 }
   const norm = u => { const x = new URL(u, BASE); x.hash = ''; x.searchParams.sort(); return x.toString() }, short = u => decodeURIComponent(new URL(u, BASE).search) || '(الرئيسية)';
   const queue = [BASE], seen = new Set([norm(BASE)]), kinds = {}, wrong = []; let pages = 0, clicks = 0;
   while (queue.length && Date.now() < END) {
@@ -34,3 +34,4 @@ const out = (ok, m) => console.log((ok ? '✔ ' : '✘ ') + m);
   out(!bad.length, 'بلا ردٍّ خاطئ' + (bad.length ? ': ' + [...new Set(bad)].slice(0, 8).join(' ‖ ') : ''));
   await b.close(); process.exit(0);
 })().catch(e => { console.log('✘ ' + e.stack); process.exit(1) });
+setTimeout(() => { console.log('✘ توقّف المتصفح'); process.exit(2) }, 1000 * (Number(SECS || 150) + 60));
