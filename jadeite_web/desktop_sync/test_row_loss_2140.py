@@ -39,7 +39,9 @@ for name, fn in funcs.items():
             sql_delete.add(name)
 assert any_period == EXACT, f"حذفٌ من أي فترة خارج القائمة المعروفة: {any_period ^ EXACT}"
 assert not ignored, f"نتيجة حفظٍ أو حذفٍ مهملة: {ignored}"
-assert sql_delete == {"delete_invoice_from_db", "delete_worker_from_db", "apply_undo_step", "wipe_system_data"}, sql_delete
+# recover_unfinished_step (2.17.6): يُزيل ما أضافته عمليةٌ انقطعت في وسطها وحده، إلى «المحذوفات» — إثباته في test_audit_2175
+assert sql_delete == {"delete_invoice_from_db", "delete_worker_from_db", "apply_undo_step", "wipe_system_data",
+                      "recover_unfinished_step"}, sql_delete
 for name, fn in funcs.items():          # من يختار حركاته برقم الصف ويحذفها: بالفترة دائماً
     body = ast.get_source_segment(src, fn)
     if "delete_invoice_from_db(" in body and re.search(r"row_number.{0,40}==", body):

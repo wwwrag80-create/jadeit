@@ -77,6 +77,12 @@ assert w._guard_on and G.recover_unfinished_step(w) == ["أحمد — صرف ذ�
 assert con.execute("SELECT * FROM invoices").fetchall() == [old] and con.execute("SELECT COUNT(*) FROM open_step").fetchone()[0] == 0
 G._guard_row(w, cur, 1, old); cur.execute(put, (1, old[1], "أحمد", "صرف ذهب", 9.0) + old[5:]); con.commit(); G._finish_guard(w)
 assert not w._guard_on and G.recover_unfinished_step(w) == [] and con.execute("SELECT weight FROM invoices").fetchone()[0] == 9.0, "عمليةٌ اكتملت لا تُلغى أبداً"
+for k in ("BIN_TABLE_SQL", "BIN_CONTEXT_SQL", "BIN_TRIGGER_SQL"): setattr(w, k, getattr(G, k))
+w.ensure_recycle_bin = lambda c: G.ensure_recycle_bin(w, c); w._bin_reason = lambda c, r: G._bin_reason(w, c, r); G.ensure_recycle_bin(w, cur)
+other = (7, "2026-08-01 10:00:00") + old[2:]; cur.execute(put, other); con.commit(); keep = con.execute("SELECT * FROM invoices ORDER BY 1").fetchall()
+G._guard_row(w, cur, 8, None); cur.execute(put, (8, "2026-12-02 10:00:00", "سالم", "قبض ذهب", 4.0) + old[5:]); con.commit(); G.recover_unfinished_step(w)
+assert con.execute("SELECT * FROM invoices ORDER BY 1").fetchall() == keep, "الحركات الأخرى وصفوف الشهور كما هي"
+assert [r[:2] for r in con.execute("SELECT invoice_id, name, reason FROM deleted_invoices")] == [(8, "سالم")] and "لم تكتمل" in con.execute("SELECT reason FROM deleted_invoices").fetchone()[0]
 w._live_txn_active = True; w._guard_on = False; G._guard_row(w, cur, 1, old); assert not w._guard_on, "عملية الرابط ذرّيةٌ أصلاً"
 rec = member("recalculate_all"); assert rec.index("_finish_guard()") < rec.index("treasury_ledger(")
 i = src.index("        self.recover_unfinished_step()\n"); assert src.rindex("self.init_database()", 0, i) > i - 60 and i < src.index("self.perform_backup()       # أخذ نسخة") < src.index("        self.load_data_from_db()\n        self.sync_working_period()")
