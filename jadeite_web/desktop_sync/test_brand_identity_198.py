@@ -268,7 +268,8 @@ lh = member("draw_pdf_letterhead")
 assert "self.letterhead_ar()" in lh and "self.letterhead_en()" in lh and "self.LETTERHEAD_AR" not in lh
 assert "self.brand_logo_image()" in member("sb_logo_image")
 assert 'brand_identity()["short_ar"]' in member("sb_paper_spec")
-assert "self.live_template_svg(q)" in member("live_view_set")
+assert "self.live_template_svg(q, self.live_logo_href(" in member("live_view_set"), "(2.18) شعارها ملفٌّ صغير واحد لا داخل كل صفحة"
+assert next(iter(ET.fromstring((setattr(t, "brand_logo_image", lambda: Image.new("RGBA", (80, 40))), t.live_template_svg("A-1", "/jadeite/m/k/logo-1.png"))[1]).iter(ns_svg + "image"))).get("href") == "/jadeite/m/k/logo-1.png"
 assert "self.brand_display_name()" in member("live_html")
 home = member("build_home_screen")
 assert "self.render_home_logo()" in home and "brand_is_custom" in member("render_home_logo")

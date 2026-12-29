@@ -55,7 +55,7 @@ for need in ("pageFetch(req,e)", "late(p,25000)", "await others(c,u)", "if(sub==
              "qAdd({url:req.url,body:body", "self.registration.sync.register('mw-out')", "body:it.body+'&_q=1'",
              "await qDel(it.seq)", "back.searchParams.set('qd','1')", "if(nav&&(hit||alt)&&isDown())ms=1500;"):
     assert need in SW, need
-assert SW.index("if(hit)return locked(hit)") < SW.index("late(p,25000)") < SW.index("return waitPage(u,why,code,await others(c,u))"), \
+assert SW.index("return locked(hit)?lockedPage(u):fromCache(hit)}") < SW.index("late(p,25000)") < SW.index("return waitPage(u,why,code,await others(c,u))"), \
     "جهازٌ بطيء تُنتظر صفحته؛ و(2.15) ما لم يُحفظ يُسمّى ومعه روابط المحفوظ — لا تُعرض فترةٌ أو قسمٌ غيره مكانه"
 assert "nearest(" not in SW
 assert SW.index("await qDel(it.seq)") > SW.index("j=await r.json()"), "يُحذف من الطابور بعد قبول الجهاز وحده"
@@ -72,12 +72,12 @@ print("✔ الصفحة: «عامل الخدمة»، والبصمة (الدفع 
 env = {"ALLOWANCE_8": 0.008, "ALLOWANCE_4": 0.004, "re": re, "time": types.SimpleNamespace(sleep=lambda s: None, monotonic=lambda: 0.0), "threading": __import__("threading"),
        "sys": sys, "os": os, "hashlib": hashlib, "LIVE_SW_JS": SW, "json": json, "datetime": datetime, "APP_VERSION": "x",
        "LIVE_PATH_PREFIX": "/jadeite"}
-for fn in ("live_escape", "live_same", "live_key_hash", "live_hmac", "LiveViewServer"):
+for fn in ("live_escape", "live_same", "live_key_hash", "live_hmac", "live_sw_text", "LiveViewServer"):
     exec(compile(ast.Module(body=[module_node(fn)], type_ignores=[]), fn, "exec"), env)
 srv = env["LiveViewServer"]("secret-key-123", collections.deque())
 srv.WAIT_SECONDS = 0.2
 st, body, _h, hdrs = srv.respond(b"GET /sw.js HTTP/1.1\r\nHost: x\r\n\r\n")
-assert st == 200 and body.decode("utf-8") == SW and dict(hdrs)["Content-Type"].startswith("application/javascript")
+assert st == 200 and body.decode("utf-8") == env["live_sw_text"](SW, ("", ""), dict(srv.HEADERS)["Content-Security-Policy"]).decode("utf-8") and "@" + "CSP@" not in body.decode("utf-8") and dict(hdrs)["Content-Type"].startswith("application/javascript")
 assert dict(hdrs)["Service-Worker-Allowed"] == "/"
 st, _b, _h, _hd = srv.respond(b"GET /?v=sig HTTP/1.1\r\nHost: x\r\n\r\n")
 assert st == 404, "البيانات بالمفتاح وحده"
@@ -111,6 +111,7 @@ exec("class App:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in MEMB
                     ("losses", "", ""))
     SALE_KINDS = ("ذهب", "الماس")
     CAST_OPERATIONS = ("صب", "تحليل")
+    TREASURY_KINDS = (("سدايا", ""), ("سلاسل", ""))
     SET_TRACK_KEY = "تتبع"
     LIVE_KEEP_MSGS = 40
     SALE_TYPES = ("مبيعات ذهب",)

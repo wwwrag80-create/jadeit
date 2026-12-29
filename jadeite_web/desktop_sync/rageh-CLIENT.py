@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.17.6"
+APP_VERSION = "2.18.0"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -1771,6 +1771,33 @@ def cloud_live_sync(client_id, url="", state=""):
         return None, "offline"
 
 
+def cloud_link_copy_put(client_id, rid, parts=None, keep=None):
+    """(2.18) (برنامج العميل) نسخة الرابط السحابية: parts الأجزاء التي تغيّرت [{n، f، d}] مكان القديمة، وkeep قائمة الأجزاء كلها
+    (فيُحذف ما سواها)؛ وبلا أجزاء سؤالٌ صغير. يرجع (الجواب أو None، الحال: ok | missing (لم يُشغَّل 28) | full | refused | offline)"""
+    sb = get_supabase_public_client()
+    if sb is None or not client_id or not CURRENT_SYNC_TOKEN:
+        return None, "offline"
+    args = {"p_client_id": client_id, "p_sync_token": CURRENT_SYNC_TOKEN, "p_device_id": device_identity()[0], "p_rid": rid,
+            "p_parts": parts, "p_keep": keep}
+    try:
+        data = sb.rpc("link_copy_put", args).execute().data
+        return (data, "ok") if isinstance(data, dict) and data.get("ok") else (None, "refused")
+    except Exception as e:
+        return None, "missing" if _rpc_missing(e) else "full" if "link_copy_full" in str(e) else "offline"
+
+
+def cloud_admin_link_copy(client_id):
+    """(المدير) حجم نسخة الرابط السحابية لهذا المصنع ووقتها وحجم السحابة كلها: (dict أو None، ok | missing | offline)"""
+    sb = get_supabase_admin_client()
+    if sb is None:
+        return None, "offline"
+    try:
+        data = sb.rpc("link_copy_usage", {"p_client_id": client_id}).execute().data
+        return (data, "ok") if isinstance(data, dict) else (None, "offline")
+    except Exception as e:
+        return None, "missing" if _rpc_missing(e) else "offline"
+
+
 def cloud_admin_set_live_key(client_id, key_hash):
     """(المدير) يحفظ بصمة مفتاح رابط المصنع في حسابه — المفتاح نفسه يبقى على جهاز المدير"""
     sb = get_supabase_admin_client()
@@ -2783,6 +2810,9 @@ def pdf_text(text):
     return re.sub(r" {2,}", " ", "".join(out)).strip() if changed else text
 
 
+_AR_SOURCE = threading.local()       # (2.18) .map: النص المهيّأ للـPDF ← أصله، حين تُرسم المطبوعة صورةً للرابط (SvgCanvas)
+
+
 def ar(text):
     """يهيئ نصاً عربياً للعرض الصحيح داخل PDF (تشكيل الحروف المتصلة واتجاه الكتابة من اليمين لليسار)"""
     text = "" if text is None else str(text)
@@ -2792,10 +2822,131 @@ def ar(text):
     if ARABIC_SHAPING_AVAILABLE:
         try:
             reshaped = arabic_reshaper.reshape(text)
-            return get_display(reshaped)
+            shaped = get_display(reshaped)
         except Exception:
             return text
+        source = getattr(_AR_SOURCE, "map", None)
+        if source is not None:
+            source[shaped] = text
+        return shaped
     return text
+
+
+class SvgCanvas:
+    """(2.18) لوحة الرسم التي تأخذها دوال الطباعة (reportlab) — لكنها تكتب صورة SVG: فالفاتورة في الرابط هي المطبوعة نفسها
+    بخطوطها وألوانها وأرقامها، بلا رسمٍ ثانٍ يختلف عنها. pages: صورة كل صفحة"""
+
+    def __init__(self, pagesize, logo_href="", label=""):
+        self.W, self.H = float(pagesize[0]), float(pagesize[1])
+        self.logo_href, self.label, self.pages, self._out, self._stack = logo_href, label, [], [], []
+        self.st = {"font": "", "size": 10.0, "fill": "#000000", "stroke": "#000000", "lw": 1.0, "dash": ""}
+
+    def __enter__(self):
+        _AR_SOURCE.map = {}
+        return self
+
+    def __exit__(self, *_a):
+        _AR_SOURCE.map = None
+        return False
+
+    @staticmethod
+    def _n(v):
+        return f"{float(v):.1f}".rstrip("0").rstrip(".") or "0"
+
+    @staticmethod
+    def _rgb(r, g, b):
+        return "#%02x%02x%02x" % tuple(max(0, min(255, round(float(x) * 255))) for x in (r, g, b))
+
+    def setFont(self, name, size, *_a):
+        self.st.update(font=str(name), size=float(size))
+
+    def setFillColorRGB(self, r, g, b, *_a, **_k):
+        self.st["fill"] = self._rgb(r, g, b)
+
+    def setStrokeColorRGB(self, r, g, b, *_a, **_k):
+        self.st["stroke"] = self._rgb(r, g, b)
+
+    def setFillColor(self, c, *_a, **_k):
+        self.setFillColorRGB(c.red, c.green, c.blue)
+
+    def setStrokeColor(self, c, *_a, **_k):
+        self.setStrokeColorRGB(c.red, c.green, c.blue)
+
+    def setLineWidth(self, w):
+        self.st["lw"] = float(w)
+
+    def setDash(self, *a):
+        flat = [x for v in a for x in (v if isinstance(v, (list, tuple)) else (v,))]
+        self.st["dash"] = " ".join(self._n(x) for x in flat[:4]) if len(flat) > 1 else ""
+
+    def saveState(self):
+        self._stack.append(dict(self.st))
+
+    def restoreState(self):
+        if self._stack:
+            self.st = self._stack.pop()
+
+    @staticmethod
+    def stringWidth(text, font, size, *_a):
+        return pdfmetrics.stringWidth(text, font, size)
+
+    def _paint(self, fill, stroke):
+        out = f' fill="{self.st["fill"] if fill else "none"}"'
+        if stroke:
+            out += f' stroke="{self.st["stroke"]}" stroke-width="{self.st["lw"]:.2g}"'
+            if self.st["dash"]:
+                out += f' stroke-dasharray="{self.st["dash"]}"'
+        return out
+
+    def roundRect(self, x, y, w, h, radius=0, stroke=1, fill=0):
+        r = f' rx="{self._n(radius)}"' if radius else ""
+        self._out.append(f'<rect x="{self._n(x)}" y="{self._n(self.H - y - h)}" width="{self._n(w)}" height="{self._n(h)}"{r}'
+                         f'{self._paint(fill, stroke)}/>')
+
+    def rect(self, x, y, w, h, stroke=1, fill=0):
+        self.roundRect(x, y, w, h, 0, stroke, fill)
+
+    def line(self, x1, y1, x2, y2):
+        self._out.append(f'<path d="M{self._n(x1)} {self._n(self.H - y1)}L{self._n(x2)} {self._n(self.H - y2)}"'
+                         f'{self._paint(0, 1)}/>')
+
+    def drawImage(self, _image, x, y, width=None, height=None, **_k):
+        if self.logo_href and width and height:
+            self._out.append(f'<image x="{self._n(x)}" y="{self._n(self.H - y - height)}" width="{self._n(width)}" '
+                             f'height="{self._n(height)}" href="{live_escape(self.logo_href)}"/>')
+
+    def _text(self, x, y, text, side):
+        text = str(text)
+        if not text.strip():
+            return
+        text = (getattr(_AR_SOURCE, "map", None) or {}).get(text, text)
+        rtl = any("\u0590" <= ch <= "\u08FF" for ch in text)
+        # المرساة: يمين النص العربي أوله، ويمين الرقم آخره
+        anchor = {"center": "middle", "right": "start" if rtl else "end", "left": "end" if rtl else "start"}[side]
+        out = f'<text x="{self._n(x)}" y="{self._n(self.H - y)}" font-size="{self._n(self.st["size"])}"'
+        if anchor != "start":
+            out += f' text-anchor="{anchor}"'
+        out += ' direction="rtl"' if rtl else ""
+        out += ' font-weight="700"' if "Bold" in self.st["font"] else ""
+        out += f' fill="{self.st["fill"]}"' if self.st["fill"] != "#000000" else ""
+        self._out.append(f"{out}>{live_escape(text)}</text>")
+
+    def drawString(self, x, y, text, *_a, **_k):
+        self._text(x, y, text, "left")
+
+    def drawRightString(self, x, y, text, *_a, **_k):
+        self._text(x, y, text, "right")
+
+    def drawCentredString(self, x, y, text, *_a, **_k):
+        self._text(x, y, text, "center")
+
+    def showPage(self):
+        if self._out:
+            self.pages.append(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self._n(self.W)} {self._n(self.H)}" direction="ltr" role="img" '
+                              f'aria-label="{live_escape(self.label)}"><rect width="100%" height="100%" fill="#fff"/>'
+                              + "".join(self._out) + "</svg>")
+        self._out, self._stack = [], []
+        self.st = {"font": "", "size": 10.0, "fill": "#000000", "stroke": "#000000", "lw": 1.0, "dash": ""}
 
 
 def fit_font_size(raw_text, max_width, base_size, font_name=None, bold_font_name=None, bold=False, min_size=6.0):
@@ -8288,16 +8439,17 @@ def open_url_window(url):
 #   • كل صفحة تُطلب من الجهاز أولاً، وإن لم يرد خلال ثوانٍ (أو كان مطفأً) تُعرض آخر نسخةٍ محفوظة على الجوال؛
 #   • صفحةٌ لم تُحفظ بعد ← «📒 الكشوف» (يحسبها الجوال من البيانات المحفوظة)؛
 #   • عمليةٌ تُرسل والجهاز مطفأ تُحفظ على الجوال بترتيبها ورقمها الفريد، وتُرسل وحدها حين يعود (ولا تُسجَّل مرتين أبداً).
-LIVE_OFFLINE_LAYOUT = "L215"         # (2.07) شكل الصفحات المحفوظة على الجوال — يُرفع حين يتغيّر شكلها وحده
+LIVE_OFFLINE_LAYOUT = "L218"         # (2.07) شكل الصفحات المحفوظة على الجوال — يُرفع حين يتغيّر شكلها وحده
 LIVE_SW_JS = r"""'use strict';
-var APP='@APP@',LAYOUT='@LAYOUT@',PC='jd-pages-v1',DB='jadeite',ST='outbox',KV='kv',
+var APP='@APP@',LAYOUT='@LAYOUT@',PC='jd-pages-v1',SC='jd-static-v2',DB='jadeite',ST='outbox',KV='kv',CU='@CLOUD@',CP='@CKEY@',MIR='@MIR@',
 PRE=self.location.pathname.replace(/\/sw\.js$/,''),MINE=/^(jd-|jadeite-)/,
 DROP=['m','n','qd','miss','_','k','_direct'],downAt=0,cur={};
 self.addEventListener('install',function(){self.skipWaiting()});
 self.addEventListener('activate',function(e){e.waitUntil((async function(){
-var pc=await caches.open(PC),old=await pc.keys();await Promise.all(old.filter(function(q){return /[?&]v=(control|backup|locks)(&|$)/.test(q.url)})
-.map(function(q){return pc.delete(q)}));
-var ks=await caches.keys();await Promise.all(ks.filter(function(k){return k!==PC&&MINE.test(k)}).map(function(k){return caches.delete(k)}));
+var pc=await caches.open(PC),old=await pc.keys();await Promise.all(old.map(async function(q){if(/[?&]v=(control|backup|locks)(&|$)/.test(q.url))return pc.delete(q);
+if(!/[?&]v=/.test(q.url)){var z=await pc.match(q);if(!isPage(z))return pc.delete(q)}}));
+if(MIR)try{await (await caches.open(SC)).add(new Request(PRE+'/',{cache:'reload'}))}catch(e){}
+var ks=await caches.keys();await Promise.all(ks.filter(function(k){return k!==PC&&k!==SC&&MINE.test(k)}).map(function(k){return caches.delete(k)}));
 await self.clients.claim();(await self.clients.matchAll()).forEach(function(c){c.postMessage({t:'app',a:APP})})})())});
 function idb(){return new Promise(function(res,rej){var r=indexedDB.open(DB,2);
 r.onupgradeneeded=function(){var d=r.result;if(!d.objectStoreNames.contains(ST))d.createObjectStore(ST,{keyPath:'seq',autoIncrement:true});
@@ -8317,6 +8469,7 @@ return m?decodeURIComponent(m[1]):(x.searchParams.get('k')||'')}
 function base(t){return PRE+'/m/'+encodeURIComponent(t)+'/'}
 function norm(u){var x=new URL(u,self.location.origin),t=tokOf(u),y=new URL(base(t),x.origin);
 x.searchParams.forEach(function(v,k){if(DROP.indexOf(k)<0&&v!=='')y.searchParams.append(k,v)});y.searchParams.sort();return y.toString()}
+function isPage(r){return !!r&&/^text\/html/.test(r.headers.get('Content-Type')||'')}
 function late(p,ms){return new Promise(function(res,rej){var t=setTimeout(function(){rej('timeout')},ms);
 p.then(function(r){clearTimeout(t);res(r)},function(e){clearTimeout(t);rej(e)})})}
 function mw(r){return !!(r&&r.headers&&r.headers.get('X-MW'))}
@@ -8360,7 +8513,8 @@ return '<p><a href="'+esc(n)+'" style="font-size:17px">'+esc(label(n))+'</a></p>
 "var B='"+b+"',U=location.href;function go(){location.reload()}"
 +"function d(){var x=new URL(U);x.searchParams.set('_direct','1');location.href=x.toString()}"
 +"document.getElementById('r').onclick=go;document.getElementById('d').onclick=function(e){e.preventDefault();d()};"
-+"function ping(){fetch(B+'ver',{cache:'no-store'}).then(function(r){if(r.headers.get('X-MW')&&r.ok){"
++"var pn=0;function ping(){if(++pn%6===0)return go();fetch(B+'ver',{cache:'no-store'}).then(function(r){if(r.headers.get('X-MW')&&r.ok){"
++(MIR?"r.json().then(function(j){if(j.go)location.replace(j.go+location.search)});return;":"")
 +"var n=+(sessionStorage.getItem('jd_wt')||0)+1;sessionStorage.setItem('jd_wt',n);"
 +"if(n>2&&navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(a){a.forEach(function(g){g.unregister()});"
 +"sessionStorage.removeItem('jd_wt');d()})}else go()}else if(r.headers.get('X-MW-Gone')){document.getElementById('w').textContent='"+WHY.gone+"'}"
@@ -8371,12 +8525,29 @@ async function wipe(){var ks=await caches.keys();await Promise.all(ks.filter(fun
 try{await tx(ST,'readwrite',function(s){return s.clear()});await tx(KV,'readwrite',function(s){return s.clear()})}catch(e){}
 tell({t:'wiped'})}
 function locked(hit){var u=+(hit.headers.get('X-MW-Until')||0);return hit.headers.get('X-MW-Lock')&&u&&u*1000<Date.now()}
-function fromCache(hit){var h=new Headers(hit.headers);h.set('X-MW-From','cache');return new Response(hit.body,{status:200,headers:h})}
+// (2.18) الصفحة المحفوظة لا تقول «مباشر» حتى يردّ جهاز المصنع (data-cached) — كانت تقولها لحظةً والجهاز مطفأ
+async function fromCache(hit){var h=new Headers(hit.headers),b=hit.body;h.set('X-MW-From','cache');
+if(isPage(hit))b=(await hit.text()).replace('<html ','<html data-cached="1" ').replace('<b>●</b> مباشر ·','●');return new Response(b,{status:200,headers:h})}
+// (2.18) الأقرب المحفوظ لصفحةٍ لم تُحفظ بعينها: قسمٌ أو بحثٌ في «العمليات» ← صفحة عمليات فترتها تُرشَّح على الجوال (data-sub)،
+// ونوعٌ في الخزينة ← تفصيلها، وتعديل فاتورةٍ ← صورتها
+async function near(c,u,v){var y=new URL(u),q=y.searchParams,h=null;
+if(v==='recent'&&!q.get('id')){var had=0;['c','w','s','o'].forEach(function(k){if(q.get(k))had=1;q.delete(k)});if(!had)return null;
+h=await find(c,y.toString(),false);if(!h&&q.get('p')){q.delete('p');h=await find(c,y.toString(),false)}
+return h&&new Response((await h.text()).replace('<html ','<html data-sub="1" '),{status:200,headers:h.headers})}
+if(v==='bal'&&q.get('kind')){q.delete('kind');return find(c,y.toString(),false)}
+if((v==='sedit'||v==='recent')&&q.get('id')){var d=q.get('id');y=new URL(base(tokOf(u)),y.origin);y.searchParams.set('v','set');y.searchParams.set('d',d);
+return c.match(norm(y.toString()))}
+return null}
+async function saved(c,u,key,nav,v){var h=await c.match(key);if(h&&nav&&!isPage(h)){await c.delete(key);h=null}
+return h||(nav?await find(c,u,false):null)}
 async function pageFetch(req,ev){var u=req.url,key=norm(u),c=await caches.open(PC),nav=req.mode==='navigate',
 v=new URL(u).searchParams.get('v')||'',direct=new URL(u).searchParams.get('_direct');
-if(nav&&v&&!NAMES[v]){var z=new URL(u);z.searchParams.delete('v');u=z.toString();key=norm(u);v=''}
-var hit=direct?null:(await c.match(key))||(nav?await find(c,u,false):null),alt=hit||direct||!nav?null:await find(c,u,true);
+var hit=direct?null:await saved(c,u,key,nav,v),alt=hit||direct||!nav?null:await find(c,u,true);
 var t=tokOf(u),st=cur[t]||{};
+if(MIR){if(hit||alt){ev.waitUntil(cloudSync(t));return fromCache(hit||alt)}
+try{await late(cloudSync(t),25000)}catch(e){}
+hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
+return hit?fromCache(hit):nav?waitPage(u,'net',0,await others(c,u)):new Response('',{status:504,headers:{'X-MW-From':'sw'}})}
 if(hit&&!locked(hit)&&!direct&&!/[?&](m|qd)=/.test(u)&&((st.v&&hit.headers.get('X-MW-V')===st.v)||(st.f&&st.f[key]&&hit.headers.get('X-MW-F')===st.f[key])))
 return fromCache(hit);
 var why='net',code=0;
@@ -8387,18 +8558,26 @@ downAt=r.status>=500?Date.now():0;if(r.status>=500){why='wait';throw 'busy'}
 if(r.status===200&&r.type==='basic'&&r.headers.get('X-MW-Offline')!=='no'&&!direct)ev.waitUntil(save(key,r,{'X-MW-F':(st.f&&st.f[key])||''}));
 return r},function(e){if(why==='net')downAt=Date.now();throw e});
 p.catch(function(){});
-var ms=nav?(hit?2000:9000):((v==='data')?60000:9000);if(nav&&(hit||alt)&&isDown())ms=1500;
+// (2.18) عُرف قبل لحظات أن الجهاز لا يردّ: المحفوظ يُفتح فوراً بلا انتظار، والجهاز يُسأل في الخلفية
+if(nav&&(hit||alt)&&!locked(hit||alt)&&downAt&&Date.now()-downAt<30000){ev.waitUntil(cloudSync(t));return fromCache(hit||alt)}
+// والجهاز يردّ وعنده أحدث من المحفوظ: يُنتظر الجديد قليلاً بدل عرض القديم ثم تبديله
+var ms=nav?(hit?(st.v&&!downAt?4500:2000):9000):((v==='data')?60000:9000);if(nav&&(hit||alt)&&isDown())ms=1500;
 try{return await late(p,ms)}catch(e){
 if(!hit)hit=alt;
-if(hit)return locked(hit)?lockedPage(u):fromCache(hit);
+if(hit){if(e!=='timeout')ev.waitUntil(cloudSync(t));return locked(hit)?lockedPage(u):fromCache(hit)}
 if(e==='timeout'&&!isDown()){try{return await late(p,25000)}catch(_){}}
 if(why==='gone')return waitPage(u,'gone');
+if(nav&&v&&NAMES[v]===undefined){var z=new URL(u);z.searchParams.delete('v');hit=await find(c,z.toString(),false);if(hit)return fromCache(hit)}
+try{await late(cloudSync(t),20000)}catch(_){}
+hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
+if(hit)return locked(hit)?lockedPage(u):fromCache(hit);
 if(!nav)return new Response('',{status:504,headers:{'X-MW-From':'sw'}});
-if(v==='recent'&&/[?&]id=/.test(u)||v==='sedit')return page('تعديل','<h2>✎ تعديل هذا المستند يحتاج جهاز المصنع</h2><p><a href="'+base(t)+'">🏠 الرئيسية</a></p>');
+if(v==='recent'&&/[?&]id=/.test(u)||v==='sedit')return page('تعديل','<h2>✎ تعديل هذا المستند يحتاج جهاز المصنع</h2>'
++'<p><a href="#" onclick="history.back();return false" style="font-size:18px">↩ رجوع</a></p>');
 return waitPage(u,why,code,await others(c,u))}}
 // صفحةٌ لم تُحفظ والجهاز لا يردّ: يُقال ما هي بالاسم، وتُعرض روابط المحفوظ القريب منها بأسمائها — لا تُعرض غيرها مكانها
 var NAMES={stages:'مراحل التصنيع',khayas:'صناديق الخياس',sales:'المبيعات',inbound:'الوارد',factory:'صناديق المصنع',losses:'شاشة الخسائر',
-add:'إضافة عملية',recent:'العمليات',set:'رقم تشغيل / حركة',book:'الكشوف',bal:'الرصيد',sedit:'تعديل فاتورة',data:'البيانات',fill:'',sig:'',_list:'',
+add:'إضافة عملية',recent:'العمليات',set:'رقم تشغيل / فاتورة',book:'الكشوف',bal:'الرصيد',sedit:'تعديل فاتورة',data:'البيانات',fill:'',sig:'',_list:'',
 manifest:''};
 function esc(x){return String(x).replace(/[&<>"']/g,function(m){return '&#'+m.charCodeAt(0)+';'})}
 function label(u){var q=new URL(u,self.location.origin).searchParams,a=[NAMES[q.get('v')||'']||'الرئيسية'];
@@ -8410,8 +8589,75 @@ var s=0;if((z.get('v')||'')===(q.get('v')||''))s+=4;else if(z.get('v'))return;
 if(q.get('p')&&z.get('p')===q.get('p'))s+=2;if(q.get('c')&&z.get('c')===q.get('c'))s+=2;
 if(dev&&z.get('p')===dev)s+=1;['c','w','kind','f'].forEach(function(e){if(z.get(e)&&!q.get(e))s-=.3});out.push([s,z.get('p')||'',k.url])});
 out.sort(function(a,b){return b[0]-a[0]||(a[1]<b[1]?1:-1)});return out.slice(0,4).map(function(o){return o[2]})}
-async function staticFetch(req){var c=await caches.open(PC),key=norm(req.url),hit=await c.match(key);if(hit)return hit;
-var r=await fetch(req);if(r.ok&&mw(r))await save(key,r);return r}
+// (2.18) الخطوط والأيقونة والشعار: بعنوانها الكامل وفي مخزنها — كانت تُحفظ بعنوان الرئيسية فتفتح الرئيسية خطاً أو صورةً والجهاز لا يردّ
+function skey(u){var x=new URL(u);return x.origin+x.pathname}
+async function staticFetch(req){var c=await caches.open(SC),k=skey(req.url),hit=await c.match(k),m;if(hit)return hit;
+if(MIR){m=k.match(/\/font\/(\d+)$/);if(/\/logo-/.test(k))return new Response('',{status:404});
+k=PRE+(m?'/font-'+m[1]+'.ttf':'/icon-512.png')}
+var r=await fetch(MIR?k:req);if(r.ok&&(MIR||mw(r)))try{await c.put(skey(req.url),r.clone())}catch(e){}return r}
+// ══ (2.18) النسخة السحابية: الجهاز لا يردّ ← تُنزَّل آخر نسخةٍ رفعها (كل ٥ دقائق)، ما تغيّر منها وحده، وتُفكّ هنا بمفتاحٍ من الرابط نفسه ══
+var ckey={},cInfo={},cRun={},cAt={};
+function hex(b){return Array.prototype.map.call(new Uint8Array(b),function(x){return ('0'+x.toString(16)).slice(-2)}).join('')}
+async function link(t){if(!MIR)return {h:self.location.hostname,k:t};return kvGet('mk:'+t)}
+async function keys(t){if(ckey[t])return ckey[t];var l=await link(t);if(!l)return null;var e=new TextEncoder(),h=l.h.split(':')[0].toLowerCase(),
+H=hex(await crypto.subtle.digest('SHA-256',e.encode(l.k))),b=await crypto.subtle.importKey('raw',e.encode(H),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+var id=hex(await crypto.subtle.sign('HMAC',b,e.encode('jd-copy-id|'+h))),ek=await crypto.subtle.sign('HMAC',b,e.encode('jd-copy-key|'+h));
+return ckey[t]={id:id,key:await crypto.subtle.importKey('raw',ek,'AES-GCM',false,['decrypt'])}}
+// فكّ الضغط: بالمتصفح نفسه، وإلا (آيفون أقدم من 16.4) هنا
+function inflate(s){var p=0,bb=0,bn=0,o=new Uint8Array(s.length*6),n=0;
+function room(k){if(n+k>o.length){var z=new Uint8Array(Math.max(o.length*2,n+k));z.set(o);o=z}}
+function bits(k){while(bn<k){bb|=s[p++]<<bn;bn+=8}var v=bb&((1<<k)-1);bb>>>=k;bn-=k;return v}
+function tree(l){var c=new Uint16Array(16),f=new Uint16Array(16),i,y=new Uint16Array(l.length);for(i=0;i<l.length;i++)c[l[i]]++;c[0]=0;
+for(i=1;i<16;i++)f[i]=f[i-1]+c[i-1];for(i=0;i<l.length;i++)if(l[i])y[f[l[i]]++]=i;return {c:c,y:y}}
+function sym(t){var code=0,first=0,idx=0;for(var l=1;l<16;l++){code|=bits(1);var k=t.c[l];if(code-k<first)return t.y[idx+(code-first)];idx+=k;first+=k;first<<=1;code<<=1}throw 'z'}
+var LB=[3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258],LE=[0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0],
+DB2=[1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577],
+DE=[0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13],OR=[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+var g=s[3];p=10;if(g&4)p+=2+(s[p]|s[p+1]<<8);if(g&8)while(s[p++]);if(g&16)while(s[p++]);if(g&2)p+=2;
+for(var last=0;!last;){last=bits(1);var ty=bits(2),i,lt,dt;if(ty===0){bb=0;bn=0;var len=s[p]|s[p+1]<<8;p+=4;room(len);o.set(s.subarray(p,p+len),n);n+=len;p+=len;continue}
+if(ty===1){var a=new Uint8Array(288);for(i=0;i<288;i++)a[i]=i<144?8:i<256?9:i<280?7:8;lt=tree(a);dt=tree(new Uint8Array(30).fill(5))}
+else{var hl=bits(5)+257,hd=bits(5)+1,hc=bits(4)+4,cl=new Uint8Array(19);for(i=0;i<hc;i++)cl[OR[i]]=bits(3);var ct=tree(cl),al=new Uint8Array(hl+hd);
+for(i=0;i<hl+hd;){var y=sym(ct),r=0,v=0;if(y<16){al[i++]=y;continue}if(y===16){v=al[i-1];r=3+bits(2)}else if(y===17)r=3+bits(3);else r=11+bits(7);while(r--)al[i++]=v}
+lt=tree(al.subarray(0,hl));dt=tree(al.subarray(hl))}
+for(;;){var x=sym(lt);if(x===256)break;if(x<256){room(1);o[n++]=x;continue}x-=257;var L=LB[x]+bits(LE[x]),d=sym(dt),D=DB2[d]+bits(DE[d]);room(L);for(i=0;i<L;i++,n++)o[n]=o[n-D]}}
+return o.subarray(0,n)}
+async function gunzip(b){if(self.DecompressionStream)return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+return new TextDecoder().decode(inflate(b))}
+function unb64(x){var s=atob(x),a=new Uint8Array(s.length);for(var i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a}
+var CSP="@CSP@",HIDE='<style>form[method=post],.home a[href*="v=add"],nav a[href*="v=add"],a[href*="v=sedit"]{display:none!important}</style>';
+async function openPart(t,k,p){var raw=unb64(p.d),e=new TextEncoder();
+return JSON.parse(await gunzip(new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:raw.slice(0,12),additionalData:e.encode(p.n)},k.key,raw.slice(12)))))}
+async function putPart(t,P,X,age,c,map){var b=base(t),n=0,cs=(await kvGet('cs:'+t))||'',now=Date.now();
+for(var i=0;i<P.pages.length;i++){var g=P.pages[i],key=norm(b+(g.q?'?'+g.q:'')),m=map[key],old=await c.match(key);
+if(m&&old&&(m.f===g.f||'c.'+m.f===g.f))continue;
+if(old&&now-(+old.headers.get('X-MW-Saved')||0)<age*1000&&(isPage(old)||/v=data/.test(g.q)))continue;
+var h=g.b;if(g.j!==1){(X.s||[]).forEach(function(z){h=h.split(z[0]).join(z[1])});
+h=h.split('/jadeite/m/__JDK__').join(PRE+'/m/'+encodeURIComponent(t)).split('__JDK__').join(t).split('__JDC__').join(cs);
+if(MIR)h=h.replace('<html ','<html data-mir="1" ').replace(/<link rel="manifest"[^>]*>/,'').replace('</head>',HIDE+'</head>')}
+await c.put(key,new Response(h,{status:200,headers:{'Content-Type':g.j===1?'application/json; charset=utf-8':'text/html; charset=utf-8','Content-Security-Policy':CSP,
+'X-MW':'1','X-MW-F':g.f,'X-MW-Saved':String(now-age*1000),'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}}));map[key]={f:g.f,t:now};n++}
+return n}
+async function cloudOnce(t){if(!CU)return null;var k=await keys(t);if(!k)return null;var hk='ch:'+LAYOUT+':'+t,have=(await kvGet(hk))||{},c=await caches.open(PC),map=(await kvGet('map:'+t))||{},
+X=(await kvGet('cx:'+t))||{},n=0,j=null;
+for(var turn=0;turn<20;turn++){var r=await late(fetch(CU+'/rest/v1/rpc/link_copy_get',{method:'POST',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',
+headers:{apikey:CP,'Content-Type':'application/json'},body:JSON.stringify({p_rid:k.id,p_have:have})}),30000);
+if(!r.ok)throw 'cloud '+r.status;j=await r.json();if(!j)return cInfo[t]=null;
+for(var i=0;i<j.parts.length;i++){var p=j.parts[i],P=await openPart(t,k,p);
+if(p.n==='x'){X=P;await kvSet('cx:'+t,P);var sc=await caches.open(SC);for(var f in P.files||{})await sc.put(self.location.origin+base(t)+f,
+new Response(unb64(P.files[f]),{status:200,headers:{'Content-Type':'image/png'}}))}
+else{n+=await putPart(t,P,X,Math.max(0,j.now-p.s),c,map);if(P.cur)await kvSet('cur:'+t,P.cur)}
+have[p.n]=p.f;await kvSet('map:'+t,map);await kvSet(hk,have)}
+if(!j.more)break}
+for(var z in have)if(j.keep.indexOf(z)<0)delete have[z];await kvSet(hk,have);
+var info=cInfo[t]={at:Date.now()-(j.now-j.at)*1000,bytes:j.bytes,db:j.db};await kvSet('ci:'+t,info);
+tell({t:'cloud',k:t,i:info,n:n});return info}
+function cloudSync(t){if(cRun[t])return cRun[t];if(cAt[t]&&Date.now()-cAt[t]<8000)return Promise.resolve(cInfo[t]||null);
+return cRun[t]=cloudOnce(t).then(function(x){cAt[t]=Date.now();return x},function(){cAt[t]=Date.now();return cInfo[t]||null}).finally(function(){cRun[t]=null})}
+// الرابط الدائم (صفحةٌ على الإنترنت بلا بيانات): «/ver» يسأل جهاز المصنع نفسه — يردّ فينتقل الرابط إليه مباشرةً
+async function goLive(t){try{var l=await link(t),o=(/^(127\.0\.0\.1|localhost)(:|$)/.test(l.h)?'http://':'https://')+l.h+'/jadeite/m/'+encodeURIComponent(l.k)+'/',
+r=await late(fetch(o+'ver',{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'}),6000);
+if(r.ok&&(await r.json()).v)return new Response(JSON.stringify({go:o}),{headers:{'Content-Type':'application/json','X-MW':'1'}})}catch(e){}
+return new Response('{}',{status:504})}
 var LABEL={add:'عملية جديدة',je_save:'قيد يومي',inb_save:'وارد',rec_save:'استرجاع',mach_save:'مكينة',move_save:'تعديل حركة',
 move_del:'حذف حركة',any_del:'حذف عملية',sale_save:'تعديل فاتورة'};
 async function post(req){var body=await req.clone().text();
@@ -8445,10 +8691,12 @@ syncing=(async function(){try{do{again=false;var f=forceNext;forceNext=false;awa
 return syncing}
 var PACK=8;
 async function syncOnce(t,force){var b=base(t),r;
-try{r=await late(fetch(b+'offline/list',{cache:'no-store',credentials:'same-origin'}),90000)}catch(e){return}
-if(!mw(r)||!r.ok)return;var L=await r.json(),map=(await kvGet('map:'+t))||{},now=Date.now(),c=await caches.open(PC);
+if(MIR)return cloudSync(t);
+try{r=await late(fetch(b+'offline/list',{cache:'no-store',credentials:'same-origin'}),90000)}catch(e){return cloudSync(t)}
+if(!mw(r))return cloudSync(t);if(!r.ok)return;var L=await r.json(),map=(await kvGet('map:'+t))||{},now=Date.now(),c=await caches.open(PC);
 if(L.cs)await kvSet('cs:'+t,L.cs);if(L.cur)await kvSet('cur:'+t,L.cur);
-cur[t]={v:L.v,f:{},p:L.cur||''};var todo=[],due=0,n1=0,d1=0;
+cur[t]={v:L.v,f:{},p:L.cur||''};
+(async function(){for(var q=0;q<(L.st||[]).length;q++)try{await staticFetch(new Request(b+L.st[q],{credentials:'same-origin'}))}catch(e){}})();var todo=[],due=0,n1=0,d1=0;
 L.pages.forEach(function(p){var key=norm(p.u),m=map[key],t1=(p.t||1)===1;cur[t].f[key]=p.f;if(t1)n1++;
 if(m&&(m.f===p.f||(!force&&now-m.t<p.r*1000))){if(t1)d1++;if(m.f!==p.f)due=due?Math.min(due,m.t+p.r*1000):m.t+p.r*1000;return}
 todo.push(p)});
@@ -8482,6 +8730,9 @@ sets:x.rej?[]:(x.sets||[])}})}});
 else if(d.t==='drop')job=qDel(d.seq).then(function(){return {ok:1}});
 else if(d.t==='sync')job=(d.v?needSync(d.k,d.v):Promise.resolve(true)).then(function(go){return go?bgSync(d.k):null}).then(function(){return {ok:1}});
 else if(d.t==='ver'){cur[d.k]=cur[d.k]||{};if(cur[d.k].v!==d.v)cur[d.k].f=null;cur[d.k].v=d.v;job=Promise.resolve({ok:1})}
+else if(d.t==='cloud')job=(d.now?kvGet('ci:'+d.k):cloudSync(d.k)).then(function(i){return {i:i||null}});
+else if(d.t==='mk')job=crypto.subtle.digest('SHA-256',new TextEncoder().encode(d.h+'/'+d.key)).then(function(x){var t=hex(x).slice(0,12);
+return kvSet('mk:'+t,{h:d.h,k:d.key}).then(function(){return {tag:t}})});
 else if(d.t==='wipe')job=wipe().then(function(){return {ok:1}});
 else if(d.t==='sv')job=Promise.all([kvGet('sv:'+d.k),caches.open(PC).then(function(c){return c.keys()})]).then(function(a){
 return {sv:a[0]||null,n:a[1].length}});
@@ -8489,11 +8740,14 @@ else job=Promise.resolve(null);
 e.waitUntil(job.then(function(x){if(port)port.postMessage(x)},function(){if(port)port.postMessage(null)}))});
 // (2.13.2) بلا إشعاراتٍ نهائياً: لا «إشارة إيقاظ» ولا إشعار — الرابط يتحدث وهو مفتوح، ويُنزَّل في الخلفية بالمزامنة الدورية
 self.addEventListener('fetch',function(e){var req=e.request,u=new URL(req.url);
+if(MIR&&u.origin===self.location.origin&&req.mode==='navigate'&&(u.pathname===PRE+'/'||u.pathname===PRE+'/index.html')){
+e.respondWith(late(fetch(req),4000).catch(async function(){return (await (await caches.open(SC)).match(PRE+'/'))||Response.error()}));return}
 if(u.origin!==self.location.origin||/\/sw\.js$/.test(u.pathname)||u.pathname.indexOf(PRE+'/m/')!==0&&!u.searchParams.get('k'))return;
-if(req.method==='POST'){if(/\/offline\/pack$|\/login$|\/unlock$|\/push\/sub$/.test(u.pathname))return;e.respondWith(post(req));return}
+if(req.method==='POST'){if(MIR)return;if(/\/offline\/pack$|\/login$|\/unlock$|\/push\/sub$/.test(u.pathname))return;e.respondWith(post(req));return}
 if(req.method!=='GET')return;var sub=u.pathname.replace(/^.*?\/m\/[^\/]+/,'');
+if(MIR&&sub==='/ver'){e.respondWith(goLive(tokOf(req.url)));return}
 if(sub==='/ver'||sub==='/offline/list'||sub==='/push/key'||u.searchParams.get('v')==='sig')return;
-if(/^\/(font\/|icon-|manifest)/.test(sub)){e.respondWith(staticFetch(req));return}
+if(/^\/(font\/|icon-|manifest|logo-)/.test(sub)){e.respondWith(staticFetch(req));return}
 e.respondWith(pageFetch(req,e))});""".replace("@APP@", APP_VERSION).replace("@LAYOUT@", LIVE_OFFLINE_LAYOUT)
 
 # في كل صفحة: يسجّل «عامل الخدمة»، ويسأل الجهاز كل دقيقة «هل تغيّر شيء؟» (البصمة) — تغيّرت ← تتحدث الصفحة وحدها (لا وأنت
@@ -8502,7 +8756,7 @@ LIVE_CLIENT_JS = r"""(function(){'use strict';
 var q=new URLSearchParams(location.search),M=location.pathname.match(/^(.*?)\/m\/([^\/]+)\//),K=M?decodeURIComponent(M[2]):q.get('k');
 if(!K)return;var PRE=M?M[1]:'',B=PRE+'/m/'+encodeURIComponent(K)+'/',H=document.documentElement,SIG=H.getAttribute('data-sig')||'',
 APP=H.getAttribute('data-app')||'',GEN=H.getAttribute('data-gen')||'',SW='serviceWorker' in navigator,
-LV=document.querySelector('header .live'),LV0=LV?LV.innerHTML:'',online=true,prog='',touch=Date.now(),last=SIG,
+LV=document.querySelector('header .live'),MIR=H.getAttribute('data-mir'),SUB=H.getAttribute('data-sub'),online=!MIR&&!H.getAttribute('data-cached'),cp=null,prog='',touch=Date.now(),last=SIG,
 SKEY='jd_scroll:'+location.pathname+location.search;
 try{var PS=document.querySelector('select[name=p]'),PV=PS&&/^\d{4}-\d\d$/.test(PS.value)?PS.value:'',PM;
 if(PV)sessionStorage.setItem('jd_p',PV);PM=PV||sessionStorage.getItem('jd_p')||'';
@@ -8512,14 +8766,15 @@ function mine(st){try{Object.keys(st).forEach(function(k){if(k.indexOf('jd_')===
 function sw(m){return new Promise(function(res){var c=SW&&navigator.serviceWorker.controller;if(!c)return res(null);
 var ch=new MessageChannel();ch.port1.onmessage=function(e){res(e.data)};c.postMessage(m,[ch.port2]);
 setTimeout(function(){res(null)},60000)})}
-if(SW){navigator.serviceWorker.register(PRE+'/sw.js',{scope:PRE+'/'}).then(function(reg){
+if(SW){(function reg(n){navigator.serviceWorker.register(PRE+'/sw.js',{scope:PRE+'/'}).then(function(reg){
 try{if(reg.periodicSync)reg.periodicSync.register('mw-pages',{minInterval:15*60*1000}).catch(function(){})}catch(e){}
-},function(){});
+},function(){if(n<8)setTimeout(function(){reg(n+1)},2000*n)})})(1);
 navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{};
 if(d.t==='flushed'||d.t==='queue')bar();
 if(d.t==='flushed'&&d.r&&d.r.some(function(x){return x.ok})&&idle())refresh();
 if(d.t==='prog'){var p=d.of?Math.floor(100*d.n/d.of):100;prog=d.end||p>=100?'':p+'%';prT=Date.now();if(d.end)tries=0;live()}
 if(d.t==='wiped')mine(localStorage);
+if(d.t==='cloud'&&d.k===K){cp=d.i;live();if(d.n&&!online&&idle())refresh()}
 if(d.t==='app'&&d.a&&d.a!==APP&&idle())refresh()})}
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
 try{var y=sessionStorage.getItem(SKEY);if(y!==null){sessionStorage.removeItem(SKEY);addEventListener('load',function(){scrollTo(0,+y)})}}catch(e){}
@@ -8560,24 +8815,42 @@ bad.forEach(function(x){var d=document.createElement('div'),b=document.createEle
 d.textContent='⚠ لم تُسجَّل «'+x.label+'»: '+x.rej+' ';b.href='#';b.textContent='[إزالة]';b.style.color='#fff';
 b.onclick=function(e){e.preventDefault();sw({t:'drop',seq:x.seq}).then(bar)};d.appendChild(b);qb.appendChild(d)});
 qb.style.display='block'})}
-function live(){if(!LV)return;if(online){LV.innerHTML=LV0+(prog?' · '+prog:'')}else LV.textContent='● آخر تحديث '+GEN}
+function two(n){return (n<10?'0':'')+n}
+function stamp(ms){var d=new Date(ms);return d.getFullYear()+'-'+two(d.getMonth()+1)+'-'+two(d.getDate())+' '+two(d.getHours())+':'+two(d.getMinutes())}
+function mb(b){return (b/1048576).toFixed(b<10485760?2:0)}
+var at='';
+// (2.18) «مباشر» بوقت آخر جوابٍ من الجهاز (يتقدّم والصفحة مفتوحة)، والجهاز مطفأ: وقت النسخة السحابية، وإلا وقت الصفحة المحفوظة
+function live(){if(LV){if(online)LV.innerHTML='<b>●</b> مباشر · '+(at||GEN)+(prog?' · '+prog:'');
+else LV.textContent=cp&&stamp(cp.at)>=GEN?'☁️ نسخة '+stamp(cp.at):'● آخر تحديث '+GEN}
+var el=document.getElementById('jd-cp');if(el&&cp&&cp.bytes){el.textContent='☁️ '+mb(cp.bytes)+' م.ب من 500 م.ب · '+stamp(cp.at);el.style.display='block'}}
 var prT=0,tries=0;
 setInterval(function(){if(prog&&online&&Date.now()-prT>20000){prT=Date.now();sw({t:'sync',k:K})}},5000);
-var lastSync=0,wait=1000,polling=false,first=true,pc=null;
-async function poll(){if(polling)return;polling=true;
-while(true){var j=null,c=new AbortController(),t=setTimeout(function(){c.abort()},35000);pc=c;pAt=Date.now();
-try{var r=await fetch(B+'ver'+(first?'':'?w='+encodeURIComponent(last)),{cache:'no-store',signal:c.signal});
+var lastSync=0,wait=1000,polling=false,pc=null,cut=0,miss=0,cAsk=0;
+// سؤال الجهاز: hold ← يبقى معلّقاً حتى يتغيّر شيء (الجديد خلال أقل من ثانية)، وبلا hold ← جوابٌ فوري
+async function ask(hold){var j=null,c=new AbortController(),t=setTimeout(function(){c.abort()},hold?35000:9000);pc=c;pAt=Date.now();
+try{var r=await fetch(B+'ver'+(hold?'?w='+encodeURIComponent(last):''),{cache:'no-store',signal:c.signal});
 if(r.headers.get('X-MW')&&r.ok)j=await r.json();else if(r.headers.get('X-MW-Gone')){sw({t:'wipe'})}}catch(e){}
-clearTimeout(t);
-if(!j&&kick){kick=false;continue}
-if(!j){if(online){online=false;live()}await new Promise(function(z){nap=z;setTimeout(z,wait)});nap=null;wait=Math.min(5000,wait+1000);continue}
-wait=1000;first=false;if(!online){online=true;live()}last=j.v;sw({t:'ver',k:K,v:j.v});
+clearTimeout(t);return j}
+async function poll(){if(polling)return;polling=true;var asked=false;
+while(true){
+// (2.18) المعلّق حين نكون متصلين فقط: كان أول سؤالٍ بعد رجوع الجهاز ينتظر 25 ثانية قبل أن يقول «مباشر»، وشبكةٌ تقطع الطلب المعلّق
+// تُبقيه «غير مباشر» دائماً — الآن انقطاع المعلّق يُتبع بسؤالٍ فوري، ومن قُطع عليه مرتين يُسأل كل ثانيتين
+var hold=asked&&online&&cut<2,t0=Date.now(),j=await ask(hold);
+if(!j&&hold){if(!kick)cut++;kick=false;j=await ask(false)}else if(hold)cut=0;
+kick=false;
+if(!j){miss++;if(online&&(miss>1||navigator.onLine===false)){online=false;live()}
+if(!online&&SW&&!document.hidden&&Date.now()-cAsk>12000){cAsk=Date.now();sw({t:'cloud',k:K}).then(function(x){if(x&&x.i){cp=x.i;live()}})}
+await new Promise(function(z){nap=z;setTimeout(z,miss>1?wait:300)});nap=null;if(miss>1)wait=Math.min(5000,wait+1000);continue}
+if(j.go){location.replace(j.go+location.search);return}
+wait=1000;miss=0;asked=true;if(j.t)at=(j.d?j.d+' ':'')+j.t;if(j.c)cp=j.c;online=true;live();last=j.v;sw({t:'ver',k:K,v:j.v});
 sw({t:'flush'}).then(bar);
 if(j.a&&APP&&j.a!==APP){navigator.serviceWorker&&navigator.serviceWorker.getRegistration().then(function(g){if(g)g.update()});
 if(idle()){refresh();return}}
 if(j.v!==SIG&&idle()&&!soon()){refresh();return}
 if(j.v!==SIG&&!pend){pend=1;setTimeout(function x(){if(idle()&&!soon())refresh();else setTimeout(x,1000)},1000)}
-if(j.v!==lastSync||Date.now()-lastSync2>120000){lastSync=j.v;lastSync2=Date.now();sw({t:'sync',k:K,v:j.v})}}}
+if(j.v!==lastSync||Date.now()-lastSync2>120000){lastSync=j.v;lastSync2=Date.now();sw({t:'sync',k:K,v:j.v})}
+if(cut>=2){await new Promise(function(z){nap=z;setTimeout(z,2000)});nap=null;if(t0-cutAt>300000){cut=0;cutAt=t0}}else cutAt=t0}}
+var cutAt=0;
 var lastSync2=0,pend=0;
 // (2.09.1) اللابتوب صحا من النوم أو عدت إلى التبويب أو رجع النت: يُسأل الجهاز فوراً (لا انتظار طلبٍ معلّقٍ قديم)
 var pAt=0,kick=false,nap=null;function now2(){wait=0;if(nap){nap();return}if(pc&&Date.now()-pAt>2000){kick=true;try{pc.abort()}catch(e){}}}
@@ -8589,7 +8862,21 @@ addEventListener('online',now2);
 addEventListener('offline',function(){if(pc)try{pc.abort()}catch(e){}});
 document.addEventListener('visibilitychange',function(){if(!document.hidden){now2();bar()}});
 addEventListener('pageshow',function(){bar()});
-setTimeout(poll,300);bar();
+setTimeout(poll,MIR?0:300);bar();
+if(SW)sw({t:'cloud',k:K,now:1}).then(function(x){if(x&&x.i&&!cp){cp=x.i;live()}});
+if(MIR){live();try{var fr=localStorage.getItem('jd_link:'+K);if(fr&&!location.hash)history.replaceState(history.state,'',location.pathname+location.search+'#'+fr)}catch(e){}}
+// (2.18) النقر على صفٍّ يفتح ما فيه (الفاتورة، رقم التشغيل، العامل)، وعلى الصورة يكبّرها في مكان النقر ويصغّرها
+document.addEventListener('click',function(e){var t=e.target;if(!t.closest||t.closest('a,button,input,select,textarea,label,form,summary'))return;
+var r=t.closest('tr.go');if(r){var a=r.querySelector('a[href]');if(a&&!String(getSelection()))location.href=a.href;return}
+var s=t.closest('.sheet');if(!s)return;var b=s.getBoundingClientRect(),v=t.closest('svg')||s.querySelector('svg'),g=v.getBoundingClientRect(),
+x=(e.clientX-g.left)/g.width,y=(e.clientY-g.top)/g.height,big=s.classList.toggle('big');if(!big)return;
+g=v.getBoundingClientRect();s.scrollLeft+=g.left+x*g.width-(b.left+b.width/2);scrollBy(0,v.getBoundingClientRect().top+y*g.height-innerHeight/2)});
+// (2.18) والجهاز مطفأ: القسم والاسم والبحث في «العمليات» يُرشَّح من المحفوظ
+if(SUB){var fc=q.get('c')||'',fw=q.get('w')||'',fs=(q.get('s')||'').toLowerCase();[].forEach.call(document.querySelectorAll('.mv[data-g]'),function(m){
+var g=(m.getAttribute('data-g')||'').split('|');m.style.display=(!fc||fc==='all'||g.indexOf(fc)>=0)&&(!fw||m.textContent.indexOf(fw)>=0)&&(!fs||(m.textContent+' '+
+[].map.call(m.querySelectorAll('input'),function(i){return i.value}).join(' ')).toLowerCase().indexOf(fs)>=0)?'':'none'});
+[].forEach.call(document.querySelectorAll('.chips a'),function(a){a.className=(new URL(a.href).searchParams.get('c')||'all')===(fc||'all')?'on':''});
+[['w',fw],['s',q.get('s')||'']].forEach(function(z){var i=document.querySelector('.search input[name='+z[0]+']');if(i)i.value=z[1]})}
 if(q.get('qd')){var n=document.createElement('div');n.className='msg ok';
 n.textContent='🕓 محفوظة على الجوال — تُسجَّل في دفاتر المصنع وحدها حين يعود جهاز المصنع';
 var nav=document.querySelector('nav');if(nav&&nav.parentNode)nav.parentNode.insertBefore(n,nav.nextSibling)}
@@ -8992,6 +9279,12 @@ class LivePush:
                 self._save_subs()
 
 
+def live_sw_text(js, cloud=("", ""), csp="", mirror=False):
+    """عامل الخدمة كما يصل الجوال: بعنوان السحابة ومفتاحها العام — وmirror للرابط الدائم (docs/sw.js)"""
+    return (js.replace("@CLOUD@", cloud[0]).replace("@CKEY@", cloud[1]).replace("@CSP@", csp)
+            .replace("@MIR@", "1" if mirror else "")).encode("utf-8")
+
+
 class LiveViewServer:
     """خادم الرابط المباشر — يعمل في خيوط خلفية ولا يلمس الواجهة (pending: طابور إلى خيط الواجهة)"""
     MAX_REQUEST = 8192                # رأس الطلب
@@ -9026,6 +9319,16 @@ class LiveViewServer:
                     "move_save": "recent", "move_del": "recent", "any_del": "recent", "sale_save": "recent"}
     VIEW_PANEL = {"data": "book", "fill": "add", "sedit": "recent"}
     CSRF_FIELD = "_cs"
+    CLOUD = ("", "")                         # (2.18) عنوان السحابة ومفتاحها العام: عامل الخدمة يقرأ منها نسخة الرابط المشفّرة
+    logo = None                              # (2.18) شعار المصنع الصغير (اسمه ببصمته، بايتاته): ملفٌّ يُحفظ مرة لا داخل كل صفحة
+    copy_info = None                         # (2.18) {bytes، db، at} آخر نسخةٍ سحابية — تصل الصفحة مع «/ver»
+
+    def sw_reply(self, head_only):
+        """(2.05) «عامل الخدمة»: برنامجٌ صغير بلا أي بيانات — ومعه (2.18) عنوان السحابة وحده مسموحاً له"""
+        return 200, live_sw_text(LIVE_SW_JS, self.CLOUD, dict(self.HEADERS)["Content-Security-Policy"]), head_only, (
+            ("Content-Type", "application/javascript; charset=utf-8"), ("Cache-Control", "no-cache"),
+            ("Content-Security-Policy", f"default-src 'none'; connect-src 'self' {self.CLOUD[0]}".rstrip()),
+            ("Service-Worker-Allowed", "/"))
 
     # (1.96.4) خط الرابط: خط البرنامج نفسه (IBM Plex Sans Arabic، رخصة OFL) من ملفاته المرفقة — بالمفتاح كالصفحات
     FONTS = {"/font/400": "IBMPlexSansArabic-Regular.ttf", "/font/600": "IBMPlexSansArabic-SemiBold.ttf",
@@ -9303,16 +9606,18 @@ class LiveViewServer:
             params.pop("k", None)
             form.pop("k", None)
         if path == "/sw.js" and method != "POST":
-            # (2.05) «عامل الخدمة»: برنامجٌ صغير بلا أي بيانات — يُسجَّل من الصفحة نفسها (والصفحات بالمفتاح كما هي)
-            return 200, LIVE_SW_JS.encode("utf-8"), method == "HEAD", (
-                ("Content-Type", "application/javascript; charset=utf-8"), ("Cache-Control", "no-cache"),
-                ("Service-Worker-Allowed", "/"))
+            return self.sw_reply(method == "HEAD")                # يُسجَّل من الصفحة نفسها (والصفحات بالمفتاح كما هي)
         head_only = method == "HEAD"
         if sub in self.FONTS and method != "POST" and given and self.key_ok(given):
             font = self.font_bytes(sub)
             if font:
                 return 200, font, head_only, (("Content-Type", "font/ttf"),
                                               ("Cache-Control", "private, max-age=2592000, immutable"))
+        if sub.startswith("/logo-") and method != "POST" and given and self.key_ok(given):
+            if self.logo and sub == f"/{self.logo[0]}":
+                return 200, self.logo[1], head_only, (("Content-Type", "image/png"),
+                                                      ("Cache-Control", "private, max-age=2592000, immutable"))
+            return 404, b"", head_only, (("Content-Type", "image/png"),)
         if not self.token and not self.verifier:
             # (2.07) الجهاز يردّ والبرنامج لم يجهّز الرابط بعد (لا مفتاح ولا بصمة): انتظار — لا «أُوقف» يمسح نسخة الجوال
             return 503, self.message_page("الرابط يُجهَّز على جهاز المصنع…"), head_only, (
@@ -9484,9 +9789,13 @@ class LiveViewServer:
         if sig is None:
             return 503, json.dumps({"wait": 1}).encode("utf-8"), head_only, (
                 ("Content-Type", "application/json; charset=utf-8"), ("X-MW-Wait", "1"))
-        body = json.dumps({"v": sig, "sig": sig, "a": self.app_version,
-                           "t": datetime.datetime.now().strftime("%H:%M")}).encode("utf-8")
-        return 200, body, head_only, (("Content-Type", "application/json; charset=utf-8"),)
+        now = datetime.datetime.now()
+        data = {"v": sig, "sig": sig, "a": self.app_version, "d": now.strftime("%Y-%m-%d"), "t": now.strftime("%H:%M")}
+        if self.copy_info:
+            data["c"] = self.copy_info
+        # (2.18) الرابط الدائم (صفحةٌ على عنوانٍ آخر) يسأل «هل الجهاز يعمل؟» ليفتحه مباشرةً — لا بيانات في الجواب
+        return 200, json.dumps(data).encode("utf-8"), head_only, (("Content-Type", "application/json; charset=utf-8"),
+                                                                  ("Access-Control-Allow-Origin", "*"))
 
     def login_reply(self, token, base, pin):
         """رمز الدخول: صحيح ← ملف تعريفٍ موقَّع لسنة؛ وبعد 10 محاولات خاطئة يُقفل الدخول ربع ساعة"""
@@ -9595,6 +9904,9 @@ class LiveViewServer:
                 '<meta name="viewport" content="width=device-width,initial-scale=1"><title>رابط المدير</title></head>'
                 '<body style="font-family:Tahoma,Arial,sans-serif;text-align:center;padding:48px;color:#1f2937">'
                 f'<h2>{live_escape(text)}</h2></body></html>').encode("utf-8")
+
+
+LiveViewServer.CLOUD = (SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
 
 
 class LiveRelay:
@@ -9747,6 +10059,273 @@ class LiveTailscale(LiveRelay):
                 else:
                     self.url, self.state = f"https://{dns}{LIVE_PATH_PREFIX}", "ready"
             self._stop.wait(wait)
+
+
+# ══ (2.18) نسخة الرابط في السحابة: الرابط يُفتح وجهاز المصنع مطفأ ══
+#   كل ٥ دقائق (إن تغيّر شيء) تُرفع صفحات الرابط مضغوطةً ومشفّرة، كل جزءٍ مكان سابقه: نسخةٌ واحدة لا تتراكم. الجوال يسأل
+#   جهاز المصنع أولاً؛ لا يردّ ← يأخذ من السحابة ما تغيّر وحده ويفكّه بمفتاحٍ مشتقٍّ من الرابط نفسه. وإن كان أحدٌ يفتح النسخة
+#   الآن والجهاز يعمل (طريقه المباشر مقطوع) يُرفع التغيير خلال ثوانٍ لا ٥ دقائق.
+LINK_COPY_MARK = "__JDK__"                       # مكان المفتاح في الصفحات المرفوعة: المفتاح لا يُرفع أبداً
+LINK_COPY_HOST_PREF = "link_copy_host"           # آخر عنوانٍ لهذا الجهاز في الوسيط (يبقى والوسيط متوقف)
+LINK_COPY_FORMAT = 1
+LINK_COPY_PART_MAX, LINK_COPY_BATCH = 1500000, 900000
+LINK_PAGE_URL = "https://wwwrag80-create.github.io/jadeit/"       # الرابط الدائم: صفحةٌ بلا بيانات (docs/) تعمل دائماً
+LINK_PAGE_MARK = "jadeite-link-page"
+CLOUD_FREE_BYTES = 500 * 1024 * 1024             # المجاني في السحابة
+
+
+def link_copy_keys(key_hash, host):
+    """(عنوان النسخة في السحابة، مفتاح تشفيرها) من بصمة مفتاح الرابط وعنوان الجهاز — والجوال يشتقّهما من الرابط نفسه"""
+    host = str(host).lower()
+    return live_hmac(key_hash.encode("ascii"), f"jd-copy-id|{host}"), bytes.fromhex(
+        live_hmac(key_hash.encode("ascii"), f"jd-copy-key|{host}"))
+
+
+def aes_gcm_seal(key, nonce, data, aad):
+    """AES-256-GCM (المشفَّر ثم ختمه): بمكتبة cryptography المرفقة، وإلا بتشفير ويندوز نفسه (CNG)"""
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except Exception:
+        if sys.platform.startswith("win"):
+            return _cng_gcm_seal(key, nonce, data, aad)
+        raise
+    return AESGCM(key).encrypt(nonce, data, aad)
+
+
+def _cng_gcm_seal(key, nonce, data, aad):
+    """AES-GCM بـ bcrypt.dll (موجودة في كل ويندوز) — لنسخة exe لا تحمل مكتبة التشفير"""
+    import ctypes as ct
+    dll = ct.WinDLL("bcrypt")
+
+    class Auth(ct.Structure):
+        _fields_ = [("cbSize", ct.c_ulong), ("dwInfoVersion", ct.c_ulong), ("pbNonce", ct.c_void_p), ("cbNonce", ct.c_ulong),
+                    ("pbAuthData", ct.c_void_p), ("cbAuthData", ct.c_ulong), ("pbTag", ct.c_void_p), ("cbTag", ct.c_ulong),
+                    ("pbMacContext", ct.c_void_p), ("cbMacContext", ct.c_ulong), ("cbAAD", ct.c_ulong),
+                    ("cbData", ct.c_ulonglong), ("dwFlags", ct.c_ulong)]
+
+    def ok(status):
+        if status & 0xFFFFFFFF:
+            raise OSError(f"CNG 0x{status & 0xFFFFFFFF:08X}")
+    alg, hkey, done = ct.c_void_p(), ct.c_void_p(), ct.c_ulong()
+    ok(dll.BCryptOpenAlgorithmProvider(ct.byref(alg), ct.c_wchar_p("AES"), None, 0))
+    try:
+        mode = ct.create_unicode_buffer("ChainingModeGCM")
+        ok(dll.BCryptSetProperty(alg, ct.c_wchar_p("ChainingMode"), mode, ct.sizeof(mode), 0))
+        ok(dll.BCryptGenerateSymmetricKey(alg, ct.byref(hkey), None, 0, bytes(key), len(key), 0))
+        try:
+            n, a, tag = ct.create_string_buffer(nonce, len(nonce)), ct.create_string_buffer(aad, max(1, len(aad))), ct.create_string_buffer(16)
+            info = Auth(cbSize=ct.sizeof(Auth), dwInfoVersion=1, pbNonce=ct.addressof(n), cbNonce=len(nonce),
+                        pbAuthData=ct.addressof(a), cbAuthData=len(aad), pbTag=ct.addressof(tag), cbTag=16)
+            out = ct.create_string_buffer(max(1, len(data)))
+            ok(dll.BCryptEncrypt(hkey, bytes(data), len(data), ct.byref(info), None, 0, out, len(data), ct.byref(done), 0))
+            return out.raw[:done.value] + tag.raw
+        finally:
+            dll.BCryptDestroyKey(hkey)
+    finally:
+        dll.BCryptCloseAlgorithmProvider(alg, 0)
+
+
+def link_copy_seal(key, part, text):
+    """جزءٌ من النسخة: gzip ثم AES-GCM باسم الجزء (فلا يوضع جزءٌ مكان غيره) — رقمٌ عشوائي جديد في كل رفع"""
+    import gzip
+    nonce = os.urandom(12)
+    return nonce + aes_gcm_seal(key, nonce, gzip.compress(text.encode("utf-8"), 9), part.encode("ascii"))
+
+
+def link_page_link(url, key):
+    """الرابط الدائم: المفتاح بعد # فلا يُرسل إلى الصفحة ولا إلى أي خادم"""
+    from urllib.parse import urlparse
+    host = urlparse(str(url or "")).netloc
+    return f"{LINK_PAGE_URL}#{host}/{key}" if host and key else None
+
+
+def link_page_ready(timeout=8):
+    """هل صفحة الرابط الدائم منشورة؟"""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(urllib.request.Request(LINK_PAGE_URL, headers={"User-Agent": "JadeiteLiveCheck"}), timeout=timeout) as r:
+            return r.status == 200 and LINK_PAGE_MARK in r.read(20000).decode("utf-8", "replace")
+    except Exception:
+        return False
+
+
+class LinkCopy:
+    """خيطٌ خلفي هادئ على جهاز المصنع: لا رسالة ولا إشعار ولا انتظار في الواجهة. الصفحات تُرسم في خيط الواجهة صفحةً صفحة
+    وقت سكون اليد (queue ← live_copy_serve)، والضغط والتشفير والرفع هنا"""
+    EVERY = 300                       # بين نسختين
+    FIRST = 45                        # أول نسخةٍ بعد التشغيل
+    ASK, ASK_VIEWED = 60, 12          # «هل يفتح أحدٌ النسخة الآن؟»
+    EVERY_VIEWED, VIEWED = 10, 45     # يفتحها أحدٌ الآن (قُرئت خلال ٤٥ ثانية): التغيير يُرفع خلال ثوانٍ
+    RETRY = {"offline": 60, "refused": 600, "missing": 1800, "full": 900}
+
+    def __init__(self, live, client_id, host="", put=None, shared=()):
+        import collections
+        self.live, self.client_id, self.host = live, client_id, host
+        self.put, self.shared = put or cloud_link_copy_put, tuple(shared)
+        self.queue = collections.deque()
+        self.keys, self.rid, self.ek = None, "", b""
+        self.have, self.done, self.mem = None, None, {}
+        self.saved_at, self.ask_at, self.retry_at = time.time() - self.EVERY + self.FIRST, 0.0, 0.0
+        self.viewed, self.state, self.info, self.slim = False, "", None, False
+        self._stop, self._wake, self._busy = threading.Event(), threading.Event(), False
+
+    def start(self):
+        threading.Thread(target=self._run, name="JadeiteLinkCopy", daemon=True).start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+        self._wake.set()
+        while self.queue:
+            self.queue.popleft()[1]["event"].set()
+
+    def _run(self):
+        while not self._stop.is_set():
+            self._wake.wait(3)
+            self._wake.clear()
+            if self._stop.is_set():
+                return
+            self._busy = True
+            try:
+                self.step(time.time())
+            except Exception as e:
+                self.retry_at = time.time() + 120
+                self.note("offline", e)
+            finally:
+                self._busy = False
+
+    def note(self, state, error=""):
+        """الحال الأخيرة — وتُكتب في سجل الأخطاء حين تتبدّل وحدها (لا كل دقيقة)"""
+        if state != self.state and state != "ok":
+            log_cloud_error(f"نسخة الرابط السحابية: {state}", error or state)
+        self.state = state
+
+    def allowed(self, server):
+        """لا مفتاح أو لا عنوان بعد، أو رمز دخولٍ أو لوحةٌ مقفلة برمز (النسخة لا تحرسها الرموز): لا نسخة"""
+        return bool(server is not None and server.verifier and self.host and not server.pin
+                    and not (server.panel_pin and server.locked))
+
+    def step(self, now):
+        server = self.live.get("server")
+        if not self.allowed(server) or now < self.retry_at:
+            return
+        keys = (server.verifier, self.host)
+        if keys != self.keys:                              # مفتاحٌ أو عنوانٌ جديد: نسخةٌ جديدة، والسحابة تحذف القديمة
+            self.keys, self.have, self.done, self.ask_at = keys, None, None, 0
+            self.rid, self.ek = link_copy_keys(*keys)
+        if (now >= self.ask_at or self.have is None) and not self.call():
+            return
+        sig = server.sig
+        if sig and sig == self.done and self.info:
+            self.publish(server, now)                      # لم يتغيّر شيء: المرفوع هو الأخير
+        elif sig and now - self.saved_at >= (self.EVERY_VIEWED if self.viewed else self.EVERY):
+            self.upload(sig, server)
+
+    def publish(self, server, now):
+        server.copy_info = dict(self.info, at=int(now * 1000))
+
+    def call(self, parts=None, keep=None):
+        data, state = self.put(self.client_id, self.rid, parts, keep)
+        now = time.time()
+        self.note(state)
+        if state != "ok":
+            self.retry_at = now + self.RETRY.get(state, 60)
+            if state == "full":
+                self.slim = True                           # بلغت السقف: الشهران الأخيران وحدهما
+            return False
+        if data.get("have") is not None:
+            self.have = dict(data["have"])
+        read = data.get("read")
+        self.viewed = read is not None and read <= self.VIEWED
+        self.info = {"bytes": int(data.get("bytes") or 0), "db": int(data.get("db") or 0)}
+        self.ask_at = now + (self.ASK_VIEWED if self.viewed else self.ASK)
+        return True
+
+    def ask(self, params, wait=60):
+        """صفحةٌ من خيط الواجهة — أو None إن توقف أو تعذّرت"""
+        box = {"event": threading.Event(), "at": time.monotonic()}
+        self.queue.append((params, box))
+        if not box["event"].wait(wait) or self._stop.is_set():
+            raise TimeoutError("الواجهة مشغولة")
+        return box
+
+    @staticmethod
+    def fingerprint(pages):
+        return hashlib.sha1(repr((LINK_COPY_FORMAT, [p[:2] for p in pages])).encode("utf-8")).hexdigest()[:16]
+
+    def pages_of(self, name, pages, server):
+        """صفحات الجزء [{q، f، b}] — ما لم تتغيّر بصمته من الذاكرة، والباقي يُرسم. ومعها: هل اكتملت؟"""
+        from urllib.parse import parse_qsl
+        mem, fresh, out, whole = self.mem.get(name, {}), {}, [], True
+        csrf = server.csrf(LINK_COPY_MARK)
+        for q, f, lite in pages:
+            hit = mem.get(q)
+            if hit is None or hit[0] != f:
+                box = self.ask(dict(parse_qsl(q), **({"_lite": "1"} if lite else {})))
+                body = box.get("body")
+                text = bytes(body).decode("utf-8") if body is not None else str(box.get("html") or "")
+                if box.get("error") or box.get("status") != 200 or not text:
+                    whole = False
+                    continue
+                if body is None:
+                    text = text.replace(csrf, "__JDC__")
+                    for token, full in self.shared:
+                        text = text.replace(full, token)
+                hit = (f, zlib.compress(text.encode("utf-8"), 6), body is not None)
+            fresh[q] = hit
+            row = {"q": q, "f": f, "b": zlib.decompress(hit[1]).decode("utf-8")}
+            out.append(dict(row, j=1) if hit[2] else row)
+        self.mem[name] = fresh
+        return out, whole
+
+    def upload(self, sig, server):
+        plan = self.ask({"v": "_copy", "slim": self.slim})
+        if plan.get("error"):
+            raise RuntimeError(plan["error"])
+        plan = plan["list"]
+        logo = {server.logo[0]: base64.b64encode(server.logo[1]).decode("ascii")} if server.logo else {}
+        shared = json.dumps({"s": [list(x) for x in self.shared], "files": logo}, ensure_ascii=False)
+        todo = [("x", hashlib.sha1(shared.encode("utf-8")).hexdigest()[:16], None)]
+        todo += [(name, self.fingerprint(pages), pages) for name, pages in plan["parts"]]
+        keep, batch, size = [t[0] for t in todo], [], 0
+        for name in [n for n in self.mem if n not in keep]:
+            del self.mem[name]
+        for name, fp, pages in todo:
+            if (self.have or {}).get(name) == fp:
+                continue
+            if pages is None:
+                blob = link_copy_seal(self.ek, name, shared)
+            else:
+                rows, whole = self.pages_of(name, pages, server)
+                if not whole:
+                    fp = hashlib.sha1(f"{fp}{time.time()}".encode()).hexdigest()[:16]      # يُعاد في النسخة التالية
+                while True:
+                    blob = link_copy_seal(self.ek, name, json.dumps({"cur": plan["cur"], "pages": rows}, ensure_ascii=False,
+                                                                    separators=(",", ":")))
+                    if len(blob) <= LINK_COPY_PART_MAX or len(rows) < 2:
+                        break
+                    rows = rows[:len(rows) * 2 // 3]       # شهرٌ ضخم: الأهم أولاً
+            if batch and size + len(blob) > LINK_COPY_BATCH:
+                if not self.call(batch):
+                    return False
+                batch, size = [], 0
+            batch.append({"n": name, "f": fp, "d": base64.b64encode(blob).decode("ascii")})
+            size += len(blob)
+        if not self.call(batch or None, keep):
+            return False
+        self.done, self.saved_at = sig, time.time()
+        self.publish(server, self.saved_at)
+        return True
+
+    def dirty(self):
+        """هل تغيّر شيء بعد آخر نسخة، والسحابة تردّ؟"""
+        server = self.live.get("server")
+        return self.allowed(server) and self.state == "ok" and bool(server.sig) and server.sig != self.done
+
+    def finish(self):
+        """آخر نسخةٍ الآن (البرنامج يُغلق)"""
+        self.saved_at = self.retry_at = 0
+        self._wake.set()
 
 
 LIVE_GUARD_LOG = "link_guard.log"
@@ -10294,7 +10873,7 @@ class _LiveWriter:
 
 def live_tree_tables(host):
     """جداول الشاشة الظلّية بعد تحديثها: [{heads, rows: [(القيم، إجمالي؟)]}] بترتيب إنشائها — صف الإجمالي المثبّت أسفل
-    الجدول ضمن جدوله، والجدول الفارغ لا يُعرض"""
+    الجدول ضمن جدوله، والجدول الفارغ لا يُعرض. ومعها (2.18) cols مفاتيح الأعمدة وids معرّف كل صف"""
     trees, stack = [], [host]
     while stack:
         w = stack.pop(0)
@@ -10314,7 +10893,7 @@ def live_tree_tables(host):
         for c in cols:
             text = str(tree.heading(c).get("text", c)).replace("\n", " ")
             heads.append(re.sub(r"\s*[▲▼↑↓]\s*", "", text).strip() or str(c))
-        rows = []
+        rows, ids = [], []
         # صف الإجمالي المثبّت أسفل الجدول (شجرته المستقلة) — ونسخته داخل الجدول نفسه (للطباعة) لا تتكرر
         total_tree, pinned = getattr(tree, "_total_tree", None), []
         if total_tree is not None:
@@ -10323,7 +10902,7 @@ def live_tree_tables(host):
             except tk.TclError:
                 pinned = []
 
-        def walk(parent, level, tree=tree, cols=cols, rows=rows, pinned=pinned):
+        def walk(parent, level, tree=tree, cols=cols, rows=rows, ids=ids, pinned=pinned):
             for iid in tree.get_children(parent):
                 tags = tree.item(iid, "tags") or ()
                 total = any("total" in str(t) for t in tags)
@@ -10333,11 +10912,12 @@ def live_tree_tables(host):
                 if level and vals:
                     vals[0] = "↳ " + vals[0]
                 rows.append((vals, total))
+                ids.append(str(iid))
                 walk(iid, level + 1)
         walk("", 0)
         rows += [(vals, True) for vals in pinned]
         if rows:
-            out.append({"heads": heads, "rows": rows})
+            out.append({"heads": heads, "rows": rows, "cols": [str(c) for c in cols], "ids": ids + [""] * len(pinned)})
     return out
 
 
@@ -12237,6 +12817,10 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             self._finish_guard()           # (2.17.6)
         try:
             self.usb_backup_now_blocking()  # (2.12) آخر تغييرٍ إلى الفلاشة إن كانت موصولة
+        except Exception:
+            pass
+        try:
+            self.live_copy_flush()          # (2.18) نسخة الرابط السحابية على آخر عمل اليوم
         except Exception:
             pass
         try:
@@ -33876,6 +34460,9 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         # المتصفح إلا مع إشعار). الجهاز لا يرسل شيئاً، و/push/* ترجع 404، والرابط المفتوح يتحدث وحده كما كان
         server.push = self._live["push"] = (LivePush(ready=lambda: getattr(
             (self.__dict__.get("_live") or {}).get("guard"), "ok", None)).start() if LINK_PUSH_ENABLED else None)
+        if self.live_admin_mode():                        # (2.18) نسخةٌ صغيرة في السحابة كل ٥ دقائق: الرابط يُفتح والجهاز مطفأ
+            self._live["copy"] = LinkCopy(self._live, self.client_id, str(load_ui_prefs().get(LINK_COPY_HOST_PREF) or ""),
+                                          shared=self.live_copy_shared()).start()
         self.live_start_relay()
         save_ui_pref(LIVE_ENABLED_PREF, True)
         self.live_sync_async()
@@ -33951,7 +34538,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if user:
             self.live_report_state("أوقف المستخدم الرابط على جهاز المصنع")
         live = self.__dict__.pop("_live", None) or {}
-        for part in ("guard", "push", "relay", "server"):
+        for part in ("copy", "guard", "push", "relay", "server"):
             obj = live.get(part)
             if obj is not None:
                 try:
@@ -34011,6 +34598,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                 log_cloud_error("تعذّر عرض صفحة الرابط المباشر", e)
                 box.update(status=200, html=self.live_error_html(str(e)))
             box["event"].set()
+        if not pending:
+            self.live_copy_serve(live)
         if posted or now - live.get("sig_at", 0) >= 1:
             # (2.05) البصمة للخادم: يجيب بها «هل تغيّر شيء؟» فوراً من خيطه (ولو كان البرنامج مشغولاً بصفحة)
             live["sig_at"] = now
@@ -34023,6 +34612,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         if state["relay"] != live.get("last_relay"):
             live["last_relay"] = state["relay"]
             self.update_live_button()
+        self.live_copy_host(live, state["url"])
         if self.live_admin_mode() and (
                 (state["url"] and state["url"] != live.get("sent_url"))
                 or time.time() - live.get("synced_at", 0) > self.LIVE_SYNC_EVERY
@@ -34035,6 +34625,141 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             pass
 
     # ── (2.00) الرابط تلقائياً بالكامل على جهاز المصنع: يعمل، ويفحص نفسه، ويُصلح ما يُصلح، ويضبط الطاقة — وحده ──
+    # ── (2.18) نسخة الرابط في السحابة (LinkCopy): ما يُرسم لها في خيط الواجهة ──
+    LIVE_COPY_MONTHS, LIVE_COPY_DOCS = 24, 120          # أشهرها بكل صفحاتها، وصور آخر الفواتير وأرقام التشغيل لكل شهرٍ من الأخيرين
+    LIVE_COPY_QUIET, LIVE_COPY_WAIT = 0.7, 3.0          # ثوانٍ: يُرسم بعد سكون اليد، ولا ينتظر أكثر من هذا للصفحة
+
+    @classmethod
+    def live_copy_shared(cls):
+        """ما يتكرر في كل صفحة (الأنماط والسكربتات): يُرفع مرةً واحدة ومكانه في الصفحات علامة"""
+        return (("\x02c\x02", cls.LIVE_CSS), ("\x02j\x02", LIVE_CLIENT_JS), ("\x02b\x02", cls.LIVE_BOOK_JS))
+
+    def live_copy_host(self, live, url):
+        copy = live.get("copy")
+        if copy is None or not url:
+            return
+        from urllib.parse import urlparse
+        host = (urlparse(url).hostname or "").lower()
+        if host and host != copy.host:
+            copy.host = host
+            save_ui_pref(LINK_COPY_HOST_PREF, host)
+
+    def live_copy_serve(self, live, rush=False):
+        """صفحةٌ واحدة للنسخة في كل دورة، ويدُ المستخدم ساكنة — بلا أثرٍ على العمل"""
+        copy = live.get("copy")
+        if copy is None or not copy.queue:
+            return False
+        params, box = copy.queue[0]
+        now = time.monotonic()
+        if not rush and now - getattr(self, "_last_user_input", 0.0) < self.LIVE_COPY_QUIET \
+                and now - box["at"] < self.LIVE_COPY_WAIT:
+            return False
+        copy.queue.popleft()
+        try:
+            if params.get("v") == "_copy":
+                box["list"] = self.live_copy_list(bool(params.get("slim")))
+            else:
+                box.update(self.live_respond(dict(params, k=LINK_COPY_MARK)))
+        except Exception as e:
+            log_cloud_error("تعذّر رسم صفحةٍ لنسخة الرابط", e)
+            box["error"] = str(e) or type(e).__name__
+        box["event"].set()
+        return True
+
+    def live_copy_flush(self, secs=8):
+        """عند إغلاق البرنامج: ما تغيّر بعد آخر نسخةٍ يُرفع والنافذة مخفية (ثوانٍ) — فالرابط يفتح على آخر عمل اليوم"""
+        live = self.__dict__.get("_live") or {}
+        copy = live.get("copy")
+        if copy is None or live.get("server") is None:
+            return False
+        live["server"].sig = self.live_data_sig()
+        if not copy.dirty():
+            return False
+        self.withdraw()
+        self.update_idletasks()
+        copy.finish()
+        end = time.monotonic() + secs
+        while time.monotonic() < end and copy.state == "ok" and copy.dirty():
+            if not self.live_copy_serve(live, rush=True):
+                time.sleep(0.02)
+        return not copy.dirty()
+
+    def live_sale_ids(self):
+        """{مفتاح فاتورة المبيعات: أول رقم حركةٍ فيها} — عنوان صورتها في الرابط (d) واحدٌ من أي مكانٍ فُتحت"""
+        sig, cached = self.live_data_sig(), self.__dict__.get("_live_sale_ids")
+        if cached and cached[0] == sig:
+            return cached[1]
+        out = {}
+        for inv in self.invoices.values():
+            if inv.get("النوع") in self.SALE_TYPES or inv.get("النوع") == "خياس طقوم":
+                key, n = self.sale_key_of(inv), inv.get("رقم الفاتورة") or 0
+                out[key] = min(n, out.get(key, n))
+        self._live_sale_ids = (sig, out)
+        return out
+
+    def live_doc_link(self, inv):
+        """رابط مستند الحركة: فاتورتها أو سند الوارد، وإلا رقم تشغيلها — أو None"""
+        if inv.get("النوع") in self.SALE_TYPES or inv.get("النوع") == "خياس طقوم":
+            return {"v": "set", "d": self.live_sale_ids().get(self.sale_key_of(inv), inv.get("رقم الفاتورة"))}
+        if inv.get("النوع") in self.INBOUND_TYPES:
+            return {"v": "set", "d": inv.get("رقم الفاتورة")}
+        return None if inv.get("النوع") in self.JOURNAL_TYPES else self.live_set_link(inv.get("set_number"))
+
+    def live_doc_pages(self, periods, limit):
+        """صور المستندات وصفحات أرقام التشغيل لأشهرٍ: {الشهر: [(خيارات الرابط، بصمتها)]} — الأحدث أولاً"""
+        from urllib.parse import urlencode
+        brand = repr((self._brand_setting(BRAND_KEY), self._brand_setting(BRAND_LOGO_KEY)))
+        docs, sets, news = {p: {} for p in periods}, {}, {}
+        for inv in self.invoices.values():
+            n, p, t = inv.get("رقم الفاتورة") or 0, self.inv_period(inv), inv.get("النوع")
+            row = tuple(inv.get(k) for k in ("رقم الفاتورة", "التاريخ", "الاسم", "النوع", "الوزن", "settled_status", "set_number",
+                                            "row_number", "البيان", "قبل", "بعد", "trees_count", "رقم الفاتورة اليدوي"))
+            q = self.normalize_set_number(inv.get("set_number")) if inv.get("set_number") and t not in self.JOURNAL_TYPES else ""
+            if q:
+                sets.setdefault(q, []).append(row)
+                news[q] = max(news.get(q, ("", 0)), (p or "", n))
+            if p in docs:
+                sale = t in self.SALE_TYPES or t == "خياس طقوم"
+                if sale or t in self.INBOUND_TYPES:
+                    docs[p].setdefault(self.sale_key_of(inv) if sale else n, []).append(row)
+        sign = lambda x: hashlib.sha1(f"{brand}{x!r}".encode("utf-8")).hexdigest()[:12]
+        out = {}
+        for p in periods:
+            rows = sorted(((max(r[0] or 0 for r in g), min(r[0] or 0 for r in g), g) for g in docs[p].values()), key=lambda x: -x[0])
+            out[p] = [(urlencode({"v": "set", "d": first}), sign(g)) for _last, first, g in rows[:limit]]
+            mine = sorted((q for q, (at, _n) in news.items() if at == p), key=lambda q: news[q], reverse=True)[:limit]
+            out[p] += [(urlencode({"v": "set", "q": q}), sign((sets[q], self.get_setting(self.SB_PREFIX + q, None)))) for q in mine]
+        return out
+
+    def live_copy_list(self, slim=False):
+        """أجزاء النسخة بترتيب أهميتها: now (الرئيسية وما لا شهر له)، وm<الشهر> صفحات كل شهر، وd<الشهر> صور فواتيره وأرقام تشغيله
+        — [(الجزء، [(خيارات الرابط، بصمتها، بلا نماذج؟)])]. نماذج الإضافة والتعديل ليست فيها: التسجيل من الجهاز"""
+        from urllib.parse import parse_qsl
+        data, parts = self.live_offline_list({"k": LINK_COPY_MARK, "docs": "no"}), {"now": []}
+        cur, months = data["cur"], []
+        for page in data["pages"]:
+            qs = page["u"].partition("?")[2]
+            q = dict(parse_qsl(qs))
+            v, p = q.get("v", ""), q.get("p", "")
+            if v == "add" or q.get("id"):
+                continue
+            month = p if self._LIVE_MONTH.fullmatch(p) else ""
+            if month and month not in months:
+                months.append(month)
+            lite = v == "recent"
+            parts.setdefault(f"m{month}" if month else "now", []).append((qs, ("c." if lite else "") + page["f"], lite))
+        recent = sorted((m for m in months if m <= cur), reverse=True)[:2]
+        full = recent if slim else sorted(months, reverse=True)[:self.LIVE_COPY_MONTHS]
+        out = [("now", parts["now"])]
+        for m in sorted(months, reverse=True):
+            pages = parts[f"m{m}"] if m in full else [x for x in parts[f"m{m}"] if "v=data" in x[0]]
+            if pages:
+                out.append((f"m{m}", pages))
+        for m, pages in self.live_doc_pages(recent, self.LIVE_COPY_DOCS).items():
+            if pages:
+                out.append((f"d{m}", [(qs, f"c.{LIVE_OFFLINE_LAYOUT}.{fp}", True) for qs, fp in pages]))
+        return {"cur": cur, "parts": out}
+
     LIVE_AUTO_EVERY_MS = 60_000           # كل دقيقة: الرابط يعمل؟ وإلا يُشغَّل (المنفذ مشغول مؤقتاً، أو توقف لأي سبب)
     LIVE_AUTO_CHECK_SECS = 600            # فحصٌ كامل في الخلفية كل ١٠ دقائق (وبعد التشغيل والاستيقاظ)
     LIVE_POWER_RECHECK_SECS = 900         # (2.02) إعدادات الطاقة تُراجع وتُعاد كل ١٥ دقيقة
@@ -34934,7 +35659,13 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                                                                "set_number", "row_number", "البيان"))).encode(
                 "utf-8")).hexdigest()[:12]
             add(f"v=recent&id={inv.get('رقم الفاتورة')}", fp, R["edit"], 2)
-        return {"v": self.live_data_sig(), "a": APP_VERSION, "layout": LIVE_OFFLINE_LAYOUT, "cur": cur, "pages": pages}
+        if params.get("docs") != "no":                     # (2.18) وصور آخر الفواتير وصفحات أرقام التشغيل
+            for docs in self.live_doc_pages([cur], self.LIVE_EDIT_PAGES).values():
+                for qs, fp in docs:
+                    add(qs, fp, R["edit"], 2)
+        still = [f.lstrip("/") for f in LiveViewServer.FONTS] + ["icon-192.png", self.live_logo_href("").rsplit("/", 1)[-1]]
+        return {"v": self.live_data_sig(), "a": APP_VERSION, "layout": LIVE_OFFLINE_LAYOUT, "cur": cur, "pages": pages,
+                "st": [x for x in still if x]}
 
     def live_detail_pages(self, period):
         """صفحات الفترة الفرعية: كل قسمٍ في مراحل التصنيع (وكل عاملٍ في المصنعين والمركبين، وكل عملية كاستنج)،
@@ -34984,6 +35715,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             # (2.15) وكل ما يُضغط من صفحات الفترة: رئيسيتها وأرصدتها وعملياتها
             pages += [(urlencode(q), fp) for q in ({"p": period}, {"v": "bal", "p": period}, {"v": "bal", "p": period, "c": "tr"},
                                                    {"v": "recent", "p": period})]
+            if i < 2:                                      # (2.18) وأنواع الخزينة: كل ما يُضغط في الشهرين الأخيرين
+                pages += [(urlencode({"v": "bal", "p": period, "c": "tr", "kind": k}), fp) for k, _s in self.TREASURY_KINDS]
             if i < self.LIVE_PREFETCH_DETAIL:
                 pages += [(qs, fp) for qs in self.live_detail_pages(period)]
         pages += [(qs, fps.get(cur, sig)) for qs in self.live_add_pages(cur)]
@@ -35217,6 +35950,22 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
                                    summary=data.get("summary", []), note=data.get("note", ""), message=message,
                                    no_period=data.get("no_period", view == "set"))
 
+    @staticmethod
+    def live_row_links(tables, link, *cols):
+        """(2.18) روابط صفوف الجداول: link(قيم أعمدتها بالاسم، معرّف الصف) ← خيارات الرابط أو None — ويُضغط الصف كله"""
+        for t in tables:
+            keys = t.get("cols") or []
+            at = {c: next((i for i, k in enumerate(keys) if c in k), None) for c in cols}
+            t["links"] = [None if total else link({c: (vals[i] if i is not None else "") for c, i in at.items()}, iid)
+                          for (vals, total), iid in zip(t["rows"], t.get("ids") or [""] * len(t["rows"]))]
+        return tables
+
+    def live_set_link(self, value):
+        """رابط رقم التشغيل من خانته في الجدول (وفيها أرقامٌ أحياناً: أولها) — أو None"""
+        first = re.split(r"[،,+\s]+", str(value or "").strip())[0].strip()
+        q = self.normalize_set_number(first) if first and first != "-" else ""
+        return {"v": "set", "q": q} if q else None
+
     def live_render_shadow(self, refresh, **overrides):
         """يشغّل دالة تحديث الشاشة الحقيقية على نسخة ظلّية (_LiveShadow) بإطارات خفية — ويرجع (الجداول، الملخّص)"""
         host_top = self.__dict__.get("_live_host")
@@ -35267,6 +36016,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             else:
                 s.refresh_current_stage()
         tables, labels = self.live_render_shadow(refresh, **overrides)
+        self.live_row_links(tables, lambda r, _iid: self.live_set_link(r["التشغيل"]), "التشغيل")
         what = " — ".join(x for x in (chips[2][stages.index(stage)][1], sub[1] if sub else "") if x)
         return {"chips": [chips] + ([sub] if sub else []), "summary": labels, "blocks": self.live_table_blocks(tables, what, period)}
 
@@ -35313,6 +36063,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         chips = ("c", cat, [(c, self.get_display_label(c)) for c in cats])
         tables, labels = self.live_render_shadow(lambda s: s.refresh_inquiry_table(), current_display_month=period,
                                                  current_view_cat=cat, tree=None)
+        if cat in ("المصنعين", "المركبين"):
+            names = set(self.categories.get(cat, []))
+            self.live_row_links(tables, lambda r, _iid: {"v": "stages", "c": cat, "w": r["الاسم"]} if r["الاسم"] in names else None,
+                                "الاسم")
         return {"chips": [chips], "summary": labels,
                 "blocks": self.live_table_blocks(tables, f"صندوق خياس {self.get_display_label(cat)}", period)}
 
@@ -35320,12 +36074,19 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         kind = str(params.get("kind", "") or "")
         kind = kind if kind in self.SALE_KINDS else self.SALE_KIND_GOLD
         chips = ("kind", kind, [(k, f"مبيعات {k}") for k in self.SALE_KINDS])
-        tables, labels = self.live_render_shadow(lambda s: s.refresh_sales_ops_table(), current_display_month=period,
-                                                 sales_ops_kind=kind)
+        keys = {}
+
+        def refresh(s):
+            s.refresh_sales_ops_table()
+            keys.update(s.__dict__.get("sales_ops_map") or {})
+        tables, labels = self.live_render_shadow(refresh, current_display_month=period, sales_ops_kind=kind)
+        first = self.live_sale_ids()                      # (2.18) الصف يفتح صورة فاتورته
+        self.live_row_links(tables, lambda _r, iid: {"v": "set", "d": first[keys[iid]]} if keys.get(iid) in first else None)
         return {"chips": [chips], "summary": labels, "blocks": self.live_table_blocks(tables, f"مبيعات {kind}", period)}
 
     def live_view_inbound(self, period, params):
         tables, labels = self.live_render_shadow(lambda s: s.refresh_inout_tables(), current_display_month=period)
+        self.live_row_links(tables, lambda _r, iid: {"v": "set", "d": iid} if iid.isdigit() else None)
         return {"summary": labels, "blocks": self.live_table_blocks(tables, "الوارد", period)}
 
     def live_view_factory(self, period, params):
@@ -35958,7 +36719,83 @@ function(){O.innerHTML='<div class="note">📴</div>'});
                                    submit=f"ترحيل إلى {spec['title']} 💾", force=True, fill=True)
         return {"chips": chips, "summary": [f"➕ {spec['title']} — فترة {period}"], "blocks": [("html", html)]}
 
+    # ── (2.18) صورة المستند في الرابط: «?v=set&d=<رقم الحركة>» — فاتورة المبيعات وسند التحليل كما يُطبعان، وغيرهما بطاقةٌ ببياناته ──
+    LIVE_LOGO_SIZE = 360
+
+    def live_logo_href(self, key):
+        """عنوان شعار المصنع في الرابط: صورةٌ صغيرة واحدة يحفظها الجوال مرة — كانت بحجمها الكامل (مئات الكيلوبايت) داخل كل قالب"""
+        raw = str(self._brand_setting(BRAND_LOGO_KEY) or "")
+        cached = self.__dict__.get("_live_logo")
+        if cached is None or cached[0] != raw:
+            name, data, ratio = "", b"", 1.0
+            try:
+                img = self.brand_logo_image()
+                if img is not None:
+                    img = img.convert("RGBA")
+                    img.thumbnail((self.LIVE_LOGO_SIZE, self.LIVE_LOGO_SIZE), Image.LANCZOS)
+                    ratio, buf = img.width / max(1, img.height), io.BytesIO()
+                    img.quantize(128, method=Image.Quantize.FASTOCTREE).save(buf, "PNG", optimize=True)
+                    data = buf.getvalue()
+                    name = f"logo-{hashlib.sha256(data).hexdigest()[:10]}.png"
+            except Exception as e:
+                log_cloud_error("تعذّر تجهيز شعار الرابط", e)
+            cached = self._live_logo = (raw, name, data, ratio)
+        server = (self.__dict__.get("_live") or {}).get("server")
+        if server is not None and cached[1]:
+            server.logo = (cached[1], cached[2])
+        from urllib.parse import quote
+        return f"{LIVE_PATH_PREFIX}/m/{quote(str(key or ''), safe='')}/{cached[1]}" if cached[1] else ""
+
+    def live_sheets(self, pages):
+        return "".join(f'<div class="tplwrap sheet">{p}</div>' for p in pages)
+
+    def live_view_doc(self, params):
+        """صفحة المستند صاحب الحركة d: الفاتورة نفسها التي تُطبع (draw_sales_summary_pages) وأرقام تشغيلها"""
+        esc = live_escape
+        try:
+            inv = self.invoices.get(int(str(params.get("d") or "").strip()))
+        except ValueError:
+            inv = None
+        back = '<a class="btn ghost" href="#" onclick="history.back();return false">↩ رجوع</a>'
+        if inv is None:
+            return {"no_period": True, "blocks": [("html", f'<div class="note">المستند غير موجود (حُذف أو عُدّل)</div><div class="pager">{back}</div>')]}
+        k, t = params.get("k"), inv.get("النوع")
+        edit = lambda v, text: ("" if params.get("_lite") else
+                                f'<a class="btn" href="{esc(self.live_url({"k": k}, v=v, id=inv.get("رقم الفاتورة")))}">{text}</a>')
+        canvas = SvgCanvas(A4, self.live_logo_href(k), "الفاتورة") if REPORTLAB_AVAILABLE else None
+        if t in self.SALE_TYPES or t == "خياس طقوم":
+            key = self.sale_key_of(inv)
+            recs = self.get_sale_invoice_records(key)
+            groups = self.sale_invoice_groups(key, recs)
+            sets = "".join(f'<a href="{esc(self.live_url({"k": k}, v="set", q=self.normalize_set_number(g[0])))}">🔢 {esc(g[0])}</a>'
+                           for g in groups if self.normalize_set_number(g[0]))
+            pages = []
+            if canvas is not None:
+                with canvas:
+                    self.draw_sales_summary_pages(canvas, [self.get_invoice_group_data(*g) for g in groups], key[2], key[1])
+                pages = canvas.pages
+            return {"no_period": True, "blocks": [("html", f'<div class="pager">{back}{edit("sedit", "✏️ تعديل")}</div>'
+                                                   + self.live_sheets(pages) + (f'<div class="chips">{sets}</div>' if sets else ""))]}
+        if canvas is not None and self.is_carat_recovery_move(inv):
+            with canvas:
+                self.draw_analysis_voucher(canvas, inv)
+                canvas.showPage()
+            return {"no_period": True, "blocks": [("html", f'<div class="pager">{back}{edit("recent", "✏️ تعديل")}</div>'
+                                                   + self.live_sheets(canvas.pages))]}
+        rows = [("رقم الحركة", inv.get("رقم الفاتورة")), ("التاريخ", str(inv.get("التاريخ") or "")[:16]), ("الاسم", inv.get("الاسم")),
+                ("العملية", self.set_move_label(inv)), ("الوزن", f"{float(inv.get('الوزن') or 0):.2f}"),
+                ("الصف", inv.get("row_number")), ("رقم التشغيل", inv.get("set_number") if t not in self.JOURNAL_TYPES else ""),
+                ("القيد", " ← ".join(str(x.get("الاسم", "")) for x in sorted(self.journal_legs(inv), key=lambda x: x.get("النوع") != "قيد يومي مدين"))
+                 if t in self.JOURNAL_TYPES else ""), ("البيان", inv.get("البيان")), ("الفترة", self.inv_period(inv))]
+        if t in self.INBOUND_TYPES and float(inv.get("بعد") or 0) > 0:
+            rows[5:5] = [("الوزن الخام", f"{float(inv.get('قبل') or 0):.2f}"), ("العيار", f"{float(inv.get('بعد') or 0):.2f}")]
+        return {"no_period": True, "blocks": [("html", f'<div class="pager">{back}{edit("recent", "✏️ تعديل")}</div><div class="cards"><div class="card"><h3>'
+                f'{esc(self.movement_label(inv))}</h3>' + "".join(f'<div class="row"><span>{esc(a)}</span><b>{esc(b)}</b></div>'
+                                                                  for a, b in rows if str(b or "").strip()) + "</div></div>")]}
+
     def live_view_set(self, period, params):
+        if params.get("d"):
+            return self.live_view_doc(params)
         esc = live_escape
         q = self.normalize_set_number(str(params.get("q") or ""))
         id_text = str(params.get("id") or "").strip()
@@ -35981,7 +36818,7 @@ function(){O.innerHTML='<div class="note">📴</div>'});
             try:
                 filled = [k for k, (t, _st) in self.sb_cell_values(q).items() if t and k not in ("set_no", "kind")]
                 if self.sb_load(q) is not None or filled:
-                    out.append('<h3 class="sec">🧾 القالب</h3><div class="tplwrap">' + self.live_template_svg(q) + "</div>")
+                    out.append('<h3 class="sec">🧾 القالب</h3>' + self.live_sheets([self.live_template_svg(q, self.live_logo_href(params.get("k")))]))
             except Exception as e:
                 log_cloud_error("تعذّر رسم قالب رقم التشغيل في الرابط", e)
             sections = self.set_number_moves(q)
@@ -36048,7 +36885,7 @@ function(){O.innerHTML='<div class="note">📴</div>'});
                 out[f"piece:{r}:{c}"] = (str(val or ""), None)
         return out
 
-    def live_template_svg(self, set_number):
+    def live_template_svg(self, set_number, logo_href=""):
         """(1.98) قالب رقم التشغيل في الرابط: الورقة نفسها (sb_paper_spec — أقسامها وألوانها وشعار المصنع) صورة SVG
         بقيمها — المُرحَّل بخلفيةٍ زرقاء خفيفة، وما من فاتورة البيع بالأخضر"""
         esc = live_escape
@@ -36091,13 +36928,13 @@ function(){O.innerHTML='<div class="note">📴</div>'});
                 _k, x1, t0, t1 = item
                 if logo is None:
                     img = self.brand_logo_image()
-                    logo = (img, self.brand_logo_bytes(img) if img is not None else "") if img is not None else ("", "")
-                img, data = logo
+                    logo = (img, (logo_href or "data:image/png;base64," + self.brand_logo_bytes(img))) if img is not None else ("", "")
+                img, data = logo                          # (2.18) في الرابط: ملفٌّ واحد صغير (live_logo_href) لا الشعار كاملاً في كل صفحة
                 if data:
                     h = t1 - t0
                     w = h * img.width / img.height
                     out.append(f'<image x="{x1 - w:.1f}" y="{t0:.1f}" width="{w:.1f}" height="{h:.1f}"'
-                               f' href="data:image/png;base64,{data}"/>')
+                               f' href="{esc(data)}"/>')
             elif kind in ("cell", "calc"):
                 _k, key, x0, t0, x1, t1, size = item
                 text, state = vals.get(key, ("", None))
@@ -36117,13 +36954,21 @@ function(){O.innerHTML='<div class="note">📴</div>'});
         inv_id = inv.get("رقم الفاتورة")
         t = inv.get("النوع")
         badge = f'<span class="secb">{esc(section)}</span> ' if section else ""
-        head = (f'<div class="mv"><div class="mvh">{badge}<b>#{esc(inv_id)}</b> {esc(label)} · {esc(inv.get("الاسم", ""))}'
+        groups = "|".join(x for x in (self.live_recent_group(inv) or "", self.movement_section(inv, self._stage_type_map())[0]) if x)
+        head = (f'<div class="mv" data-g="{esc(groups)}"><div class="mvh">{badge}<b>#{esc(inv_id)}</b> {esc(label)} · {esc(inv.get("الاسم", ""))}'
                 f' · {esc(str(inv.get("التاريخ", "") or "")[:16])} · فترة {esc(self.inv_period(inv))}</div>')
         vals = {"date": str(inv.get("التاريخ", "") or "")[:10], "weight": f"{inv.get('الوزن', 0.0) or 0.0:g}",
                 "row": str(inv.get("row_number", "") or ""), "set": str(inv.get("set_number", "") or ""),
                 "note": str(inv.get("البيان", "") or "")}
         base = {"q": params.get("q"), "id": params.get("id"), "c": params.get("c"), "v": params.get("v") or "set",
                 "w": params.get("w"), "s": params.get("s"), "o": params.get("o"), "p": params.get("p")}
+        shown = (f'<a class="btn ghost" href="{esc(self.live_url({"k": params.get("k")}, **self.live_doc_link(inv)))}">🧾 عرض الفاتورة</a> '
+                 if t in self.SALE_TYPES or t == "خياس طقوم" else "")
+        if params.get("_lite"):                           # (2.18) النسخة السحابية: البيانات بلا نماذج تعديل
+            return head + '<div class="grid">' + "".join(
+                f"<div><span>{esc(lbl)}</span><b>{esc(vals[k])}</b></div>" for k, lbl in self.SET_MOVE_FIELDS if vals.get(k)) \
+                + "</div>" + (f'<div class="hint">فاتورة {esc(inv.get("رقم الفاتورة اليدوي", "") or "-")}</div>' if shown else "") \
+                + shown + "</div>"
 
         def delete(text="🗑️ حذف"):
             return self.live_form_html(params, dict(base, a="any_del", mid=inv_id), [], {}, submit=text, compact=True,
@@ -36160,7 +37005,7 @@ function(){O.innerHTML='<div class="note">📴</div>'});
             edit = self.live_url({"k": params.get("k")}, v="sedit", id=inv_id)
             return (head + f'<div class="hint">فاتورة {esc(inv.get("رقم الفاتورة اليدوي", "") or "-")} — {len(recs)} حركة '
                     f'بإجمالي {total:.2f}</div>'
-                    f'<a class="btn" href="{esc(edit)}">✏️ تعديل الفاتورة وسطورها</a>'
+                    f'{shown}<a class="btn" href="{esc(edit)}">✏️ تعديل الفاتورة وسطورها</a>'
                     + delete("🗑️ حذف الفاتورة كاملة") + "</div>")
         if self.is_carat_recovery_move(inv):
             fields = [("op", "العملية", "select", list(self.CAST_ANALYSIS_OPS), str(inv.get("الاسم") or "")),
@@ -36762,6 +37607,7 @@ function(){O.innerHTML='<div class="note">📴</div>'});
             moves = sorted(data[kind]["moves"], key=lambda x: (str(x[0].get("التاريخ", "")),
                                                                x[0].get("رقم الفاتورة", 0) or 0))
             table = {"heads": ["التاريخ", "الاسم", "الحركة", "الصف", "رقم التشغيل", "الوزن", "البيان"],
+                     "links": [self.live_doc_link(inv) for inv, _s, _w, _n in moves],
                      "rows": [([str(inv.get("التاريخ", ""))[:10], inv.get("الاسم", ""), "داخل" if sign > 0 else "خارج",
                                 inv.get("row_number", "") or "-", inv.get("set_number", "") or "-", f"{w:.2f}",
                                 note or inv.get("البيان", "") or ""], False) for inv, sign, w, note in moves]}
@@ -36933,7 +37779,11 @@ table.rows input{width:90px;padding:5px 6px}table.rows td{padding:4px}
 .mv .grid span{display:block;font-size:12px;color:#6B7280}.hint{font-size:13px;color:#6B7280;margin:4px 0}
 h3.sec{margin:14px 14px 6px;font-size:16px;color:#13213F}
 .tplwrap{margin:0 10px 14px;overflow:auto;background:#fff;border:1px solid #DDE3EC;border-radius:12px;padding:6px}
-.tplwrap svg{display:block;width:100%;min-width:640px;height:auto;font-family:"Jadeite Plex",Tahoma,sans-serif}
+.tplwrap svg{display:block;width:100%;height:auto;font-family:"Jadeite Plex",Tahoma,sans-serif}
+.sheet{cursor:zoom-in;max-width:860px;-webkit-tap-highlight-color:transparent}.sheet.big{cursor:zoom-out;max-width:none}.sheet.big svg{width:260%}
+@media (min-width:900px){.sheet{margin-inline:auto}.sheet.big svg{width:180%}}
+tr.go{cursor:pointer}tr.go td:first-child a{color:#1F3B73;text-decoration:underline;text-underline-offset:3px}
+.cp{display:none;margin:4px 14px;text-align:center;color:#6B7280;font-size:13px}
 .mv.del{border-color:#F3B4B4;background:#FFFBFB}.ctl{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));
 gap:10px;margin:0 12px 14px}.ctl .frm.compact{border:0;margin:0;padding:0}.ctl .frm.compact .grid:empty{display:none}
 .ctl .frm.compact button{margin-top:4px}
@@ -36952,12 +37802,12 @@ align-items:center;background:#fff;border:1px solid #DDE3EC;border-radius:10px;p
 background:#FFFBEA}.krow span{font-weight:700}.krow i{font-style:normal;font-size:12px;color:#6B7280;text-align:center}
 .krow b{font-size:16px;direction:ltr;text-align:left}
 @media (max-width:560px){.krow{grid-template-columns:1fr auto}.krow i{display:none}.bal a b{font-size:17px}}.pager{display:flex;gap:8px;margin:0 12px 16px}
-.mv .btn{margin:6px 0 0;padding:7px 16px}
+.mv .btn{margin:6px 0 0;padding:7px 16px}.pager .btn{margin:0}
 .secb{display:inline-block;background:#1F3B73;color:#fff;border-radius:999px;padding:1px 10px;font-size:12px;font-weight:700;
 margin-left:4px}
 """
 
-    LIVE_URL_KEYS = ("k", "v", "p", "c", "w", "kind", "f", "op", "q", "id", "s", "o")
+    LIVE_URL_KEYS = ("k", "v", "p", "c", "w", "kind", "f", "op", "q", "id", "s", "o", "d")
 
     def live_url(self, params, **changes):
         """رابط داخل الرابط المباشر بالمفتاح نفسه، مع تغيير بعض الخيارات"""
@@ -37071,15 +37921,17 @@ margin-left:4px}
             # (2.07) «المزيد» مفتوحٌ افتراضياً ويُطوى بنقرة
             out.append('<details class="more" open><summary>المزيد</summary><div class="home">' + "".join(
                 f'<a class="tool" href="{esc(go(key))}"><span>{icon}</span>{esc(label)}{lock(key)}</a>'
-                for key, label, icon in self.LIVE_TOOLS) + "</div></details>")
+                for key, label, icon in self.LIVE_TOOLS) + '</div></details><div class="cp" id="jd-cp"></div>')
         for kind, data in blocks:
             if kind == "html":
                 out.append(data)                         # مبنيٌّ هنا بقيمٍ مُهرَّبة (live_form_html وما شابهها)
             elif kind == "table":
                 out.append('<div class="wrap"><table><thead><tr>'
                            + "".join(f"<th>{esc(h)}</th>" for h in data["heads"]) + "</tr></thead><tbody>")
-                for vals, total in data["rows"]:
+                links = data.get("links") or [None] * len(data["rows"])
+                for (vals, total), link in zip(data["rows"], links):
                     cells = []
+                    href = esc(self.live_url(dict(base, p="" if link["v"] == "set" else base["p"]), **link)) if link else ""
                     for v in vals:
                         try:
                             neg = float(str(v).replace(",", "")) < 0
@@ -37088,8 +37940,9 @@ margin-left:4px}
                         # النص الطويل (البيان ومصدر الحركة) يلتف في عمودٍ محدود بدل أن يمدّ الجدول كله
                         cls = " ".join(c for c in ("neg" if neg else "", "long" if len(str(v)) > 32 else "") if c)
                         attr = f' class="{cls}"' if cls else ""
-                        cells.append(f"<td{attr}>{esc(v)}</td>")
-                    out.append(f'<tr{" class=total" if total else ""}>' + "".join(cells) + "</tr>")
+                        text = f'<a href="{href}">{esc(v)}</a>' if href and not cells else esc(v)
+                        cells.append(f"<td{attr}>{text}</td>")
+                    out.append(f'<tr{" class=total" if total else " class=go" if href else ""}>' + "".join(cells) + "</tr>")
                 out.append("</tbody></table></div>")
             elif kind == "cards":
                 out.append('<div class="cards">')
@@ -48642,6 +49495,22 @@ class AdminPanel(StableWindowMixin, ctk.CTk):
                         "مغلق؟) أو مطفأ، أو البرنامج مغلق عليه، أو الرابط متوقف هناك، أو Funnel غير مفعّل، أو لا إنترنت"))
         return out
 
+    @staticmethod
+    def link_copy_checks(copy, state, page):
+        """(2.18) سطرا «النسخة السحابية» و«الرابط الدائم» في الفحص — لا يوقفان الرابط (• إن لم يُجهَّزا بعد)"""
+        def mb(b):
+            return f"{b / 1048576:.2f}" if b < 10485760 else f"{b / 1048576:.0f}"
+        if state == "missing":
+            first = (None, "☁️ النسخة السحابية", "شغّل الملف supabase/28_link_copy.sql مرة واحدة في Supabase ← SQL Editor")
+        elif not copy or not copy.get("saved"):
+            first = (None, "☁️ النسخة السحابية", "لم تصل بعد — تُرفع وحدها بعد تشغيل برنامج المصنع (2.18 أو أحدث) بدقيقة")
+        else:
+            at = datetime.datetime.fromtimestamp(copy.get("seen") or copy["saved"]).strftime("%Y-%m-%d %H:%M")
+            first = (True, "☁️ النسخة السحابية", f"{mb(copy.get('bytes') or 0)} م.ب · آخر نسخة {at} · السحابة كلها {mb(copy.get('db') or 0)} من "
+                                                 f"{CLOUD_FREE_BYTES // 1048576} م.ب")
+        return [first, (True, "الرابط الدائم", "يفتح والجهاز مطفأ، ومن أي جوالٍ أو جهاز") if page else
+                (None, "الرابط الدائم", "فعّل صفحته مرة واحدة: GitHub ← Settings ← Pages")]
+
     def open_client_live_dialog(self, client_id, business_name):
         """«🌐 العرض المباشر» لمصنع: الرابط يُكوَّن هنا وحده — عنوان جهاز المصنع (يصل من جهازه، أو يُلصق من موقع
         Tailscale) + المفتاح (يُنشأ على هذا الجهاز) — و«🩺 فحص» يقول خطوةً خطوة أين توقف الضبط، مع فتحه ونسخه ورمز QR"""
@@ -48723,13 +49592,17 @@ class AdminPanel(StableWindowMixin, ctk.CTk):
                 addr = live_device_addr(dev.get("live_url"), dev.get("app_version")) if dev else live_device_addr(manual)
                 link = live_link(addr, key) if addr else None
                 probe = live_probe(link, timeout=15) if link else None
-                return saved, err or err2, rows, link, probe
+                copy, copy_state = cloud_admin_link_copy(client_id) if saved else (None, "offline")
+                page = link_page_ready()
+                extra = self.link_copy_checks(copy, copy_state, page)
+                return saved, err or err2, rows, link, probe, extra, (link_page_link(addr, key) if page and link else None)
 
             def done(result):
                 state["busy"] = False
-                saved, err, rows, link, probe = result or (False, "تعذّر الاتصال", None, None, None)
+                saved, err, rows, link, probe, extra, always = result or (False, "تعذّر الاتصال", None, None, None, [], None)
                 items = self.live_admin_checks(saved, err, rows, manual, link, probe)
-                show_checks(items)
+                show_checks(items + list(extra))
+                link = always or link                     # (2.18) الدائم: يفتح جهاز المصنع مباشرةً حين يعمل، والنسخة السحابية حين لا يعمل
                 bad = next(((t, d) for ok_, t, d in items if ok_ is False), None)
                 urls = [m.group(0) for r in (rows or []) if not str(r.get("live_state") or "").startswith("✔")
                         for m in [_TS_ACTION_RE.search(str(r.get("live_state") or ""))] if m]

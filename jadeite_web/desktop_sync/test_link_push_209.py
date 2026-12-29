@@ -74,7 +74,9 @@ for i in range(12):
     assert len(sg) == 64 and verify(pub, msg, sg), "توقيعٌ صحيح"
     assert not verify(pub, msg + b"x", sg), "ورسالةٌ أخرى لا"
 assert sign(d, b"same") != sign(d, b"same"), "k عشوائيٌّ في كل توقيع"
-for mod_name in ("cryptography", "ecdsa", "secrets", "hmac", "Crypto"):
+# (2.18) cryptography في aes_gcm_seal وحدها — وبديلها تشفير ويندوز نفسه إن لم يحملها exe الجهاز
+assert src.count("from cryptography") == 1 and "_cng_gcm_seal(key, nonce, data, aad)" in src
+for mod_name in ("ecdsa", "secrets", "hmac", "Crypto"):
     assert not re.search(rf"^\s*(import|from) {mod_name}\b", src, re.M), f"{mod_name}: قد لا يحمله exe الحالي"
 print("✔ التوقيع ES256 على P-256 بحسابٍ صريح (hashlib وحده): متجه RFC 6979 والتحقق المستقل")
 
@@ -308,7 +310,7 @@ start = app_src[app_src.index("def start_live_view"):app_src.index("def live_sta
 # (2.13.2) «ما أبغى إشعارات نهائياً»: الجهاز لا يرسل إشارة (LivePush لا يُشغَّل)، و/push/* ترجع 404
 assert "LINK_PUSH_ENABLED = False" in src
 assert '"guard"), "ok", None)).start() if LINK_PUSH_ENABLED else None)' in start
-assert 'for part in ("guard", "push", "relay", "server"):' in app_src and "new.allow_post, new.push = old.allow_post, old.push" in app_src
+assert 'for part in ("copy", "guard", "push", "relay", "server"):' in app_src and "new.allow_post, new.push = old.allow_post, old.push" in app_src
 lvs = module_src("LiveViewServer")
 assert '"/push/key", "/push/sub")' in lvs and "if self.push is None:\n                return 404" in lvs
 ns = {}

@@ -403,7 +403,8 @@ assert isinstance(sh.nested["stage"]["table_frame"], tk.Frame) and isinstance(sh
 assert app.nested["stage"]["table_frame"] is real_frame
 tables = ns["live_tree_tables"](host)
 assert tables[0] == {"heads": ["الاسم", "الوزن"], "rows": [(["أحمد", "4.00"], False), (["خالد", "5.00"], False),
-                                                          (["الإجمالي", "9.00"], True)]}, tables[0]
+                                                          (["الإجمالي", "9.00"], True)],
+                     "cols": ["الاسم", "الوزن"], "ids": tables[0]["ids"]} and len(tables[0]["ids"]) == 3, tables[0]
 assert tables[1]["rows"] == [(["مسجّل", "1"], False)]
 assert ns["live_shadow_labels"](sh) == ["الإجمالي: 9.00"]
 try:

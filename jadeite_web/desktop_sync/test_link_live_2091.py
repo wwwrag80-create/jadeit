@@ -37,8 +37,10 @@ assert "if(n-beat>15000)now2()" in CL, "قفزة الوقت = اللابتوب �
 assert "addEventListener('focus',now2)" in CL and "addEventListener('online',now2)" in CL
 assert "if(!document.hidden){now2();bar()}" in CL
 assert "addEventListener('offline',function(){if(pc)try{pc.abort()}catch(e){}})" in CL, "انقطع النت: «آخر تحديث» فوراً"
-assert "if(!j&&kick){kick=false;continue}" in CL, "السؤال من جديد لا يُظهر «منقطع» لحظة"
-assert "nap=z;setTimeout(z,wait)" in CL
+assert "if(!j&&hold){if(!kick)cut++;kick=false;j=await ask(false)}" in CL, "السؤال من جديد لا يُظهر «منقطع» لحظة"
+assert "nap=z;setTimeout(z,miss>1?wait:300)" in CL
+# (2.18) بعد انقطاعٍ يُسأل الجهاز سؤالاً فورياً لا معلّقاً (كان «مباشر» يعود بعد 25 ثانية أو لا يعود)، ومن يقطع الطلب المعلّق يُسأل كل ثانيتين
+assert "var hold=asked&&online&&cut<2" in CL and "if(cut>=2)" in CL and "if(online&&(miss>1||navigator.onLine===false))" in CL
 print("✔ اللابتوب صحا من النوم أو عدت للتبويب أو رجع النت: يُسأل الجهاز فوراً (بلا انتظار طلبٍ معلّقٍ قديم)")
 
 # ═══ ٤) «عامل الخدمة»: بصمات الصفحات تسقط مع كل نسخةٍ جديدة ═══
