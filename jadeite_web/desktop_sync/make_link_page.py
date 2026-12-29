@@ -43,8 +43,11 @@ if(!('serviceWorker' in navigator)){down.then(function(){stop('جهاز المص
 var ready=navigator.serviceWorker.register(P+'/sw.js',{scope:P+'/'}).then(function(){return navigator.serviceWorker.ready}).then(function(r){
 return new Promise(function(ok){var w=r.active;if(w.state==='activated')return ok(w);w.addEventListener('statechange',function(){if(w.state==='activated')ok(w)})})})
 .then(function(w){return new Promise(function(ok){var ch=new MessageChannel();ch.port1.onmessage=function(e){ok(e.data)};w.postMessage({t:'mk',h:m[1],key:m[2]},[ch.port2])})});
-Promise.all([ready,down]).then(function(a){var t=a[0].tag;put('jd_link:'+t,h);var u=P+'/m/'+t+'/'+Q;
-if(gone)return;if(location.pathname===P+'/m/'+t+'/'){if(get('jd_again')&&Date.now()-get('jd_again')<5000)return stop('أعد فتح الرابط');put('jd_again',String(Date.now()));gone=true;location.reload();return}
+// العامل يتسلّم الصفحة قبل الانتقال إليها (سفاري يتأخر أحياناً): ينتظر، وإن فُتحت قبله يعيد المحاولة حتى ٦ مرات
+function held(){return new Promise(function(ok){var n=0;(function w(){if(navigator.serviceWorker.controller||++n>30)return ok();setTimeout(w,100)})()})}
+Promise.all([ready.then(function(x){return held().then(function(){return x})}),down]).then(function(a){var t=a[0].tag;put('jd_link:'+t,h);var u=P+'/m/'+t+'/'+Q;
+if(gone)return;if(location.pathname===P+'/m/'+t+'/'){var k=(get('jd_again')||'').split('|'),n=Date.now()-(+k[1]||0)<30000?+k[0]+1:1;
+if(n>6)return stop('أعد فتح الرابط');put('jd_again',n+'|'+Date.now());gone=true;setTimeout(function(){location.reload()},n*300);return}
 go(u+'#'+h)}).catch(function(){stop('أعد فتح الرابط')});
 addEventListener('pageshow',function(e){if(e.persisted)location.reload()});
 })();</script></body></html>

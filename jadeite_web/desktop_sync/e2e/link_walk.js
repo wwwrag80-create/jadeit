@@ -5,7 +5,7 @@ const out = (ok, m) => console.log((ok ? '✔ ' : '✘ ') + m);
 (async () => {
   const b = await chromium.launch(); const ctx = await b.newContext({ ...(process.env.WIDE ? { viewport: { width: 1366, height: 700 } } : devices['iPhone 13']), locale: 'ar' });
   const page = await ctx.newPage(); const errs = [], bad = []; let at = '';
-  page.on('pageerror', e => errs.push(at + ' | ' + e.message)); page.on('console', m => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errs.push(at + ' | ' + m.text()));
+  page.on('pageerror', e => errs.push(at + ' | ' + e.message)); page.on('console', m => m.type() === 'error' && !/Failed to load resource|\/ver due to access control/.test(m.text()) && errs.push(at + ' | ' + m.text()));
   page.on('dialog', d => d.dismiss().catch(() => {}));
   page.on('response', r => { if (r.status() >= 400 && !(cloud && /\/ver$/.test(r.url()))) bad.push(r.status() + ' ' + decodeURIComponent(r.url()).slice(-90)) });
   const cloud = BASE.includes('#'); if (cloud) { await page.goto(BASE); await page.waitForSelector('.home a', { timeout: 30000 }); BASE = page.url().split(/[?#]/)[0]; bad.length = 0 }
