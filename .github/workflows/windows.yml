@@ -26,12 +26,12 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
           ref: e264575d0a718343a77f20c78e21740f72b8ef5d
           path: before
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: python -m pip install --upgrade -r jadeite_web/desktop_sync/requirements-desktop.txt
@@ -63,8 +63,8 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: المكتبات
@@ -107,17 +107,17 @@ jobs:
           $dir = Get-ChildItem dist\Jadeite-*\Jadeite-*.exe | Select-Object -First 1
           "STARTUP onefile: $(Measure-Open $one.FullName) s" | Tee-Object -FilePath perf\startup.txt
           "STARTUP onedir:  $(Measure-Open $dir.FullName) s" | Tee-Object -FilePath perf\startup.txt -Append
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.kind }}-setup
           path: jadeite_web/desktop_sync/dist/Factory-*-Setup-*.exe
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.kind }}-exe
           path: jadeite_web/desktop_sync/dist/Jadeite-*.exe
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: perf-${{ matrix.kind }}
@@ -133,12 +133,12 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: python -m pip install --upgrade -r jadeite_web/desktop_sync/requirements-desktop.txt
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: '*-setup'
           path: setups
@@ -148,3 +148,59 @@ jobs:
         run: Set-DisplayResolution -Width 1366 -Height 768 -Force
       - name: التثبيت والفتح والتحديث والإزالة
         run: python jadeite_web/desktop_sync/e2e/setup_windows.py jadeite_web/desktop_sync setups
+      - name: مصادر سعر الذهب (أيها يعمل)
+        if: always()
+        continue-on-error: true
+        working-directory: jadeite_web/desktop_sync
+        run: |
+          python -c "import gold_price as g
+          for name, fn in g.SOURCES:
+              try: print('GOLD', name, fn())
+              except Exception as e: print('GOLD', name, type(e).__name__, getattr(e, 'code', ''))"
+
+  # (2.17.5) فحص الفيروسات لكل ملفٍ يصل المستخدم، بمحرّكين — ومع كلٍّ ملفُ اختبارٍ قياسي غير ضار (EICAR) يثبت أن الفحص يعمل فعلاً
+  defender:
+    name: فحص الفيروسات (Microsoft Defender)
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: '*-{setup,exe}'
+          path: files
+      - shell: pwsh
+        run: |
+          $mp = (Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe", "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1).FullName
+          Set-Service WinDefend -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WinDefend -ErrorAction SilentlyContinue
+          & $mp -SignatureUpdate | Select-Object -Last 2
+          Get-MpComputerStatus | Format-List AMServiceEnabled, AMProductVersion, AntivirusSignatureVersion, AntivirusSignatureLastUpdated
+          New-Item -ItemType Directory -Force probe | Out-Null
+          $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-' + 'ANTIVIRUS-TEST-FILE!$H+H*'
+          [IO.File]::WriteAllText("$pwd\probe\eicar.com", $eicar)
+          & $mp -Scan -ScanType 3 -File "$pwd\probe" -DisableRemediation | Out-Host
+          if ($LASTEXITCODE -ne 2) { Write-Output "DEFENDER لم يكتشف ملف الاختبار ($LASTEXITCODE): الفحص لا يعمل على هذا الجهاز"; exit 1 }
+          Write-Output "DEFENDER يكتشف ملف الاختبار"
+          $bad = 0
+          Get-ChildItem files -Recurse -File | ForEach-Object {
+            & $mp -Scan -ScanType 3 -File $_.FullName -DisableRemediation | Out-Host
+            Write-Output "DEFENDER $($_.Name): $(if ($LASTEXITCODE -eq 0) { 'نظيف' } else { $bad++; "تنبيه $LASTEXITCODE" })" }
+          exit $bad
+
+  clamav:
+    name: فحص الفيروسات (ClamAV)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: '*-{setup,exe}'
+          path: files
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clamav clamav-freshclam >/dev/null
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam --quiet || sudo freshclam
+          mkdir -p probe && printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE!$H+H*' > probe/eicar.com
+          if clamscan --no-summary probe; then echo "CLAMAV لم يكتشف ملف الاختبار"; exit 1; fi
+          clamscan -r --max-filesize=400M --max-scansize=800M files

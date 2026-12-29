@@ -134,6 +134,7 @@ CHECKS = [
     ("شاشاتٌ جاهزة، وتعديلٌ بلا نسخة، وقيمةٌ خطأ لا تضيع — 2.17", [PY, "test_ops_2170.py", TARGET]),
     ("كل نافذة تعديل بخانات إدخالها كلها — 2.17.2", [PY, "test_edit_windows_2172.py", TARGET]),
     ("الصف يبقى في فترته، وما غاب يعود — 2.17.3", [PY, "test_periods_2173.py", TARGET]),
+    ("ما أظهره الفحص الشامل — 2.17.5", [PY, "test_audit_2175.py", TARGET]),
     ("فتح الشاشات فوراً",        [PY, "test_instant_screens.py", TARGET]),
     ("زر تحديث البرنامج",        [PY, "test_app_update.py", TARGET]),
     ("التحديث السريع .jup",      [PY, "test_hot_update.py", TARGET]),

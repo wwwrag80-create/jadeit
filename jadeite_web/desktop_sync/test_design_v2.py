@@ -345,10 +345,10 @@ print("✔ IBM Plex Sans Arabic بأوزانه (وSemiBold لنص الجداول
       "والقوالب المطبوعة به أولاً (Tahoma بديلاً فقط)")
 
 req = io.open("requirements-desktop.txt", encoding="utf-8").read()
-for pin in ("customtkinter>=6.0,<7", "Pillow>=12.0,<13", "reportlab>=5.0,<6", "supabase>=2.30,<3",
+for pin in ("customtkinter>=6.0,<7", "Pillow>=13.0,<14", "reportlab>=5.0,<6", "supabase>=2.30,<3",
             "pyinstaller>=6.20,<7", "python-bidi>=0.6,<1", "arabic-reshaper>=3.0.1,<4"):
     assert pin in req, pin
-print("✔ أحدث الإصدارات: CustomTkinter 6 · Pillow 12 · ReportLab 5 · Supabase 2.31 · PyInstaller 6.22 "
+print("✔ أحدث الإصدارات: CustomTkinter 6 · Pillow 13 · ReportLab 5 · Supabase 2.31 · PyInstaller 6.22 "
       "— وكل بناء يحدّثها (--upgrade)")
 
 print("\n✅ نظام التصميم المحدَّث سليم: تباين، وضوح، إطارات، جداول حديثة، وأحدث المكتبات")

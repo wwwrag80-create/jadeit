@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.17.4"
+APP_VERSION = "2.17.5"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -1249,6 +1249,8 @@ CLOUD_LOG_FILE = os.path.join(LOGS_DIR, "cloud_errors.log")
 def log_cloud_error(context: str, error) -> None:
     """يسجّل أي خطأ متعلق بالسحابة في ملف محلي (عشان ميضيعش صامت في نسخة exe بدون شاشة كونسول)"""
     try:
+        if os.path.exists(CLOUD_LOG_FILE) and os.path.getsize(CLOUD_LOG_FILE) > 2_000_000:
+            os.replace(CLOUD_LOG_FILE, CLOUD_LOG_FILE + ".1")          # (2.17.5) لا يكبر السجل بلا حد
         with open(CLOUD_LOG_FILE, "a", encoding="utf-8") as f:
             f.write(f"[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {context}: {error}\n")
     except Exception:
@@ -1478,6 +1480,14 @@ def access_end_of_day(day):
 def access_local_date(until):
     """تاريخ نهاية الاشتراك كما يُعرض (بتوقيت هذا الجهاز)"""
     return until.astimezone().date() if until else None
+
+
+def device_date_plausible(today, last, back=1, ahead=60):
+    """(2.17.5) تاريخ الجهاز معقول؟ last: آخر يومٍ فُتح فيه البرنامج على هذا الجهاز (أو None). بطارية اللوحة الضعيفة تعيد التاريخ سنواتٍ
+    للخلف: كان البرنامج يفتح على شهرٍ قديم ويسجّل فيه بلا تنبيه، فتبدو الحركات مفقودة من شهرها"""
+    if last is None:
+        return True
+    return last - datetime.timedelta(days=back) <= today <= last + datetime.timedelta(days=ahead)
 
 
 def add_months(day, months):
@@ -8986,6 +8996,7 @@ class LiveViewServer:
     """خادم الرابط المباشر — يعمل في خيوط خلفية ولا يلمس الواجهة (pending: طابور إلى خيط الواجهة)"""
     MAX_REQUEST = 8192                # رأس الطلب
     MAX_BODY = 65536                  # نموذج POST
+    READ_SECONDS = 15                 # وصول الطلب كاملاً
     WAIT_SECONDS = 30
     FAIL_DELAY = 1.0
     HTML = "text/html; charset=utf-8"
@@ -9211,9 +9222,16 @@ class LiveViewServer:
 
     def _handle(self, conn):
         try:
-            conn.settimeout(10)
+            # (2.17.5) مهلةٌ للطلب كله لا لكل جزءٍ منه: من يرسل حرفاً كل ثوانٍ لا يحجز الرابط
+            end = time.monotonic() + self.READ_SECONDS
+
+            def left():
+                conn.settimeout(max(0.05, min(10, end - time.monotonic())))
+                if time.monotonic() >= end:
+                    raise TimeoutError
             data = b""
             while b"\r\n\r\n" not in data and len(data) < self.MAX_REQUEST:
+                left()
                 chunk = conn.recv(4096)
                 if not chunk:
                     break
@@ -9222,11 +9240,13 @@ class LiveViewServer:
             need = self.content_length(head) if sep else 0
             if 0 < need <= self.MAX_BODY:
                 while len(rest) < need:
+                    left()
                     chunk = conn.recv(min(65536, need - len(rest)))
                     if not chunk:
                         break
                     rest += chunk
                 data = head + sep + rest
+            conn.settimeout(10)
             status, body, head_only, headers = self.respond(data)
             body, headers = self.compress(data, status, body, headers)
             conn.sendall(self.http(status, b"" if head_only else body, headers))
@@ -9565,7 +9585,7 @@ class LiveViewServer:
         if "content-type" not in names:
             lines.append(f"Content-Type: {self.HTML}")
         lines += [f"{k}: {v}" for k, v in self.HEADERS if k.lower() not in names]
-        lines += [f"{k}: {v}" for k, v in headers]
+        lines += [f"{k}: " + str(v).replace("\r", "").replace("\n", "") for k, v in headers]
         lines.append(f"Content-Length: {len(body)}")
         return ("\r\n".join(lines) + "\r\n\r\n").encode("utf-8") + body
 
@@ -16230,6 +16250,37 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         else:
             label.configure(text="⚠️ الفترة:", text_color=UI["danger"])
 
+    LAST_DAY_PREF = "last_day_seen"
+
+    def last_day_seen(self):
+        try:
+            return datetime.datetime.strptime(str(load_ui_prefs().get(self.LAST_DAY_PREF) or ""), "%Y-%m-%d").date()
+        except ValueError:
+            return None
+
+    def check_device_date(self):
+        """(2.17.5) عند الفتح: تاريخ الجهاز رجع للخلف أو قفز بعيداً عن آخر يوم عمل ← يُسأل صاحبه، وإن لم يكن صحيحاً يبقى على شهر عمله"""
+        if getattr(self, "view_only", False) or IS_ADMIN_BUILD:
+            return True
+        today, last = datetime.date.today(), self.last_day_seen()
+        if not device_date_plausible(today, last) and not messagebox.askyesno(
+                "تاريخ الجهاز", f"تاريخ هذا الجهاز اليوم {today}، وآخر يومٍ عملت فيه {last}.\n\nهل تاريخ الجهاز صحيح؟",
+                default=messagebox.NO):
+            month = last.strftime("%Y-%m")
+            if self.current_display_month != month:
+                self.current_display_month = month
+                self.update_period_selector()
+                self.on_period_changed(month)
+            messagebox.showwarning("تاريخ الجهاز", "صحّح التاريخ من إعدادات ويندوز، ثم أغلق البرنامج وافتحه.")
+            return False
+        self.remember_work_day(force=True)
+        return True
+
+    def remember_work_day(self, force=False):
+        today, last = datetime.date.today(), self.last_day_seen()
+        if today != last and (force or (last is not None and device_date_plausible(today, last) and today > last)):
+            save_ui_pref(self.LAST_DAY_PREF, today.isoformat())
+
     def watch_system_month(self):
         """يراقب تغيّر شهر النظام والبرنامج مفتوح (يعمل ليلاً عند نهاية الشهر).
 
@@ -16243,7 +16294,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 self._last_seen_system_month = curr
             elif curr != last:
                 self._last_seen_system_month = curr
-                if messagebox.askyesno(
+                if curr != self.current_display_month and messagebox.askyesno(
                         "بداية شهر جديد",
                         f"بدأ شهر جديد ({curr}).\n\n"
                         f"هل تريد الانتقال للفترة الجديدة الآن؟\n"
@@ -16252,6 +16303,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                     self.current_display_month = curr
                     self.update_period_selector()
                     self.on_period_changed(curr)
+            self.remember_work_day()
         except Exception:
             pass
         finally:
@@ -19263,6 +19315,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.after(6500, self.offer_cross_loss_restore)   # (2.14.0) ما حذفه الخلل القديم من شهورٍ أخرى ← نافذة استعادته
         self.update_period_warning()
         self.watch_system_month()
+        self.after(1500, self.check_device_date)
         self.refresh_live_date_fields()
 
     # أرقام الصف العلوي للوحة المفاتيح: الإنجليزية والعربية الهندية معاً (أي تخطيط)
@@ -28260,6 +28313,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         return win
 
     def add_new_name_dialog(self):
+        if self.current_view_cat not in self.categories:          # (2.17.5) بوليش 2 والأقسام المضافة: كان الزر يفشل بصمت
+            messagebox.showwarning("إضافة اسم", f"صندوق ({self.get_display_label(self.current_view_cat)}) ليس فيه أسماء عمال.\n"
+                                   "اختر المصنعين أو المركبين أولاً.")
+            return
         win = ctk.CTkToplevel(self)
         win.title("تأسيس اسم جديد")
         win.geometry("400x250")
@@ -43416,6 +43473,9 @@ margin-left:4px}
         # الفترات الصالحة وحدها تُطابَق شاشاتها؛ الحركة بفترة تالفة تُكشف في «سلامة الحركات»
         periods = sorted({self.inv_period(i) for i in active if self._PERIOD_RE.match(self.inv_period(i) or "")})
         saved_month = self.current_display_month
+        # (2.17.5) كشف الحساب الواحد يُطلب لكل فترة: يُقرأ مرةً واحدة طوال الفحص (كان 40 ثانية مع خمس سنوات من الحركات)
+        whole, read_all = {}, self._account_ledger_rows_all
+        self.__dict__["_account_ledger_rows_all"] = lambda acc: whole[acc] if acc in whole else whole.setdefault(acc, read_all(acc))
         try:
             # ١) الخزينة: الدفتر = التقرير الشهري = كشف «حساب الخزينة»، وكل فترة تبدأ بنهاية سابقتها
             ledger = {r["period"]: r for r in self.get_treasury_ledger()}
@@ -43458,6 +43518,13 @@ margin-left:4px}
                           f"{self.get_display_label(cat)}: المسترجع {rt:.2f} ≠ كشف «{rec}» {rs:.2f}")
             total_loss = round(sum(self.get_box_loss_total(c) for c in boxes), 2)
             parent = self.statement_balance(self.LOSS_PARENT_ACCOUNT)
+            # (2.17.5) قيدٌ كتبه المستخدم على «حساب الخسائر» نفسه مقابل حسابٍ ليس صندوقاً: صحيحٌ، وليس من فاقد مرحلة
+            box_names = {self.get_box_account_name(c) for c in boxes}
+            for leg in self.invoices_by_name().get(self.LOSS_PARENT_ACCOUNT, ()):
+                if leg.get("settled_status") == "ACTIVE" and leg.get("النوع") in self.JOURNAL_TYPES \
+                        and (self.journal_partner(leg) or {}).get("الاسم") not in box_names:
+                    total_loss += leg["الوزن"] if leg["النوع"] == "قيد يومي مدين" else -leg["الوزن"]
+            total_loss = round(total_loss, 2)
             check("حسابات الفاقد والمسترجع", close(total_loss, parent),
                   f"مجموع حسابات الفاقد {total_loss:.2f} ≠ كشف «{self.LOSS_PARENT_ACCOUNT}» {parent:.2f}")
 
@@ -43562,6 +43629,7 @@ margin-left:4px}
                              + (" …" if len(unknown) > 8 else ""))
         finally:
             self.current_display_month = saved_month
+            self.__dict__.pop("_account_ledger_rows_all", None)
         return results, notes
 
     def edit_copies(self, active):

@@ -273,7 +273,8 @@ def independent(period):
             for rn in {r["row"] for r in mine}:
                 rr = [r for r in mine if r["row"] == rn]
                 wire = sum(r["w"] for r in rr if r["type"] == "السلك الراجع"); car = [r["w"] for r in rr if r["type"] == "العيار بعد الفحص"]
-                raji += round(wire * (car[-1] if car else 0) / 750, 2) if wire else 0.0
+                raji += round(wire * (car[-1] if car else 0) / 750, 3) if wire else 0.0       # كل صفٍّ بثلاث خانات، والمجموع بخانتين
+            raji = r2(raji)
             if cat == "المصنعين":
                 left = r2(s("صرف ذهب") - s("قبض ذهب") - s("البوليش") + s("الليز") - s("المفنش ٨ بالالف") - s("المفنش ٤ بالالف"))
                 net = r2(left - r2(s("المفنش ٨ بالالف") * wr8) - r2(s("المفنش ٤ بالالف") * wr4))

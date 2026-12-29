@@ -30,7 +30,7 @@ jobs:
       run:
         working-directory: jadeite_web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: INSTALL_ALL.sql مطابق للملفات المرقّمة
         run: python3 tools/build_install_all.py --check
       - run: python3 tools/check_sql.py
@@ -44,8 +44,8 @@ jobs:
       run:
         working-directory: jadeite_web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - run: pip install pillow pyflakes customtkinter
@@ -74,13 +74,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [workers, casting, books, editbooks, editrows, editstages, editlink, layout, names, sales, saleedit, sets, buttons, past, pastfix]
+        group: [workers, casting, books, editbooks, editrows, editstages, editlink, layout, names, sales, saleedit, sets, buttons, past, pastfix, newyear, fuzz, garbage, growth, clock]
     defaults:
       run:
         working-directory: jadeite_web/desktop_sync
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: pip install -r requirements-desktop.txt          # ومنها مكتبات الطباعة: الإصدار يعرض المعاينة
@@ -88,3 +88,21 @@ jobs:
       - run: |
           mkdir -p "$RUNNER_TEMP/home"
           HOME="$RUNNER_TEMP/home" xvfb-run -a -s "-screen 0 1366x768x24" python e2e/all_ops_e2e.py "$PWD" rageh-CLIENT.py ${{ matrix.group }}
+
+  # (2.17.5) انقطاعٌ مفاجئ وسط الترحيل، والرابط كما يهاجمه غريب
+  hostile:
+    name: الانقطاع المفاجئ ومهاجمة الرابط
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: jadeite_web/desktop_sync
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-desktop.txt
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb python3-tk
+      - run: mkdir -p "$RUNNER_TEMP/h1" && HOME="$RUNNER_TEMP/h1" xvfb-run -a -s "-screen 0 1366x768x24" python e2e/crash_e2e.py "$PWD" rageh-CLIENT.py
+      - run: mkdir -p "$RUNNER_TEMP/h2" && HOME="$RUNNER_TEMP/h2" xvfb-run -a -s "-screen 0 1366x768x24" python e2e/link_attack_e2e.py "$PWD" "$RUNNER_TEMP/out" rageh-CLIENT.py 1366x768+0+0 A 11111111-2222-3333-4444-555555555555

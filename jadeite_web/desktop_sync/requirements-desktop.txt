@@ -2,10 +2,10 @@
 # تُثبَّت تلقائياً بواسطة build_client.bat / build_admin.bat داخل بيئة بناء مستقلة،
 # وتُحدَّث في كل بناء لأحدث إصدار متوافق (pip install --upgrade). الحدود العليا
 # تمنع إصداراً رئيسياً جديداً لم يُختبر مع البرنامج بعد.
-# مجرَّبة مع البرنامج: customtkinter 6.0.0 · Pillow 12.3 · reportlab 5.0.1 ·
+# مجرَّبة مع البرنامج: customtkinter 6.0.0 · Pillow 13.0 · reportlab 5.0.1 ·
 # supabase 2.31 · pyinstaller 6.22 · python-bidi 0.6.11 · arabic-reshaper 3.0.1
 customtkinter>=6.0,<7
-Pillow>=12.0,<13
+Pillow>=13.0,<14
 reportlab>=5.0,<6
 arabic-reshaper>=3.0.1,<4
 python-bidi>=0.6,<1
