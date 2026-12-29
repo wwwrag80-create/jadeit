@@ -76,7 +76,7 @@ def put(client_id, rid_, parts, keep):
     if keep is not None:
         for n in [n for n in cloud if n not in keep]:
             del cloud[n]
-    return {"ok": True, "have": None if parts and keep is None else {n: v[0] for n, v in cloud.items()}, "bytes": sum(len(v[1]) for v in cloud.values()),
+    return {"ok": True, "have": {n: v[0] for n, v in cloud.items()} if keep is not None or parts == [] else None, "bytes": sum(len(v[1]) for v in cloud.values()),
             "db": 5 << 20, "read": answer["read"]}, "ok"
 
 
@@ -165,15 +165,14 @@ import xml.etree.ElementTree as ET
 from reportlab.lib.colors import Color
 from reportlab.pdfbase import pdfmetrics
 env["pdfmetrics"] = pdfmetrics
-exec(node_src("_AR_SOURCE"), env)
+env["ar"] = types.SimpleNamespace(track=threading.local())
 exec(node_src("SvgCanvas"), env)
-env["_AR_SOURCE"].map = None
 c = env["SvgCanvas"]((200, 100), "/l.png?a=1&b=2", 'فاتورة "1"')
 with c:
-    env["_AR_SOURCE"].map["ﺪﻤﺣﺃ"] = "أحمد"
+    env["ar"].track.map["ﺪﻤﺣﺃ"] = "أحمد"
     c.setFont("ArFont-Bold", 12); c.setFillColor(Color(1, 0, 0)); c.drawRightString(190, 80, "ﺪﻤﺣﺃ"); c.drawString(10, 80, "<b>&12.50"); c.drawCentredString(100, 50, "7")
     c.saveState(); c.setDash(1.4, 1.8); c.setStrokeColor(Color(0, 0, 1)); c.line(0, 0, 200, 0); c.restoreState(); c.rect(10, 10, 50, 20, fill=1, stroke=0); c.drawImage(None, 5, 60, width=30, height=30); c.showPage(); c.showPage()
-assert env["_AR_SOURCE"].map is None and len(c.pages) == 1, "صفحةٌ فارغة لا تُضاف"
+assert env["ar"].track.map is None and len(c.pages) == 1, "صفحةٌ فارغة لا تُضاف"
 svg = ET.fromstring(c.pages[0]); ns = "{http://www.w3.org/2000/svg}"; t = {e.text: e for e in svg.iter(ns + "text")}
 assert set(t) == {"أحمد", "<b>&12.50", "7"} and svg.get("direction") == "ltr", "النص الأصلي لا أشكاله المقلوبة، ومُهرَّب"
 assert t["أحمد"].get("direction") == "rtl" and t["أحمد"].get("text-anchor") is None and t["أحمد"].get("y") == "20" and t["أحمد"].get("fill") == "#ff0000" and t["أحمد"].get("font-weight") == "700"
@@ -205,6 +204,14 @@ if node:
     assert r.stdout.split() == [h for _n, h in names], (r.stdout[:300], r.stderr[-400:])
     shutil.rmtree(tmp)
 print("✔ الجوال: الملفات الثابتة في مخزنها (الرئيسية تبقى صفحة)، وفكّ الضغط بلا المتصفح يطابقه")
+
+# رمز QR في نافذة المدير: كان يظهر فارغاً دائماً (إصدار الرمز 0) — يُرسم للرابطين ولا يخرج عن مربّعه
+exec(node_src("draw_qr_canvas"), env)
+for link in ("https://pc.tail1.ts.net/jadeite/m/" + KEY + "/", env["link_page_link"]("https://desktop-abcdefg.tail123456.ts.net", KEY)):
+    boxes = []
+    canvas = types.SimpleNamespace(delete=lambda *_a: None, cget=lambda _k: 200, create_rectangle=lambda *a, **_k: boxes.append(a))
+    assert env["draw_qr_canvas"](canvas, link) and len(boxes) > 300 and min(min(b) for b in boxes) >= 8 and max(max(b) for b in boxes) <= 192, len(boxes)
+print("✔ رمز QR للرابط يُرسم")
 
 # ═══ ٥) الرابط الدائم ═══
 import make_link_page

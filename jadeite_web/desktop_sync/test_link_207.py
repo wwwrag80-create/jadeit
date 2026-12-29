@@ -442,7 +442,7 @@ for need in ("PC='jd-pages-v1'", "MINE=/^(jd-|jadeite-)/", "return k!==PC&&k!==S
     assert need in SW, need
 for need in ("ver'+(hold?'?w='+encodeURIComponent(last):'')", "Date.now()-touch>=3000", "navigator.storage.persist()",
              "periodicSync.register('mw-pages'", "register(PRE+'/sw.js',{scope:PRE+'/'})", "mine(localStorage)", "'● آخر تحديث '+GEN", "عملية محفوظة على الجوال — تُسجَّل وحدها حين يعود جهاز المصنع",
-             "[إزالة]", "بِيع على الجوال وينتظر الإرسال", "location.href=B+'logout'", "neg?-f*m:m-f*m", "g.update()",
+             "[إزالة]", "بِيع على الجوال وينتظر الإرسال", "location.href=MIR?PRE+'/':B+'logout'", "neg?-f*m:m-f*m", "g.update()",
              "Date.now()-prT>20000", "Math.min(5000,wait+1000)"):
     assert need in CLIENT, need
 assert "if(++tries>3)" not in CLIENT, "(2.08) يُستأنف الحفظ وحده بلا حدٍّ للمحاولات"

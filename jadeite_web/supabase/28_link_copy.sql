@@ -55,8 +55,8 @@ grant select, insert, update, delete on table public.link_copy_state, public.lin
 
 -- ----------------------------------------------------------------------------
 --  جهاز المصنع: يرفع الأجزاء التي تغيّرت [{n الجزء، f بصمته، d محتواه base64}] مكان القديمة؛ وp_keep (إن أُرسلت)
---  قائمة الأجزاء كلها — فيُحذف ما سواها. وبلا أجزاء: سؤالٌ صغير «هل يفتح أحدٌ النسخة الآن؟»
---  يرجع: {ok، have بصمات المحفوظ، bytes حجمه، db حجم السحابة كلها، read منذ كم ثانية قُرئت} — أو null لرمزٍ خاطئ
+--  قائمة الأجزاء كلها — فيُحذف ما سواها. وبلا أجزاء (null): سؤالٌ صغير «هل يفتح أحدٌ النسخة الآن؟»؛ و[] يسأل عن البصمات أيضاً
+--  يرجع: {ok، have بصمات المحفوظ (مع p_keep أو [])، bytes حجمه، db حجم السحابة كلها، read منذ كم ثانية قُرئت} — أو null لرمزٍ خاطئ
 -- ----------------------------------------------------------------------------
 create or replace function public.link_copy_put(
     p_client_id  uuid,
@@ -84,6 +84,9 @@ begin
     if v_status is distinct from 'ok' then
         return null;
     end if;
+    if jsonb_typeof(p_parts) = 'null' then
+        p_parts := null;
+    end if;
     if exists (select 1 from public.link_copy_state s where s.rid = p_rid and s.client_id <> p_client_id) then
         return null;
     end if;
@@ -107,7 +110,7 @@ begin
     if p_keep is not null then
         delete from public.link_copy_parts where rid = p_rid and part <> all (p_keep);
     end if;
-    if p_parts is not null or p_keep is not null then
+    if coalesce(p_parts, '[]'::jsonb) <> '[]'::jsonb or p_keep is not null then
         select coalesce(sum(octet_length(p.data)), 0) into v_total
           from public.link_copy_parts p join public.link_copy_state s on s.rid = p.rid
          where s.client_id = p_client_id;
@@ -123,7 +126,7 @@ begin
     end if;
 
     return (select jsonb_build_object('ok', true, 'bytes', s.bytes,
-                'have', case when p_keep is null and p_parts is not null then null else coalesce((
+                'have', case when p_keep is not null or p_parts = '[]'::jsonb then coalesce((
                     select jsonb_object_agg(p.part, p.fp) from public.link_copy_parts p where p.rid = p_rid), '{}'::jsonb) end,
                 'db', pg_database_size(current_database()),
                 'saved', extract(epoch from s.saved_at)::bigint,

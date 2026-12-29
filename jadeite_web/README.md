@@ -31,6 +31,7 @@ jadeite_web/
 │   ├── 24_live_admin_link.sql  رابط المدير في برنامج المدير وحده: بصمة المفتاح وعنوان الجهاز (ضمن INSTALL_ALL)
 │   ├── 25_password_hardening.sql  كلمات مرور الحسابات bcrypt بملحٍ لكل حساب (ضمن INSTALL_ALL)
 │   ├── 26_sub_admins.sql      المدراء المساعدون: جدولهم وكلمات مرورهم bcrypt ودخولهم بحدّ محاولات (ضمن INSTALL_ALL)
+│   ├── 28_link_copy.sql       نسخة رابط المدير: واحدةٌ صغيرة مشفّرة لكل جهاز، يفتح بها الرابط والمصنع مطفأ (ضمن INSTALL_ALL)
 │   ├── 00_repair_auth.sql     إصلاح خدمة الدخول عند خطأ 500 فقط
 │   ├── 01_create_admin.sql    ربط المدير وإنشاء أول مصنع
 │   └── tests/                 اختبارات قاعدة البيانات (PostgreSQL محلي/CI)

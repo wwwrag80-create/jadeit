@@ -274,7 +274,13 @@ assert "self.inv_in_period(inv, month)" in ledger and "self.current_display_mont
     "دفتر الخزينة بالفترة المعطاة وحدها"
 bd = member("get_gold_balance_breakdown")
 assert 'self.get_current_unclosed_khayas("المصنعين", month)' in bd and "self.get_box_khayas_cumulative(cat, month=month)" in bd
-B, _ = make(("live_balances",), extra='''
+B, _ = make(("live_balances", "_live_balances_of"), extra='''
+sig = "s1"
+
+def live_data_sig(self):
+    return self.sig
+
+
 current_display_month = "2026-11"
 current_treasury_balance = 68.0
 current_total_gold = 209.5
@@ -289,6 +295,15 @@ b = B()
 assert b.live_balances("2026-11") == (68.0, 209.5, [("الخزينة", 68.0), ("عمال", 5.0), ("صندوق", 2.0)]), \
     "فترة الجهاز: أرقام شريطيه نفسها"
 assert b.live_balances("2026-10")[:2] == (43.0, 50.0), "فترةٌ أخرى: من دفتر الخزينة وتفصيل الرصيد"
+# (2.18) تُحسب مرةً لكل فترة — وأي تغييرٍ في البيانات أو في رقم الشريط يعيد حسابها فوراً
+_l, _n = b.treasury_ledger, []
+b.treasury_ledger = lambda p: (_n.append(p), _l(p))[1]
+b.live_balances("2026-10"); b.live_balances("2026-10")
+assert _n == [], "كما هي: من المحسوب"
+b.sig = "s2"; b.live_balances("2026-10"); b.live_balances("2026-10")
+assert _n == ["2026-10"], "تغيّرت البيانات: تُحسب من جديد مرةً"
+b.current_treasury_balance = 70.0
+assert b.live_balances("2026-11")[0] == 70.0, "وشريط البرنامج نفسه دائماً"
 html = member("live_html")
 assert "self.live_balance_strip(params, period, periods)" in html
 strip = member("live_balance_strip")

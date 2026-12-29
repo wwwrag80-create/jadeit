@@ -43,6 +43,8 @@ begin
     assert public.link_copy_put(cid, tok, '', a) is null, 'بلا جهاز: لا شيء';
 
     j := public.link_copy_put(cid, tok, 'pc-C', a);
+    assert (j ->> 'ok')::boolean and j -> 'have' = 'null'::jsonb and length(j::text) < 140, 'السؤال الصغير صغير';
+    j := public.link_copy_put(cid, tok, 'pc-C', a, '[]');
     assert (j ->> 'ok')::boolean and j -> 'have' = '{}'::jsonb and (j ->> 'bytes')::int = 0 and (j ->> 'db')::bigint > 0;
     assert public.link_copy_get(a) is null, 'لم تكتمل نسخةٌ بعد: لا تُقرأ';
 

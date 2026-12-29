@@ -37,7 +37,7 @@ async function save(key,r,extra){try{var h=new Headers(r.headers);h.delete('Cont
 h.set('X-MW-Saved',String(Date.now()));if(extra)for(var k in extra)h.set(k,extra[k]);
 var body=await r.clone().arrayBuffer(),c=await caches.open(PC);
 try{await c.put(key,new Response(body,{status:200,headers:h}))}catch(e){
-var ks=await c.keys(),docs=ks.filter(function(q){return /[?&]id=/.test(q.url)});
+var ks=await c.keys(),docs=ks.filter(function(q){return /[?&](id|d|q)=/.test(q.url)});
 for(var i=0;i<docs.length;i++)await c.delete(docs[i]);await c.put(key,new Response(body,{status:200,headers:h}))}}catch(e){}}
 // (2.15) صفحةٌ محفوظة تطابق المطلوب: كل خيارٍ طُلب موجودٌ فيها بقيمته (الشاشة والقسم والفترة…). بلا فترةٍ مطلوبة: فترة الجهاز،
 // وإلا أحدث شهرٍ لا يتجاوز اليوم — لا أعلى شهرٍ محفوظ. more: وقد تزيد بتفصيلها الافتراضي (عاملٌ أو عمليةٌ من القسم نفسه)
@@ -59,7 +59,7 @@ function page(title,body,script){return new Response('<!doctype html><html lang=
 +'<body style="font-family:Tahoma,Arial,sans-serif;text-align:center;padding:40px 16px;background:#EEF1F6;color:#13213F">'
 +body+(script?'<script>'+script+'</script>':'')+'</body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8',
 'X-MW-From':'sw'}})}
-var WHY={wait:'جهاز المصنع يردّ، والبرنامج يجهّز الرابط الآن — يُعاد وحده',gone:'هذا الرابط أُوقف أو تغيّر — افتح الرابط الجديد',
+var WHY={none:'لا نسخة في السحابة لهذا الرابط، وجهاز المصنع لا يردّ — إن تغيّر الرابط فافتح الجديد',wait:'جهاز المصنع يردّ، والبرنامج يجهّز الرابط الآن — يُعاد وحده',gone:'هذا الرابط أُوقف أو تغيّر — افتح الرابط الجديد',
 proxy:'الوسيط (Tailscale) يردّ بدل جهاز المصنع — البرنامج يُصلح الطريق وحده خلال دقيقتين',
 net:'الجوال لا يصل إلى جهاز المصنع (مطفأ أو نائم، أو لا إنترنت)'};
 function waitPage(u,why,code,near){var t=tokOf(u),b=base(t);
@@ -105,7 +105,7 @@ var t=tokOf(u),st=cur[t]||{};
 if(MIR){if(hit||alt){ev.waitUntil(cloudSync(t));return fromCache(hit||alt)}
 try{await late(cloudSync(t),25000)}catch(e){}
 hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
-return hit?fromCache(hit):nav?waitPage(u,'net',0,await others(c,u)):new Response('',{status:504,headers:{'X-MW-From':'sw'}})}
+return hit?fromCache(hit):nav?waitPage(u,cInfo[t]===null&&self.navigator.onLine!==false?'none':'net',0,await others(c,u)):new Response('',{status:504,headers:{'X-MW-From':'sw'}})}
 if(hit&&!locked(hit)&&!direct&&!/[?&](m|qd)=/.test(u)&&((st.v&&hit.headers.get('X-MW-V')===st.v)||(st.f&&st.f[key]&&hit.headers.get('X-MW-F')===st.f[key])))
 return fromCache(hit);
 var why='net',code=0;
@@ -131,7 +131,7 @@ hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):nul
 if(hit)return locked(hit)?lockedPage(u):fromCache(hit);
 if(!nav)return new Response('',{status:504,headers:{'X-MW-From':'sw'}});
 if(v==='recent'&&/[?&]id=/.test(u)||v==='sedit')return page('تعديل','<h2>✎ تعديل هذا المستند يحتاج جهاز المصنع</h2>'
-+'<p><a href="#" onclick="history.back();return false" style="font-size:18px">↩ رجوع</a></p>');
++'<p><a href="'+base(t)+'" onclick="if(history.length>1){history.back();return false}" style="font-size:18px">↩ رجوع</a></p>');
 return waitPage(u,why,code,await others(c,u))}}
 // صفحةٌ لم تُحفظ والجهاز لا يردّ: يُقال ما هي بالاسم، وتُعرض روابط المحفوظ القريب منها بأسمائها — لا تُعرض غيرها مكانها
 var NAMES={stages:'مراحل التصنيع',khayas:'صناديق الخياس',sales:'المبيعات',inbound:'الوارد',factory:'صناديق المصنع',losses:'شاشة الخسائر',
@@ -142,7 +142,7 @@ function label(u){var q=new URL(u,self.location.origin).searchParams,a=[NAMES[q.
 ['c','w','kind','p'].forEach(function(k){if(q.get(k)&&q.get('v')!=='add')a.push(q.get(k))});if(q.get('v')==='add'&&q.get('p'))a.push(q.get('p'));return a.join(' — ')}
 async function others(c,u){var x=new URL(norm(u)),q=x.searchParams,keys=await c.keys(),out=[],t=tokOf(u),
 dev=(cur[t]&&cur[t].p)||(await kvGet('cur:'+t).catch(function(){return ''}))||'';
-keys.forEach(function(k){var y=new URL(k.url),z=y.searchParams;if(y.pathname!==x.pathname||z.get('id')||z.get('v')==='data')return;
+keys.forEach(function(k){var y=new URL(k.url),z=y.searchParams;if(y.pathname!==x.pathname||z.get('id')||z.get('d')||z.get('q')||z.get('v')==='data')return;
 var s=0;if((z.get('v')||'')===(q.get('v')||''))s+=4;else if(z.get('v'))return;
 if(q.get('p')&&z.get('p')===q.get('p'))s+=2;if(q.get('c')&&z.get('c')===q.get('c'))s+=2;
 if(dev&&z.get('p')===dev)s+=1;['c','w','kind','f'].forEach(function(e){if(z.get(e)&&!q.get(e))s-=.3});out.push([s,z.get('p')||'',k.url])});
@@ -192,14 +192,17 @@ if(old&&now-(+old.headers.get('X-MW-Saved')||0)<age*1000&&(isPage(old)||/v=data/
 var h=g.b;if(g.j!==1){(X.s||[]).forEach(function(z){h=h.split(z[0]).join(z[1])});
 h=h.split('/jadeite/m/__JDK__').join(PRE+'/m/'+encodeURIComponent(t)).split('__JDK__').join(t).split('__JDC__').join(cs);
 if(MIR)h=h.replace('<html ','<html data-mir="1" ').replace(/<link rel="manifest"[^>]*>/,'').replace('</head>',HIDE+'</head>')}
-await c.put(key,new Response(h,{status:200,headers:{'Content-Type':g.j===1?'application/json; charset=utf-8':'text/html; charset=utf-8','Content-Security-Policy':CSP,
-'X-MW':'1','X-MW-F':g.f,'X-MW-Saved':String(now-age*1000),'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}}));map[key]={f:g.f,t:now};n++}
+try{await c.put(key,new Response(h,{status:200,headers:{'Content-Type':g.j===1?'application/json; charset=utf-8':'text/html; charset=utf-8','Content-Security-Policy':CSP,
+'X-MW':'1','X-MW-F':g.f,'X-MW-Saved':String(now-age*1000),'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}}))}catch(e){if(/[?&](d|q)=/.test('?'+g.q))continue;throw e}map[key]={f:g.f,t:now};n++}
 return n}
+async function forget(t){var c=await caches.open(PC),q=await c.keys(),b=base(t);for(var i=0;i<q.length;i++)if(new URL(q[i].url).pathname===b)await c.delete(q[i]);
+var k=await tx(KV,'readonly',function(s){return s.getAllKeys()});for(i=0;i<k.length;i++)if(String(k[i]).slice(-t.length-1)===':'+t&&k[i]!=='mk:'+t)await tx(KV,'readwrite',function(s){return s.delete(k[i])});
+tell({t:'gone',k:t})}
 async function cloudOnce(t){if(!CU)return null;var k=await keys(t);if(!k)return null;var hk='ch:'+LAYOUT+':'+t,have=(await kvGet(hk))||{},c=await caches.open(PC),map=(await kvGet('map:'+t))||{},
 X=(await kvGet('cx:'+t))||{},n=0,j=null;
 for(var turn=0;turn<20;turn++){var r=await late(fetch(CU+'/rest/v1/rpc/link_copy_get',{method:'POST',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',
 headers:{apikey:CP,'Content-Type':'application/json'},body:JSON.stringify({p_rid:k.id,p_have:have})}),30000);
-if(!r.ok)throw 'cloud '+r.status;j=await r.json();if(!j)return cInfo[t]=null;
+if(!r.ok)throw 'cloud '+r.status;j=await r.json();if(!j){if(MIR&&Object.keys(have).length)await forget(t);return cInfo[t]=null}
 for(var i=0;i<j.parts.length;i++){var p=j.parts[i],P=await openPart(t,k,p);
 if(p.n==='x'){X=P;await kvSet('cx:'+t,P);var sc=await caches.open(SC);for(var f in P.files||{})await sc.put(self.location.origin+base(t)+f,
 new Response(unb64(P.files[f]),{status:200,headers:{'Content-Type':'image/png'}}))}
@@ -269,7 +272,7 @@ fails=0;var got={};
 for(var k=0;k<pk.pages.length;k++){var g=pk.pages[k],key=norm(g.u),f=cur[t].f[key]||'';got[g.u]=1;
 if(g.s===200&&(g.h['X-MW-Offline']||'')!=='no'){var h=Object.assign({},g.h,{'X-MW-F':f,'X-MW-Saved':String(Date.now())});
 try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(e){var ks=await c.keys();
-for(var z=0;z<ks.length;z++)if(/[?&]id=/.test(ks[z].url))await c.delete(ks[z]);try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(_){}}}
+for(var z=0;z<ks.length;z++)if(/[?&](id|d|q)=/.test(ks[z].url))await c.delete(ks[z]);try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(_){}}}
 map[key]={f:f,t:Date.now()}}
 ps.forEach(function(p){if(got[p.u]&&(p.t||1)===1)d1++});
 todo=ps.filter(function(p){return !got[p.u]}).concat(todo.slice(ps.length));

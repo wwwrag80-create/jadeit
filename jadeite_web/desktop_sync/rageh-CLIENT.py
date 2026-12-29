@@ -1961,7 +1961,7 @@ def draw_qr_canvas(canvas, text):
         return False
     try:
         from reportlab.graphics.barcode.qrencoder import QRCode, QRErrorCorrectLevel
-        q = QRCode(0, QRErrorCorrectLevel.M)
+        q = QRCode(None, QRErrorCorrectLevel.M)          # (2.18) None: الحجم المناسب للرابط — كان 0 فلا يُرسم الرمز أبداً
         q.addData(text)
         q.make()
         n = q.getModuleCount()
@@ -2662,7 +2662,7 @@ def cloud_delete_client(client_id):
         return False, "تعذر الاتصال بالسحابة."
 
     # الجداول التابعة المعروفة تُحذف مباشرة
-    for child_table in ("db_backups", "client_devices"):
+    for child_table in ("db_backups", "client_devices", "link_copy_state"):
         try:
             sb.table(child_table).delete().eq("client_id", client_id).execute()
         except Exception as e:
@@ -2810,9 +2810,6 @@ def pdf_text(text):
     return re.sub(r" {2,}", " ", "".join(out)).strip() if changed else text
 
 
-_AR_SOURCE = threading.local()       # (2.18) .map: النص المهيّأ للـPDF ← أصله، حين تُرسم المطبوعة صورةً للرابط (SvgCanvas)
-
-
 def ar(text):
     """يهيئ نصاً عربياً للعرض الصحيح داخل PDF (تشكيل الحروف المتصلة واتجاه الكتابة من اليمين لليسار)"""
     text = "" if text is None else str(text)
@@ -2825,11 +2822,14 @@ def ar(text):
             shaped = get_display(reshaped)
         except Exception:
             return text
-        source = getattr(_AR_SOURCE, "map", None)
+        source = getattr(getattr(ar, "track", None), "map", None)
         if source is not None:
             source[shaped] = text
         return shaped
     return text
+
+
+ar.track = threading.local()         # (2.18) .map: النص المهيّأ للـPDF ← أصله، حين تُرسم المطبوعة صورةً للرابط (SvgCanvas)
 
 
 class SvgCanvas:
@@ -2842,11 +2842,11 @@ class SvgCanvas:
         self.st = {"font": "", "size": 10.0, "fill": "#000000", "stroke": "#000000", "lw": 1.0, "dash": ""}
 
     def __enter__(self):
-        _AR_SOURCE.map = {}
+        ar.track.map = {}
         return self
 
     def __exit__(self, *_a):
-        _AR_SOURCE.map = None
+        ar.track.map = None
         return False
 
     @staticmethod
@@ -2919,7 +2919,7 @@ class SvgCanvas:
         text = str(text)
         if not text.strip():
             return
-        text = (getattr(_AR_SOURCE, "map", None) or {}).get(text, text)
+        text = (getattr(ar.track, "map", None) or {}).get(text, text)
         rtl = any("\u0590" <= ch <= "\u08FF" for ch in text)
         # المرساة: يمين النص العربي أوله، ويمين الرقم آخره
         anchor = {"center": "middle", "right": "start" if rtl else "end", "left": "end" if rtl else "start"}[side]
@@ -8479,7 +8479,7 @@ async function save(key,r,extra){try{var h=new Headers(r.headers);h.delete('Cont
 h.set('X-MW-Saved',String(Date.now()));if(extra)for(var k in extra)h.set(k,extra[k]);
 var body=await r.clone().arrayBuffer(),c=await caches.open(PC);
 try{await c.put(key,new Response(body,{status:200,headers:h}))}catch(e){
-var ks=await c.keys(),docs=ks.filter(function(q){return /[?&]id=/.test(q.url)});
+var ks=await c.keys(),docs=ks.filter(function(q){return /[?&](id|d|q)=/.test(q.url)});
 for(var i=0;i<docs.length;i++)await c.delete(docs[i]);await c.put(key,new Response(body,{status:200,headers:h}))}}catch(e){}}
 // (2.15) صفحةٌ محفوظة تطابق المطلوب: كل خيارٍ طُلب موجودٌ فيها بقيمته (الشاشة والقسم والفترة…). بلا فترةٍ مطلوبة: فترة الجهاز،
 // وإلا أحدث شهرٍ لا يتجاوز اليوم — لا أعلى شهرٍ محفوظ. more: وقد تزيد بتفصيلها الافتراضي (عاملٌ أو عمليةٌ من القسم نفسه)
@@ -8501,7 +8501,7 @@ function page(title,body,script){return new Response('<!doctype html><html lang=
 +'<body style="font-family:Tahoma,Arial,sans-serif;text-align:center;padding:40px 16px;background:#EEF1F6;color:#13213F">'
 +body+(script?'<script>'+script+'</script>':'')+'</body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8',
 'X-MW-From':'sw'}})}
-var WHY={wait:'جهاز المصنع يردّ، والبرنامج يجهّز الرابط الآن — يُعاد وحده',gone:'هذا الرابط أُوقف أو تغيّر — افتح الرابط الجديد',
+var WHY={none:'لا نسخة في السحابة لهذا الرابط، وجهاز المصنع لا يردّ — إن تغيّر الرابط فافتح الجديد',wait:'جهاز المصنع يردّ، والبرنامج يجهّز الرابط الآن — يُعاد وحده',gone:'هذا الرابط أُوقف أو تغيّر — افتح الرابط الجديد',
 proxy:'الوسيط (Tailscale) يردّ بدل جهاز المصنع — البرنامج يُصلح الطريق وحده خلال دقيقتين',
 net:'الجوال لا يصل إلى جهاز المصنع (مطفأ أو نائم، أو لا إنترنت)'};
 function waitPage(u,why,code,near){var t=tokOf(u),b=base(t);
@@ -8547,7 +8547,7 @@ var t=tokOf(u),st=cur[t]||{};
 if(MIR){if(hit||alt){ev.waitUntil(cloudSync(t));return fromCache(hit||alt)}
 try{await late(cloudSync(t),25000)}catch(e){}
 hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
-return hit?fromCache(hit):nav?waitPage(u,'net',0,await others(c,u)):new Response('',{status:504,headers:{'X-MW-From':'sw'}})}
+return hit?fromCache(hit):nav?waitPage(u,cInfo[t]===null&&self.navigator.onLine!==false?'none':'net',0,await others(c,u)):new Response('',{status:504,headers:{'X-MW-From':'sw'}})}
 if(hit&&!locked(hit)&&!direct&&!/[?&](m|qd)=/.test(u)&&((st.v&&hit.headers.get('X-MW-V')===st.v)||(st.f&&st.f[key]&&hit.headers.get('X-MW-F')===st.f[key])))
 return fromCache(hit);
 var why='net',code=0;
@@ -8573,7 +8573,7 @@ hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):nul
 if(hit)return locked(hit)?lockedPage(u):fromCache(hit);
 if(!nav)return new Response('',{status:504,headers:{'X-MW-From':'sw'}});
 if(v==='recent'&&/[?&]id=/.test(u)||v==='sedit')return page('تعديل','<h2>✎ تعديل هذا المستند يحتاج جهاز المصنع</h2>'
-+'<p><a href="#" onclick="history.back();return false" style="font-size:18px">↩ رجوع</a></p>');
++'<p><a href="'+base(t)+'" onclick="if(history.length>1){history.back();return false}" style="font-size:18px">↩ رجوع</a></p>');
 return waitPage(u,why,code,await others(c,u))}}
 // صفحةٌ لم تُحفظ والجهاز لا يردّ: يُقال ما هي بالاسم، وتُعرض روابط المحفوظ القريب منها بأسمائها — لا تُعرض غيرها مكانها
 var NAMES={stages:'مراحل التصنيع',khayas:'صناديق الخياس',sales:'المبيعات',inbound:'الوارد',factory:'صناديق المصنع',losses:'شاشة الخسائر',
@@ -8584,7 +8584,7 @@ function label(u){var q=new URL(u,self.location.origin).searchParams,a=[NAMES[q.
 ['c','w','kind','p'].forEach(function(k){if(q.get(k)&&q.get('v')!=='add')a.push(q.get(k))});if(q.get('v')==='add'&&q.get('p'))a.push(q.get('p'));return a.join(' — ')}
 async function others(c,u){var x=new URL(norm(u)),q=x.searchParams,keys=await c.keys(),out=[],t=tokOf(u),
 dev=(cur[t]&&cur[t].p)||(await kvGet('cur:'+t).catch(function(){return ''}))||'';
-keys.forEach(function(k){var y=new URL(k.url),z=y.searchParams;if(y.pathname!==x.pathname||z.get('id')||z.get('v')==='data')return;
+keys.forEach(function(k){var y=new URL(k.url),z=y.searchParams;if(y.pathname!==x.pathname||z.get('id')||z.get('d')||z.get('q')||z.get('v')==='data')return;
 var s=0;if((z.get('v')||'')===(q.get('v')||''))s+=4;else if(z.get('v'))return;
 if(q.get('p')&&z.get('p')===q.get('p'))s+=2;if(q.get('c')&&z.get('c')===q.get('c'))s+=2;
 if(dev&&z.get('p')===dev)s+=1;['c','w','kind','f'].forEach(function(e){if(z.get(e)&&!q.get(e))s-=.3});out.push([s,z.get('p')||'',k.url])});
@@ -8634,14 +8634,17 @@ if(old&&now-(+old.headers.get('X-MW-Saved')||0)<age*1000&&(isPage(old)||/v=data/
 var h=g.b;if(g.j!==1){(X.s||[]).forEach(function(z){h=h.split(z[0]).join(z[1])});
 h=h.split('/jadeite/m/__JDK__').join(PRE+'/m/'+encodeURIComponent(t)).split('__JDK__').join(t).split('__JDC__').join(cs);
 if(MIR)h=h.replace('<html ','<html data-mir="1" ').replace(/<link rel="manifest"[^>]*>/,'').replace('</head>',HIDE+'</head>')}
-await c.put(key,new Response(h,{status:200,headers:{'Content-Type':g.j===1?'application/json; charset=utf-8':'text/html; charset=utf-8','Content-Security-Policy':CSP,
-'X-MW':'1','X-MW-F':g.f,'X-MW-Saved':String(now-age*1000),'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}}));map[key]={f:g.f,t:now};n++}
+try{await c.put(key,new Response(h,{status:200,headers:{'Content-Type':g.j===1?'application/json; charset=utf-8':'text/html; charset=utf-8','Content-Security-Policy':CSP,
+'X-MW':'1','X-MW-F':g.f,'X-MW-Saved':String(now-age*1000),'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}}))}catch(e){if(/[?&](d|q)=/.test('?'+g.q))continue;throw e}map[key]={f:g.f,t:now};n++}
 return n}
+async function forget(t){var c=await caches.open(PC),q=await c.keys(),b=base(t);for(var i=0;i<q.length;i++)if(new URL(q[i].url).pathname===b)await c.delete(q[i]);
+var k=await tx(KV,'readonly',function(s){return s.getAllKeys()});for(i=0;i<k.length;i++)if(String(k[i]).slice(-t.length-1)===':'+t&&k[i]!=='mk:'+t)await tx(KV,'readwrite',function(s){return s.delete(k[i])});
+tell({t:'gone',k:t})}
 async function cloudOnce(t){if(!CU)return null;var k=await keys(t);if(!k)return null;var hk='ch:'+LAYOUT+':'+t,have=(await kvGet(hk))||{},c=await caches.open(PC),map=(await kvGet('map:'+t))||{},
 X=(await kvGet('cx:'+t))||{},n=0,j=null;
 for(var turn=0;turn<20;turn++){var r=await late(fetch(CU+'/rest/v1/rpc/link_copy_get',{method:'POST',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',
 headers:{apikey:CP,'Content-Type':'application/json'},body:JSON.stringify({p_rid:k.id,p_have:have})}),30000);
-if(!r.ok)throw 'cloud '+r.status;j=await r.json();if(!j)return cInfo[t]=null;
+if(!r.ok)throw 'cloud '+r.status;j=await r.json();if(!j){if(MIR&&Object.keys(have).length)await forget(t);return cInfo[t]=null}
 for(var i=0;i<j.parts.length;i++){var p=j.parts[i],P=await openPart(t,k,p);
 if(p.n==='x'){X=P;await kvSet('cx:'+t,P);var sc=await caches.open(SC);for(var f in P.files||{})await sc.put(self.location.origin+base(t)+f,
 new Response(unb64(P.files[f]),{status:200,headers:{'Content-Type':'image/png'}}))}
@@ -8711,7 +8714,7 @@ fails=0;var got={};
 for(var k=0;k<pk.pages.length;k++){var g=pk.pages[k],key=norm(g.u),f=cur[t].f[key]||'';got[g.u]=1;
 if(g.s===200&&(g.h['X-MW-Offline']||'')!=='no'){var h=Object.assign({},g.h,{'X-MW-F':f,'X-MW-Saved':String(Date.now())});
 try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(e){var ks=await c.keys();
-for(var z=0;z<ks.length;z++)if(/[?&]id=/.test(ks[z].url))await c.delete(ks[z]);try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(_){}}}
+for(var z=0;z<ks.length;z++)if(/[?&](id|d|q)=/.test(ks[z].url))await c.delete(ks[z]);try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(_){}}}
 map[key]={f:f,t:Date.now()}}
 ps.forEach(function(p){if(got[p.u]&&(p.t||1)===1)d1++});
 todo=ps.filter(function(p){return !got[p.u]}).concat(todo.slice(ps.length));
@@ -8774,6 +8777,7 @@ if(d.t==='flushed'||d.t==='queue')bar();
 if(d.t==='flushed'&&d.r&&d.r.some(function(x){return x.ok})&&idle())refresh();
 if(d.t==='prog'){var p=d.of?Math.floor(100*d.n/d.of):100;prog=d.end||p>=100?'':p+'%';prT=Date.now();if(d.end)tries=0;live()}
 if(d.t==='wiped')mine(localStorage);
+if(d.t==='gone'&&d.k===K)location.reload();
 if(d.t==='cloud'&&d.k===K){cp=d.i;live();if(d.n&&!online&&idle())refresh()}
 if(d.t==='app'&&d.a&&d.a!==APP&&idle())refresh()})}
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
@@ -8838,7 +8842,7 @@ while(true){
 var hold=asked&&online&&cut<2,t0=Date.now(),j=await ask(hold);
 if(!j&&hold){if(!kick)cut++;kick=false;j=await ask(false)}else if(hold)cut=0;
 kick=false;
-if(!j){miss++;if(online&&(miss>1||navigator.onLine===false)){online=false;live()}
+if(!j){miss++;if(!online||miss>1||navigator.onLine===false){online=false;live()}
 if(!online&&SW&&!document.hidden&&Date.now()-cAsk>12000){cAsk=Date.now();sw({t:'cloud',k:K}).then(function(x){if(x&&x.i){cp=x.i;live()}})}
 await new Promise(function(z){nap=z;setTimeout(z,miss>1?wait:300)});nap=null;if(miss>1)wait=Math.min(5000,wait+1000);continue}
 if(j.go){location.replace(j.go+location.search);return}
@@ -8882,7 +8886,7 @@ n.textContent='🕓 محفوظة على الجوال — تُسجَّل في د�
 var nav=document.querySelector('nav');if(nav&&nav.parentNode)nav.parentNode.insertBefore(n,nav.nextSibling)}
 var ft=document.querySelector('footer');if(ft){var o=document.createElement('a');o.href='#';o.textContent=' · 🚪 خروج';
 o.onclick=function(e){e.preventDefault();if(!confirm('خروج: يُمسح كل ما حُفظ على هذا الجوال. متابعة؟'))return;
-sw({t:'wipe'}).then(function(){mine(localStorage);mine(sessionStorage);location.href=B+'logout'})};ft.appendChild(o)}
+sw({t:'wipe'}).then(function(){mine(localStorage);mine(sessionStorage);location.href=MIR?PRE+'/':B+'logout'})};ft.appendChild(o)}
 var nv=document.querySelector('nav'),tr=document.querySelector('.navtrack'),th=tr&&tr.firstChild;
 if(nv&&tr&&th){var neg=(function(){var o=nv.scrollLeft;nv.scrollLeft=-1;var r=nv.scrollLeft<0;nv.scrollLeft=o;return r})();
 function mx(){return nv.scrollWidth-nv.clientWidth}
@@ -10166,7 +10170,7 @@ class LinkCopy:
         self.keys, self.rid, self.ek = None, "", b""
         self.have, self.done, self.mem = None, None, {}
         self.saved_at, self.ask_at, self.retry_at = time.time() - self.EVERY + self.FIRST, 0.0, 0.0
-        self.viewed, self.state, self.info, self.slim = False, "", None, False
+        self.viewed, self.state, self.info, self.slim, self.rest_until = False, "", None, False, 0.0
         self._stop, self._wake, self._busy = threading.Event(), threading.Event(), False
 
     def start(self):
@@ -10213,7 +10217,7 @@ class LinkCopy:
         if keys != self.keys:                              # مفتاحٌ أو عنوانٌ جديد: نسخةٌ جديدة، والسحابة تحذف القديمة
             self.keys, self.have, self.done, self.ask_at = keys, None, None, 0
             self.rid, self.ek = link_copy_keys(*keys)
-        if (now >= self.ask_at or self.have is None) and not self.call():
+        if (now >= self.ask_at or self.have is None) and not self.call([] if self.have is None else None):
             return
         sig = server.sig
         if sig and sig == self.done and self.info:
@@ -10287,7 +10291,7 @@ class LinkCopy:
         shared = json.dumps({"s": [list(x) for x in self.shared], "files": logo}, ensure_ascii=False)
         todo = [("x", hashlib.sha1(shared.encode("utf-8")).hexdigest()[:16], None)]
         todo += [(name, self.fingerprint(pages), pages) for name, pages in plan["parts"]]
-        keep, batch, size = [t[0] for t in todo], [], 0
+        keep, batch, size, ready = [t[0] for t in todo], [], 0, 0
         for name in [n for n in self.mem if n not in keep]:
             del self.mem[name]
         for name, fp, pages in todo:
@@ -10305,13 +10309,14 @@ class LinkCopy:
                     if len(blob) <= LINK_COPY_PART_MAX or len(rows) < 2:
                         break
                     rows = rows[:len(rows) * 2 // 3]       # شهرٌ ضخم: الأهم أولاً
-            if batch and size + len(blob) > LINK_COPY_BATCH:
-                if not self.call(batch):
-                    return False
+            if batch and (size + len(blob) > LINK_COPY_BATCH or (ready == 3 and not self.info["bytes"])):
+                if not self.call(batch, [n for n in keep if n in (self.have or {}) or n in [b["n"] for b in batch]]):
+                    return False                           # (وأول نسخةٍ: شهر العمل يصل أولاً فيُفتح به الرابط)
                 batch, size = [], 0
+            ready += 1
             batch.append({"n": name, "f": fp, "d": base64.b64encode(blob).decode("ascii")})
             size += len(blob)
-        if not self.call(batch or None, keep):
+        if not self.call(batch or [], keep):
             return False
         self.done, self.saved_at = sig, time.time()
         self.publish(server, self.saved_at)
@@ -10652,7 +10657,8 @@ class _LiveShadow:
     """نسخة ظلّية من البرنامج لعرض شاشةٍ بفترةٍ أخرى (انظر رأس القسم): دوال البرنامج نفسها مربوطة بها، والبيانات
     المشتركة (الحركات والأسماء) بالمرجع، وكل ما سواها نسخة — والإطارات خفية، والجداول نسخٌ خفية بأعمدتها، وأي أداة
     أخرى _LiveSink، وأي دالةٍ محفوظة في البرنامج (ردود الشاشة) لا تعمل، ودوال الكتابة لا تعمل"""
-    SHARED = frozenset({"invoices", "categories"})
+    # (2.18) وفهارس الحركات (بالفترة والاسم): تُقرأ فقط، وكانت تُنسخ كلها لكل صفحة (ثُلثا زمنها مع آلاف الحركات)
+    SHARED = frozenset({"invoices", "categories", "_period_idx", "_name_idx", "_name_period_idx", "_je_idx"})
     NOOP = frozenset({"set_setting", "save_invoice_to_db", "mark_backup_dirty", "push_undo", "_close_undo_step",
                       "_log_change", "_log_auto_fix", "save_name_to_db", "register_operation_period", "recalculate_all",
                       "refresh_screen_info_bar", "toast", "schedule_draft_save", "save_draft", "write_drafts",
@@ -34626,8 +34632,10 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
     # ── (2.00) الرابط تلقائياً بالكامل على جهاز المصنع: يعمل، ويفحص نفسه، ويُصلح ما يُصلح، ويضبط الطاقة — وحده ──
     # ── (2.18) نسخة الرابط في السحابة (LinkCopy): ما يُرسم لها في خيط الواجهة ──
-    LIVE_COPY_MONTHS, LIVE_COPY_DOCS = 24, 120          # أشهرها بكل صفحاتها، وصور آخر الفواتير وأرقام التشغيل لكل شهرٍ من الأخيرين
-    LIVE_COPY_QUIET, LIVE_COPY_WAIT = 0.7, 3.0          # ثوانٍ: يُرسم بعد سكون اليد، ولا ينتظر أكثر من هذا للصفحة
+    LIVE_COPY_MONTHS, LIVE_COPY_DETAIL, LIVE_COPY_DOCS = 36, 12, 60    # الأشهر، ومنها بكل أقسامها وعمالها، وصور آخر فواتير الشهرين
+    LIVE_COPY_BUCKETS = 4                               # صور الشهر مقسومةٌ: فاتورةٌ جديدة لا تعيد رفعها كلها
+    LIVE_COPY_QUIET, LIVE_COPY_WAIT = 1.2, 3.0          # ثوانٍ: يُرسم بعد سكون اليد، ولا ينتظر أكثر من هذا للصفحة
+    LIVE_COPY_REST = 4                                  # بعد كل صفحةٍ راحةٌ أربعة أضعاف زمنها: لا يُحسّ به ولو على جهازٍ بطيء
 
     @classmethod
     def live_copy_shared(cls):
@@ -34651,8 +34659,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             return False
         params, box = copy.queue[0]
         now = time.monotonic()
-        if not rush and now - getattr(self, "_last_user_input", 0.0) < self.LIVE_COPY_QUIET \
-                and now - box["at"] < self.LIVE_COPY_WAIT:
+        if not rush and (now < copy.rest_until or (now - getattr(self, "_last_user_input", 0.0) < self.LIVE_COPY_QUIET
+                                                   and now - box["at"] < self.LIVE_COPY_WAIT)):
             return False
         copy.queue.popleft()
         try:
@@ -34663,6 +34671,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         except Exception as e:
             log_cloud_error("تعذّر رسم صفحةٍ لنسخة الرابط", e)
             box["error"] = str(e) or type(e).__name__
+        copy.rest_until = time.monotonic() + (time.monotonic() - now) * self.LIVE_COPY_REST
         box["event"].set()
         return True
 
@@ -34749,15 +34758,22 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
             lite = v == "recent"
             parts.setdefault(f"m{month}" if month else "now", []).append((qs, ("c." if lite else "") + page["f"], lite))
         recent = sorted((m for m in months if m <= cur), reverse=True)[:2]
-        full = recent if slim else sorted(months, reverse=True)[:self.LIVE_COPY_MONTHS]
+        order = sorted(months, key=lambda m: (m > cur, [-int(x) for x in m.split("-")]))
+        full = recent if slim else order[:self.LIVE_COPY_DETAIL]
+        main = [] if slim else order[:self.LIVE_COPY_MONTHS]
+        heads = re.compile(r"(?:p=[^&]*|v=(?:stages|khayas|sales|inbound|factory|losses|bal|recent|data)&p=[^&]*(?:&c=tr)?)")
         out = [("now", parts["now"])]
-        for m in sorted(months, reverse=True):
-            pages = parts[f"m{m}"] if m in full else [x for x in parts[f"m{m}"] if "v=data" in x[0]]
+        for m in order:                                    # شهر العمل أولاً ثم الأقدم فالأقدم
+            pages = parts[f"m{m}"] if m in full else [x for x in parts[f"m{m}"] if (
+                heads.fullmatch(x[0]) if m in main else "v=data" in x[0])]
             if pages:
                 out.append((f"m{m}", pages))
         for m, pages in self.live_doc_pages(recent, self.LIVE_COPY_DOCS).items():
-            if pages:
-                out.append((f"d{m}", [(qs, f"c.{LIVE_OFFLINE_LAYOUT}.{fp}", True) for qs, fp in pages]))
+            split = {}
+            for qs, fp in pages:
+                split.setdefault(zlib.crc32(qs.encode("utf-8")) % self.LIVE_COPY_BUCKETS, []).append(
+                    (qs, f"c.{LIVE_OFFLINE_LAYOUT}.{fp}", True))
+            out += [(f"d{m}-{n}", split[n]) for n in sorted(split)]
         return {"cur": cur, "parts": out}
 
     LIVE_AUTO_EVERY_MS = 60_000           # كل دقيقة: الرابط يعمل؟ وإلا يُشغَّل (المنفذ مشغول مؤقتاً، أو توقف لأي سبب)
@@ -36756,7 +36772,8 @@ function(){O.innerHTML='<div class="note">📴</div>'});
             inv = self.invoices.get(int(str(params.get("d") or "").strip()))
         except ValueError:
             inv = None
-        back = '<a class="btn ghost" href="#" onclick="history.back();return false">↩ رجوع</a>'
+        back = (f'<a class="btn ghost" href="{esc(self.live_url({"k": params.get("k")}))}" onclick="if(history.length>1){{history.back();'
+                'return false}">↩ رجوع</a>')
         if inv is None:
             return {"no_period": True, "blocks": [("html", f'<div class="note">المستند غير موجود (حُذف أو عُدّل)</div><div class="pager">{back}</div>')]}
         k, t = params.get("k"), inv.get("النوع")
@@ -37530,6 +37547,17 @@ function(){O.innerHTML='<div class="note">📴</div>'});
     def live_balances(self, month):
         """(رصيد الخزينة، الرصيد الحالي، تفصيله [(المكان، القيمة)]) لفترة — فترة الجهاز المعروضة بأرقامها المحسوبة
         نفسها (شريطا البرنامج)، وغيرها من دفتر الخزينة (treasury_ledger) وتفصيل الرصيد نفسيهما"""
+        # (2.18) الشريطان في كل صفحة: يُحسبان مرةً لكل فترةٍ ما دامت البيانات كما هي
+        mark = (self.live_data_sig(), self.current_display_month, self.__dict__.get("current_treasury_balance"),
+                self.__dict__.get("current_total_gold"))
+        cache = self.__dict__.get("_live_balances")
+        if cache is None or cache[0] != mark:
+            cache = self._live_balances = (mark, {})
+        if month not in cache[1]:
+            cache[1][month] = self._live_balances_of(month)
+        return cache[1][month]
+
+    def _live_balances_of(self, month):
         if month == self.current_display_month and hasattr(self, "current_treasury_balance"):
             treasury = self.current_treasury_balance
         else:

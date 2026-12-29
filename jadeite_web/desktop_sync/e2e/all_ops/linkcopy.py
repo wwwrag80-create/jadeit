@@ -18,7 +18,7 @@ def cloud_put(client_id, rid, parts=None, keep=None):
             for n in [n for n in mine if n not in keep]: del mine[n]
             st["saved"] = time.time()
         st["seen"] = time.time(); size = sum(len(v[1]) for v in mine.values())
-        return {"ok": True, "bytes": size, "db": 38 << 20, "have": None if parts and keep is None else {n: v[0] for n, v in mine.items()},
+        return {"ok": True, "bytes": size, "db": 38 << 20, "have": {n: v[0] for n, v in mine.items()} if keep is not None or parts == [] else None,
                 "saved": st["saved"], "read": None if st["read"] is None else int(time.time() - st["read"])}, "ok"
 
 
@@ -93,7 +93,7 @@ def up(port=0):
 
 
 t0 = time.time(); srv, PORT = up()
-while not (STATE and next(iter(STATE.values()))["saved"]) and time.time() - t0 < 60: pump(.02)
+while copy.done is None and time.time() - t0 < 90: pump(.02)
 rid = next(iter(STATE), ""); size = sum(len(v[1]) for v in PARTS.get(rid, {}).values()); names = sorted(PARTS.get(rid, {}))
 ok(names and names[-1] == "x", f"أول نسخةٍ رُفعت خلال {time.time() - t0:.0f} ث: {size / 1024:.0f} ك.ب، {len(slices)} صفحة، الأجزاء {names}")
 ok(max(slices) < .5, f"رسم الصفحات متقطع صفحةً صفحة: المتوسط {1000 * sum(slices) / len(slices):.0f}ms والأطول {1000 * max(slices):.0f}ms")

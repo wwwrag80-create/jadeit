@@ -80,6 +80,14 @@ jobs:
           if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
       - name: مجلد وملف تثبيت
         run: python build_exe.py ${{ matrix.kind }} --skip-install --skip-checks --onedir --installer
+      - name: تشفير نسخة الرابط على ويندوز (المكتبة وتشفير ويندوز المدمج) ووجود المكتبة في ملف التثبيت
+        shell: pwsh
+        run: |
+          python test_link_copy_218.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $lib = Get-ChildItem dist -Recurse -Filter "_rust*.pyd" | Where-Object { $_.FullName -match "cryptography" }
+          if (-not $lib) { Write-Error "cryptography ليست في ملف التثبيت"; exit 1 }
+          $lib | Select-Object -ExpandProperty FullName
       - name: زمن فتح البرنامج (ملفٌ واحد مقابل مجلد)
         continue-on-error: true
         shell: pwsh
