@@ -1,5 +1,5 @@
 // (BASE فيه # ← الرابط الدائم والمصنع مطفأ: النسخة السحابية) يضغط كل ما يُضغط في كل صفحة من الرابط ويقارن: عنوان الصفحة بعد النقر = المطلوب، والصور ظاهرة، وبلا أخطاء
-const { chromium, devices } = require('playwright');
+const pw = require('playwright'), chromium = pw[process.env.BROWSER || 'chromium'], { devices } = pw;
 let [,, BASE, OUT, SECS] = process.argv; const  END = Date.now() + 1000 * Number(SECS || 150);
 const out = (ok, m) => console.log((ok ? '✔ ' : '✘ ') + m);
 (async () => {

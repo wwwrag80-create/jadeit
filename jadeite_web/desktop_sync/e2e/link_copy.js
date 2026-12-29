@@ -1,5 +1,5 @@
 // الجوال: «مباشر» ثم المصنع مطفأ ثم يعود — جوالٌ فتح الرابط من قبل، وجوالٌ جديد من الرابط الدائم (يقوده e2e/all_ops/linkcopy.py)
-const { chromium, devices } = require('playwright'); const rl = require('readline').createInterface({ input: process.stdin });
+const pw = require('playwright'), chromium = pw[process.env.BROWSER || 'chromium'], { devices } = pw; const rl = require('readline').createInterface({ input: process.stdin });
 const { LIVE, SITE, OUT, CUR, PREV } = process.env; const waitl = []; rl.on('line', l => { const w = waitl.shift(); if (w) w(l) });
 const py = c => new Promise(r => { waitl.push(r); console.log('@@' + c) }), wait = ms => new Promise(r => setTimeout(r, ms)), log = m => console.log(m), ok = (c, m) => log((c ? '✔ ' : '✘ ') + m);
 const until = async (f, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return Date.now() - t } catch (e) { } await wait(100) } return -1 };

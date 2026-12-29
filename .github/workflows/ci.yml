@@ -91,13 +91,16 @@ jobs:
 
   # (2.18) رابط المدير بمتصفحٍ حقيقي: كل صفحةٍ وصورة، والمصنع مطفأ (النسخة السحابية والرابط الدائم)، وشبكةٌ بطيئة ومتقطعة
   link:
-    name: الرابط (${{ matrix.group }})
+    name: الرابط (${{ matrix.group }}، ${{ matrix.browser }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         group: [linkwalk, linkcopy, linkslow]
+        browser: [chromium]
+        include:
+          - {group: linkcopy, browser: webkit}          # محرّك سفاري (الآيفون)
     defaults:
       run:
         working-directory: jadeite_web/desktop_sync
@@ -108,10 +111,10 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements-desktop.txt
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb python3-tk
-      - run: npm install -g playwright@1.56.1 && npx --yes playwright@1.56.1 install --with-deps chromium
+      - run: npm install -g playwright@1.56.1 && npx --yes playwright@1.56.1 install --with-deps ${{ matrix.browser }}
       - run: |
           mkdir -p "$RUNNER_TEMP/home/.cache" && ln -s "$HOME/.cache/ms-playwright" "$RUNNER_TEMP/home/.cache/ms-playwright"
-          NODE_PATH=$(npm root -g) HOME="$RUNNER_TEMP/home" xvfb-run -a -s "-screen 0 1366x768x24" python e2e/all_ops_e2e.py "$PWD" rageh-CLIENT.py ${{ matrix.group }}
+          BROWSER=${{ matrix.browser }} NODE_PATH=$(npm root -g) HOME="$RUNNER_TEMP/home" xvfb-run -a -s "-screen 0 1366x768x24" python e2e/all_ops_e2e.py "$PWD" rageh-CLIENT.py ${{ matrix.group }}
 
   # (2.17.5) انقطاعٌ مفاجئ وسط الترحيل، والرابط كما يهاجمه غريب
   hostile:
