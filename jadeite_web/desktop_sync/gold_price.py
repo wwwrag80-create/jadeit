@@ -70,24 +70,26 @@ def _source_gold_api():
     return float(price) if price else None
 
 
-def _source_metals_dev():
-    """metals.dev — نسخة تجريبية مجانية"""
-    data = _fetch_json("https://api.metals.dev/v1/latest?api_key=demo&currency=USD&unit=toz")
-    return float(data["metals"]["gold"]) if data.get("metals", {}).get("gold") else None
+def _source_swissquote():
+    """Swissquote — سعرٌ لحظي بلا مفتاح: وسط العرض والطلب"""
+    data = _fetch_json("https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD")
+    quote = data[0]["spreadProfilePrices"][0]
+    return (float(quote["bid"]) + float(quote["ask"])) / 2
 
 
-def _source_exchangerate_fallback():
-    """مصدر احتياطي: سعر XAU مقابل الدولار عبر أسعار الصرف"""
-    data = _fetch_json("https://api.exchangerate.host/latest?base=XAU&symbols=USD")
-    rate = (data.get("rates") or {}).get("USD")
-    return float(rate) if rate else None
+def _source_currency_api():
+    """currency-api — سعرٌ يومي (لا لحظي) بلا مفتاح: آخر احتياط"""
+    data = _fetch_json("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/xau.json")
+    return float(data["xau"]["usd"])
 
 
+# (2.17.5) metals.dev وexchangerate.host صارا يطلبان مفتاحاً مدفوعاً فكانا لا يعملان: لو توقف الأول لاختفى السعر
 SOURCES = [
     ("gold-api", _source_gold_api),
-    ("metals.dev", _source_metals_dev),
-    ("exchangerate", _source_exchangerate_fallback),
+    ("swissquote", _source_swissquote),
+    ("currency-api", _source_currency_api),
 ]
+DAILY_SOURCES = ("currency-api",)
 
 
 def fetch_ounce_price():
@@ -204,4 +206,6 @@ class GoldPriceWatcher:
         # السعر معروض لكنه قديم: نوضّح ذلك بدل إيهام المستخدم بأنه لحظي
         if s["error"]:
             text += "   (آخر سعر معروف — تعذّر التحديث)"
+        elif s.get("source") in DAILY_SOURCES:
+            text += "   (سعر يومي)"
         return text

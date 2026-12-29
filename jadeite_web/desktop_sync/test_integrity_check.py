@@ -97,6 +97,15 @@ class World(ns["Base"]):
     def get_sale_invoice_groups(self, month):
         return [{"ذهب": self.sales_ops[month], "فصوص": 0.0, "أحجار بعد الخصم": 0.0, "الماس": 0.0}]
 
+    def _account_ledger_rows_all(self, account): return []
+    def journal_partner(self, one):
+        return next((i for i in self.invoices.values() if i is not one and i["set_number"] == one["set_number"] and i["النوع"] != one["النوع"]), None)
+
+    def invoices_by_name(self):
+        out = {}
+        for i in self.invoices.values(): out.setdefault(i["الاسم"], []).append(i)
+        return out
+
     def get_material_balance(self, mat): return self.material[mat]
     def get_journal_entry_account_options(self): return ["حساب الخزينة", "رصيد افتتاحي"]
 
@@ -106,7 +115,7 @@ class World(ns["Base"]):
         if account.startswith("صندوق"):
             return self.box_statement[from_m]
         if account in ("فاقد المصنعين", "حساب الخسائر"):
-            return 6.0
+            return 6.0 + (getattr(self, "manual_loss", 0.0) if account == "حساب الخسائر" else 0.0)
         if account == "المبيعات":
             return self.sales_statement[from_m]
         return self.material_statement[account]
@@ -124,7 +133,16 @@ assert set(res) == {"الخزينة", "صناديق الخياس ↔ كشوفه�
                     "المبيعات", "المواد", "القيود اليومية", "سلامة الحركات"}, set(res)
 assert w.current_display_month == "2026-09" and w.months_seen == P
 assert res["سلامة الحركات"][0] == 3 and res["القيود اليومية"][0] == 1
+assert "_account_ledger_rows_all" not in w.__dict__, "القراءة الواحدة للكشف مدةَ الفحص وحده"
 print("✔ عالم متّسق: لا مخالفة في ٨ مجموعات، وكل فترة تُفحص ثم تعود الفترة المعروضة")
+
+# (2.17.5) قيدٌ كتبه المستخدم على «حساب الخسائر» مقابل الخزينة: صحيحٌ ولا يُعدّ مخالفة — والفرق الحقيقي يبقى يُكشف
+w = World(); w.manual_loss = 5.0
+w.invoices.update({8: leg(8, "حساب الخسائر", "قيد يومي مدين", 5.0, "JE-8"), 9: leg(9, "حساب الخزينة", "قيد يومي دائن", 5.0, "JE-8")})
+assert "حسابات الفاقد والمسترجع" not in fails(w)[0], fails(w)[0]
+w.manual_loss = 7.0
+assert "حسابات الفاقد والمسترجع" in fails(w)[0]
+print("✔ القيد اليدوي على «حساب الخسائر» ليس مخالفة، والفرق الحقيقي يُكشف")
 
 
 def expect(mutate, group, needle):

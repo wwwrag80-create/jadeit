@@ -106,3 +106,13 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb python3-tk
       - run: mkdir -p "$RUNNER_TEMP/h1" && HOME="$RUNNER_TEMP/h1" xvfb-run -a -s "-screen 0 1366x768x24" python e2e/crash_e2e.py "$PWD" rageh-CLIENT.py
       - run: mkdir -p "$RUNNER_TEMP/h2" && HOME="$RUNNER_TEMP/h2" xvfb-run -a -s "-screen 0 1366x768x24" python e2e/link_attack_e2e.py "$PWD" "$RUNNER_TEMP/out" rageh-CLIENT.py 1366x768+0+0 A 11111111-2222-3333-4444-555555555555
+
+  # (2.17.5) مصدران احتياطيان لسعر الذهب توقفا ولم ينتبه أحد: كل مصدرٍ يُجرَّب هنا (ينجح إن عمل اثنان على الأقل)
+  gold:
+    name: مصادر سعر الذهب
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 e2e/gold_sources.py
+        working-directory: jadeite_web/desktop_sync

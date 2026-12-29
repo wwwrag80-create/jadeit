@@ -203,7 +203,7 @@ for _n in _ast.parse(src).body:
         if isinstance(_m, _ast.FunctionDef):
             _funcs.append((_m.name, "\n".join(_lines[_m.lineno - 1:_m.end_lineno])))
 _direct = {name for name, seg in _funcs if "os.replace(" in seg}
-assert _direct <= {"replace_db_file", "write_hot_pointer", "install_hot_package", "write_code_cache"}, _direct
+assert _direct <= {"replace_db_file", "write_hot_pointer", "install_hot_package", "write_code_cache", "log_cloud_error"}, _direct
 assert "replace_db_file(tmp, dst)" in src and "replace_db_file(tmp, final)" in src
 if "class AdminPanel" in src:
     assert "db_path = client_db_path(client_id)" in method("AdminPanel", "open_as_client")

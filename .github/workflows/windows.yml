@@ -148,15 +148,6 @@ jobs:
         run: Set-DisplayResolution -Width 1366 -Height 768 -Force
       - name: التثبيت والفتح والتحديث والإزالة
         run: python jadeite_web/desktop_sync/e2e/setup_windows.py jadeite_web/desktop_sync setups
-      - name: مصادر سعر الذهب (أيها يعمل)
-        if: always()
-        continue-on-error: true
-        working-directory: jadeite_web/desktop_sync
-        run: |
-          python -c "import gold_price as g
-          for name, fn in g.SOURCES:
-              try: print('GOLD', name, fn())
-              except Exception as e: print('GOLD', name, type(e).__name__, getattr(e, 'code', ''))"
 
   # (2.17.5) فحص الفيروسات لكل ملفٍ يصل المستخدم، بمحرّكين — ومع كلٍّ ملفُ اختبارٍ قياسي غير ضار (EICAR) يثبت أن الفحص يعمل فعلاً
   defender:
