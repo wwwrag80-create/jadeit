@@ -113,6 +113,9 @@ def start(port=0):
     srv.secret = SECRET
     p = srv.start(port)
     live = app.__dict__.get("_live") or {}
+    guard = live.pop("guard", None)          # حارس البرنامج يعيد تشغيل الخادم وحده: هنا «مطفأ» يعني مطفأ (جهازٌ بطيء تجاوز الدقيقة قبل البدء)
+    if guard is not None:
+        guard.stop()
     live.update(server=srv, pending=pending, tick_at=time.time(), auto_check_at=time.time() + 1e9)
     live.setdefault("msgs", {}); live.setdefault("nonces", collections.deque(maxlen=500))
     app._live = live
