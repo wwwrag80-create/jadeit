@@ -90,7 +90,7 @@ if(isPage(hit))b=(await hit.text()).replace('<html ','<html data-cached="1" ').r
 // ونوعٌ في الخزينة ← تفصيلها، وتعديل فاتورةٍ ← صورتها
 async function near(c,u,v){var y=new URL(u),q=y.searchParams,h=null;
 if(v==='recent'&&!q.get('id')){var had=0;['c','w','s','o'].forEach(function(k){if(q.get(k))had=1;q.delete(k)});if(!had)return null;
-h=await find(c,y.toString(),false);if(!h&&q.get('p')){q.delete('p');h=await find(c,y.toString(),false)}
+h=await find(c,y.toString(),false);                 // فترتها بعينها أو لا شيء: لا تُعرض فترةٌ مكان غيرها
 return h&&new Response((await h.text()).replace('<html ','<html data-sub="1" '),{status:200,headers:h.headers})}
 if(v==='bal'&&q.get('kind')){q.delete('kind');return find(c,y.toString(),false)}
 if((v==='sedit'||v==='recent')&&q.get('id')){var d=q.get('id');y=new URL(base(tokOf(u)),y.origin);y.searchParams.set('v','set');y.searchParams.set('d',d);

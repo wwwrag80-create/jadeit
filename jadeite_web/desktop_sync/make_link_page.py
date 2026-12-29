@@ -74,7 +74,7 @@ def files():
         with open(os.path.join(HERE, "fonts", f"IBMPlexSansArabic-{name}.ttf"), "rb") as f:
             out[f"font-{n}.ttf"] = f.read()
     with open(os.path.join(HERE, "fonts", "OFL.txt"), "rb") as f:
-        out["OFL.txt"] = f.read()
+        out["OFL.txt"] = f.read().replace(b"\r\n", b"\n")          # ويندوز يبدّل نهايات الأسطر عند تنزيل المستودع
     return out
 
 

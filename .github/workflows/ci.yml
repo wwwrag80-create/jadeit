@@ -111,7 +111,7 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements-desktop.txt
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb python3-tk
-      - run: npm install -g playwright@1.56.1 && npx --yes playwright@1.56.1 install --with-deps ${{ matrix.browser }}
+      - run: npm install -g playwright@1.63.0 && npx --yes playwright@1.63.0 install --with-deps ${{ matrix.browser }}
       - run: |
           mkdir -p "$RUNNER_TEMP/home/.cache" && ln -s "$HOME/.cache/ms-playwright" "$RUNNER_TEMP/home/.cache/ms-playwright"
           BROWSER=${{ matrix.browser }} NODE_PATH=$(npm root -g) HOME="$RUNNER_TEMP/home" xvfb-run -a -s "-screen 0 1366x768x24" python e2e/all_ops_e2e.py "$PWD" rageh-CLIENT.py ${{ matrix.group }}
