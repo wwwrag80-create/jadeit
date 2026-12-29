@@ -16,12 +16,20 @@ from tkinter import ttk
 shown, asked, NO = [], [], ["طباعة", "طباعة السند"]          # NO: أسئلةٌ جوابها «لا» (الطباعة)
 
 
+EARLY = []                                # (2.17.6) رسالةٌ أو سؤال والعملية لم تُختم بعد: لو انقطع الجهاز والرسالة مفتوحة لأُلغيت عمليةٌ مكتملة
+
+
+def _early(title):
+    a = globals().get("app")
+    if a is not None and a.__dict__.get("_guard_on") and title not in EARLY: EARLY.append(title)
+
+
 def _say(kind):
-    return lambda title="", message="", **k: shown.append((kind, title, message))
+    return lambda title="", message="", **k: (_early(title), shown.append((kind, title, message)))[1]
 
 
 mb.showinfo, mb.showwarning, mb.showerror = _say("info"), _say("warn"), _say("error")
-mb.askyesno = lambda title="", message="", **k: (asked.append((title, message)), title not in NO)[1]
+mb.askyesno = lambda title="", message="", **k: (_early(title), asked.append((title, message)), title not in NO)[2]
 spec = importlib.util.spec_from_file_location("app", os.path.join(DESK, BUILD))
 mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
 errors = []
@@ -403,5 +411,6 @@ if GROUP == "--profile":
     look(); t = time.time(); look(); print(f"نظرة واحدة: {time.time() - t:.2f} ث")
     pr = cProfile.Profile(); pr.enable(); look(); pr.disable(); pstats.Stats(pr).sort_stats("cumulative").print_stats(28); os._exit(0)
 exec(compile(open(os.path.join(DESK, "e2e", "all_ops", GROUP + ".py"), encoding="utf-8").read(), GROUP, "exec"))
+if EARLY: ok(False, f"رسائل ظهرت قبل ختم العملية (_finish_guard): {EARLY}")
 print(f"{'OK' if all(results) else 'FAIL'} {GROUP} {sum(results)}/{len(results)} ({time.time() - T0:.0f} ث)", flush=True)
 os._exit(0 if all(results) else 1)

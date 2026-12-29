@@ -148,6 +148,8 @@ jobs:
         run: Set-DisplayResolution -Width 1366 -Height 768 -Force
       - name: التثبيت والفتح والتحديث والإزالة
         run: python jadeite_web/desktop_sync/e2e/setup_windows.py jadeite_web/desktop_sync setups
+      - name: العملية تُختم والرسالة مفتوحة
+        run: python jadeite_web/desktop_sync/e2e/win_idle.py
 
   # (2.17.5) فحص الفيروسات لكل ملفٍ يصل المستخدم، بمحرّكين — ومع كلٍّ ملفُ اختبارٍ قياسي غير ضار (EICAR) يثبت أن الفحص يعمل فعلاً
   defender:

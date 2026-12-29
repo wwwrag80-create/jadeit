@@ -143,7 +143,7 @@ ADMIN_USERNAME = "admin"
 # كلمة مرور لوحة المدير المحلية: غيّرها بمتغيّر البيئة JADEITE_ADMIN_PASSWORD
 # (القيمة الافتراضية admin معروفة لكل من يقرأ هذا الكود)
 ADMIN_PASSWORD = os.environ.get("JADEITE_ADMIN_PASSWORD", "").strip() or "admin"
-APP_VERSION = "2.17.5"
+APP_VERSION = "2.17.6"
 # (2.11) اسمٌ عام للبرنامج — لا يخص مصنعاً بعينه؛ واسم كل مصنع وشعاره من «🏷️ هوية المصنع» أو اسم حسابه
 APP_BRAND_AR = "نظام المصنع"
 APP_TAGLINE_AR = "النظام المحاسبي لمصانع الذهب والمجوهرات"
@@ -2164,7 +2164,7 @@ def _remove_db_files(path):
 
 
 # جداول حالة المزامنة المحلية: تتغيّر وحدها كل دقيقة ولا تخص المدير، فلا تدخل في بصمة «هل تغيّرت البيانات؟»
-DIGEST_SKIP_TABLES = ("sync_state", "sync_outbox")
+DIGEST_SKIP_TABLES = ("sync_state", "sync_outbox", "open_step")
 
 
 def db_content_digest(con):
@@ -3769,7 +3769,7 @@ USB_KEEP_DAYS = 30
 BACKUP_INFO_TABLE = "_backup_info"
 BACKUP_LINEAGE_KEY = "_backup_lineage"
 # لا تدخل في بصمة «هل تغيّر العمل؟»: تُكتب وحدها عند فتح البرنامج، أو تخص شكل العرض وحده
-BACKUP_SKIP_TABLES = ("sync_state", "sync_outbox", "change_log", "delete_context", "web_nonces", "live_ops", BACKUP_INFO_TABLE)
+BACKUP_SKIP_TABLES = ("sync_state", "sync_outbox", "change_log", "delete_context", "web_nonces", "live_ops", "open_step", BACKUP_INFO_TABLE)
 BACKUP_SKIP_SETTINGS = (BACKUP_LINEAGE_KEY, "client_working_period", "cross_period_losses_seen_v1", "_mirror_", "live_",
                         "remote_", "sidebar_", "home_screen_order", "neg_color_", "last_discount_pct")
 # تفضيلات الجهاز التي ترافق النسخة (شكل العرض والإدخال) — وإعداد الميزان إن لم يكن للجهاز الجديد ميزانٌ مضبوط
@@ -10678,6 +10678,7 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
 
         # تهيئة قاعدة البيانات والنسخ الاحتياطي
         self.init_database()
+        self.recover_unfinished_step()
         self.perform_backup()       # أخذ نسخة احتياطية عند تشغيل البرنامج
         self.schedule_backup()      # جدولة النسخ الاحتياطي التلقائي كل 15 دقيقة
         if self.client_id:
@@ -12232,6 +12233,8 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
             self.flush_all_drafts()        # ما ينتظر الحفظ التلقائي يُحفظ قبل الإغلاق (1.93)
         except Exception:
             pass
+        if self.__dict__.get("_guard_on"):
+            self._finish_guard()           # (2.17.6)
         try:
             self.usb_backup_now_blocking()  # (2.12) آخر تغييرٍ إلى الفلاشة إن كانت موصولة
         except Exception:
@@ -14370,6 +14373,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 if getattr(self, "_undo_open", None) is None:
                     self.push_undo("", auto=True)
                 self._undo_note_row(inv_id, existing_row)
+                guard = getattr(self, "_guard_row", None)
+                if guard is not None:
+                    guard(cursor, inv_id, existing_row)
 
                 cursor.execute("""
                     INSERT OR REPLACE INTO invoices (invoice_id, date_time, name, op_type, weight, before_w, after_w, note, settled_status, trees_count, set_number, row_number, manual_no, period, sale_kind)
@@ -14512,6 +14518,9 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
                 if getattr(self, "_undo_open", None) is None:
                     self.push_undo(f"حذف حركة ({row[2]} — {row[3]})", auto=True)
                 self._undo_note_row(inv_id, row, deleted=True)
+                guard = getattr(self, "_guard_row", None)
+                if guard is not None:
+                    guard(cursor, inv_id, row)
                 self._log_change(cursor, "حذف", self.invoice_from_row(row), detail=reason)
             cursor.execute("DELETE FROM invoices WHERE invoice_id = ?", (inv_id,))
             self._bin_reason(cursor, None)
@@ -15491,7 +15500,74 @@ class GoldSystemApp(StableWindowMixin, ctk.CTk):
         self.update_undo_buttons()
         self.recalculate_all()
 
+    # ═══ (2.17.6) عمليةٌ من حركاتٍ عدة: كلها أو لا شيء ولو انقطعت الكهرباء في وسطها ═══
+    #  كل حركةٍ تُحفظ وحدها، فانقطاعٌ بين حركتين كان يترك طرفاً من القيد بلا الآخر أو نصف صفّ. الآن صورة ما قبل كل حركة تُكتب مع
+    #  الحركة نفسها (المعاملة نفسها) في open_step، وتُمسح حين تكتمل العملية؛ وما وُجد فيه عند الفتح عمليةٌ لم تكتمل: يُعاد ما قبلها.
+    OPEN_STEP_SQL = "CREATE TABLE IF NOT EXISTS open_step (invoice_id INTEGER PRIMARY KEY, was TEXT)"
+
+    def _guard_row(self, cursor, inv_id, row):
+        if self.__dict__.get("_live_txn_active") or getattr(self, "_undo_open", None) is None:
+            return                                  # عملية الرابط ذرّيةٌ أصلاً (live_txn)
+        value = (inv_id, json.dumps(list(row), ensure_ascii=False) if row else "")
+        try:
+            cursor.execute("INSERT OR IGNORE INTO open_step (invoice_id, was) VALUES (?, ?)", value)
+        except sqlite3.OperationalError:
+            cursor.execute(self.OPEN_STEP_SQL)
+            cursor.execute("INSERT OR IGNORE INTO open_step (invoice_id, was) VALUES (?, ?)", value)
+        self._guard_on = True
+
+    def _finish_guard(self):
+        """اكتملت العملية (قبل أي رسالةٍ أو سؤال): تُمسح صور ما قبلها. تعذّر (قاعدةٌ مشغولة) ← يُعاد بعد لحظة"""
+        if not self.__dict__.get("_guard_on"):
+            return
+        try:
+            with contextlib.closing(sqlite3.connect(self.db_path, timeout=5)) as conn:
+                conn.execute("DELETE FROM open_step")
+                conn.commit()
+            self._guard_on = False
+        except sqlite3.Error as e:
+            log_cloud_error("تعذّر إغلاق العملية", e)
+            self.after(700, self._finish_guard)
+
+    def recover_unfinished_step(self):
+        """عند الفتح قبل قراءة الحركات: عمليةٌ انقطعت في وسطها ← يُلغى ما حُفظ منها (إلى «المحذوفات») ويعود ما عدّلته، ويُقال لصاحبها"""
+        if IS_ADMIN_BUILD or getattr(self, "view_only", False):
+            return []
+        shown = []
+        try:
+            with contextlib.closing(sqlite3.connect(self.db_path, timeout=15)) as conn:
+                cur = conn.cursor()
+                cur.execute(self.OPEN_STEP_SQL)
+                pending = cur.execute("SELECT invoice_id, was FROM open_step").fetchall()
+                if pending:
+                    marks = ",".join("?" * len(self.INVOICE_COLUMNS.split(",")))
+                    self._bin_reason(cur, "عمليةٌ لم تكتمل: انقطع الجهاز في أثناء حفظها")
+                    for inv_id, was in pending:
+                        now = cur.execute(f"SELECT {self.INVOICE_COLUMNS} FROM invoices WHERE invoice_id = ?", (inv_id,)).fetchone()
+                        row = now or json.loads(was or "[]")
+                        if row:
+                            shown.append(f"{row[2]} — {row[3]} {float(row[4] or 0):.2f}")
+                        if was:
+                            cur.execute(f"INSERT OR REPLACE INTO invoices ({self.INVOICE_COLUMNS}) VALUES ({marks})", json.loads(was))
+                        else:
+                            cur.execute("DELETE FROM invoices WHERE invoice_id = ?", (inv_id,))
+                    self._bin_reason(cur, None)
+                    cur.execute("DELETE FROM open_step")
+                conn.commit()
+        except (sqlite3.Error, ValueError, TypeError) as e:
+            log_cloud_error("تعذّر إلغاء عمليةٍ لم تكتمل", e)
+            return []
+        if shown:
+            log_cloud_error("عملية لم تكتمل قبل انقطاع الجهاز", "، ".join(shown))
+            more = f"\n… و{len(shown) - 8} غيرها" if len(shown) > 8 else ""
+            self.after(2500, lambda: messagebox.showwarning(
+                "عملية لم تكتمل", "انقطع الجهاز في أثناء حفظ آخر عملية، فأُلغيت كي لا تبقى ناقصة:\n\n"
+                + "\n".join(f"• {x}" for x in shown[:8]) + more + "\n\nأعد إدخالها."))
+        return shown
+
     def _close_undo_step(self, step):
+        if self.__dict__.get("_guard_on"):
+            self._finish_guard()
         if getattr(self, "_undo_open", None) is step:
             self._undo_open = None
         # خطوة لم يُسجَّل فيها شيء (مُنع الحذف مثلاً) لا تبقى في المكدس
@@ -25792,6 +25868,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         self.lbl_dash_loss.configure(text=f"إجمالي فواقد الورشة: {total_losses:.2f} جم")
 
     def recalculate_all(self):
+        if self.__dict__.get("_guard_on"):
+            self._finish_guard()                              # (2.17.6) حُفظت حركات العملية كلها
         if hasattr(self, 'treasury_tree') and self.treasury_tree:
             for item in self.treasury_tree.get_children():
                 self.treasury_tree.delete(item)

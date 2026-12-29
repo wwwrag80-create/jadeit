@@ -63,5 +63,24 @@ print("✔ سجل الأخطاء لا يكبر بلا حد (2 ميجا ثم يب
 req = io.open(os.path.join(HERE, "requirements-desktop.txt"), encoding="utf-8").read()
 assert "Pillow>=13.0,<14" in req
 print("✔ مكتبة الصور بالإصدار الذي أُغلقت فيه ثغراتها (Pillow 13)")
+# (2.17.6) العملية كلها أو لا شيء: الصورة تُكتب مع الحركة نفسها، وتُمسح قبل أي رسالة، وتُستعاد عند الفتح قبل القراءة والنسخ
+import json, sqlite3, types
+db = os.path.join(home, "guard.db"); G = mod.GoldSystemApp; cols = G.INVOICE_COLUMNS
+con = sqlite3.connect(db); con.execute("CREATE TABLE invoices (%s)" % cols.replace("invoice_id", "invoice_id INTEGER PRIMARY KEY")); con.commit()
+said = []
+w = types.SimpleNamespace(db_path=db, INVOICE_COLUMNS=cols, OPEN_STEP_SQL=G.OPEN_STEP_SQL, _undo_open={"rows": {}}, _bin_reason=lambda *_a: None, after=lambda _ms, fn: fn())
+mod.messagebox = types.SimpleNamespace(showwarning=lambda t, m: said.append(m)); mod.IS_ADMIN_BUILD = False
+n = len(cols.split(",")); old = tuple([1, "2026-12-01 10:00:00", "أحمد", "صرف ذهب", 5.0] + [""] * (n - 5)); put = f"INSERT OR REPLACE INTO invoices VALUES ({','.join('?' * n)})"
+con.execute(put, old); con.commit(); cur = con.cursor()
+G._guard_row(w, cur, 1, old); cur.execute(put, (1, old[1], "أحمد", "صرف ذهب", 9.0) + old[5:]); G._guard_row(w, cur, 2, None); cur.execute(put, (2,) + old[1:]); con.commit()
+assert w._guard_on and G.recover_unfinished_step(w) == ["أحمد — صرف ذهب 9.00", "أحمد — صرف ذهب 5.00"] and "أُلغيت" in said[0]
+assert con.execute("SELECT * FROM invoices").fetchall() == [old] and con.execute("SELECT COUNT(*) FROM open_step").fetchone()[0] == 0
+G._guard_row(w, cur, 1, old); cur.execute(put, (1, old[1], "أحمد", "صرف ذهب", 9.0) + old[5:]); con.commit(); G._finish_guard(w)
+assert not w._guard_on and G.recover_unfinished_step(w) == [] and con.execute("SELECT weight FROM invoices").fetchone()[0] == 9.0, "عمليةٌ اكتملت لا تُلغى أبداً"
+w._live_txn_active = True; w._guard_on = False; G._guard_row(w, cur, 1, old); assert not w._guard_on, "عملية الرابط ذرّيةٌ أصلاً"
+rec = member("recalculate_all"); assert rec.index("_finish_guard()") < rec.index("treasury_ledger(")
+i = src.index("        self.recover_unfinished_step()\n"); assert src.rindex("self.init_database()", 0, i) > i - 60 and i < src.index("self.perform_backup()       # أخذ نسخة") < src.index("        self.load_data_from_db()\n        self.sync_working_period()")
+assert all('"open_step"' in l for l in src.splitlines() if l.startswith(("DIGEST_SKIP_TABLES =", "BACKUP_SKIP_TABLES =")))
+print("✔ العملية كلها أو لا شيء: انقطاعٌ في وسطها يعيد ما قبلها ويُقال لصاحبها، والمكتملة لا تُلغى")
 print("\n✅ إصلاحات الفحص الشامل سليمة")
 os._exit(0)
