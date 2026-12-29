@@ -3,7 +3,7 @@ const pw = require('playwright'), engine = pw[process.env.BROWSER || 'chromium']
 const soft = (p, ms = 4000) => Promise.race([p.catch(e => 'ERR ' + String(e).slice(0, 150)), new Promise(z => setTimeout(z, ms, 'لا جواب'))]);
 (async () => {
   const b0 = await engine.launch(), c0 = await b0.newContext({ ...devices['iPhone 13'], locale: 'ar' }), p0 = await c0.newPage(); await p0.goto(BASE); await p0.waitForSelector('.home a', { timeout: 15000 });
-  const html = await p0.evaluate(async () => (await fetch(location.pathname)).text()); await b0.close(); console.log('  ⇒ الصفحة', html.length);
+  const html = '<!doctype html>' + await p0.evaluate(() => document.documentElement.outerHTML); await b0.close(); console.log('  ⇒ الصفحة', html.length);
   const cut = (h, re) => h.replace(re, ''), js = /<script>[\s\S]*?<\/script>/g, css = /<style>[\s\S]*?<\/style>/g; const J = html.match(js).slice(-1)[0], part = (a, b) => { const i = J.indexOf(a), k = J.indexOf(b, i); if (i < 0 || k < 0) throw a; return html.replace(J, () => J.slice(0, i) + J.slice(k)) };
   const V = { 'كاملة': html, 'بلا سكربت': cut(html, js), 'بلا أنماط': cut(html, css), 'بلا خطوط': html.replace(/@font-face\{[^}]*\}/g, ''), 'بلا رموز': html.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]\uFE0F?/gu, 'x'),
     'بلا حفظ دائم': html.replace('if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()', ''), 'بلا شريط التنقل': part('var nv=document', '})();</script>'), 'بلا عامل': html.replace("SW='serviceWorker' in navigator", 'SW=false'), 'بلا سؤال': html.replace(/setTimeout\(poll,[^)]*\);/, ''), 'بلا زوم مقياس': html.replace(/<meta name="(viewport|theme-color|mobile-web-app-capable|apple-mobile[^"]*)"[^>]*>/g, '') };
