@@ -30,7 +30,7 @@ if MODE in ("cut", "fill"):                                             # عمل
         "إقفال خياس": lambda: app.close_khayas_box("الكاستنج"),
     }
     name, n = sys.argv[5], int(sys.argv[6]); do = OPS[name]; seen_n = [0]; before = ROWS()
-    json.dump({"rows": before, "db": app.db_path}, open(out, "w"), ensure_ascii=False)
+    with open(out, "w", encoding="utf-8") as f: json.dump({"rows": before, "db": app.db_path}, f, ensure_ascii=False)
 
     def counted(real):
         def run(self, *a, **k):
@@ -42,7 +42,8 @@ if MODE in ("cut", "fill"):                                             # عمل
     do(); pump(0.2); print("DONE", seen_n[0], flush=True); os._exit(0)
 if MODE == "open":                                                     # البرنامج يُفتح بعد الانقطاع
     pump(3.0); print("SAID", json.dumps([m for m in shown if m[1] == "عملية لم تكتمل"], ensure_ascii=False)); print("LEFT", db("SELECT COUNT(*) FROM open_step")[0][0], integrity()[:2])
-    json.dump(ROWS(), open(out, "w"), ensure_ascii=False); os._exit(0)
+    with open(out, "w", encoding="utf-8") as f: json.dump(ROWS(), f, ensure_ascii=False)
+    sys.stdout.flush(); os._exit(0)                                     # os._exit لا يُفرغ ما طُبع
 
 HOME = os.environ["HOME"]; log = os.path.join(HOME, "done.txt"); open(log, "w").close(); bad, total, R = [], 0, random.Random(4); fails = 0
 
