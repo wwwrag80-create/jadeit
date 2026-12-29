@@ -31,6 +31,7 @@ print("✔ تاريخ الجهاز: رجوعه للخلف أو قفزه بعيد
 
 add = member("add_new_name_dialog")
 assert add.index("not in self.categories") < add.index("CTkToplevel(self)")
+assert "self.op_ledger_tree = self.op_ledger_name_tree = None" in src, "«👁️ عرض» قبل اختيار عامل"
 print("✔ «إضافة اسم» في بوليش 2 والأقسام المضافة: رسالةٌ واضحة لا زرٌّ يفشل بصمت")
 
 ic = member("run_integrity_checks")

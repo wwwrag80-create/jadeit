@@ -21046,7 +21046,7 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
 
         self.op_ledger_table_frame = ttk.Frame(self.mfg_inst_container)
         self.op_ledger_table_frame.pack(fill="both", expand=True, padx=18, pady=(0, 2))
-        self.op_ledger_tree = None
+        self.op_ledger_tree = self.op_ledger_name_tree = None     # (2.17.5) «👁️ عرض» قبل اختيار أي عامل كان يفشل بصمت
         self.op_ledger_group_map = {}
 
     # ═══ لوحة «تتبع رقم التشغيل» في مراحل التصنيع (للعرض والربط فقط) ═══

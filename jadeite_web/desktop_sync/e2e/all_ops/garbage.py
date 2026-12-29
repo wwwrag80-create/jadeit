@@ -1,15 +1,42 @@
 # كل خانةٍ في كل شاشة بما لا يُتوقَّع (نص، سالب، ضخم، أرقام هندية، رموز، تاريخ مستحيل…) ثم كل أزرارها: لا عطل، ولا رقمٌ تالف في القاعدة، والحسابات سليمة
 import random
 R = random.Random(int(os.environ.get("SEED", "3")))
+import traceback
+seen_err, SAFE = {}, ("تصفير", "خروج", "إغلاق", "استعادة", "النسخ", "نسخ", "تحديث", "مباشر", "تصدير", "مجلد", "القائمة الرئيسية", "ترتيب", "فاتح", "داكن")
+mb.askokcancel = mb.askretrycancel = mb.askyesnocancel = lambda *a, **k: True
+
+
+def press_all(why):
+    """كل زرٍّ ظاهر في كل شاشةٍ وقسم، بلا اختيار شيء ولا كتابة شيء"""
+    count = 0
+    for name, stage in [(n, None) for n in SCREENS] + [("مراحل التصنيع", s) for s in ["المصنعين", "المركبين"] + list(app.get_all_stage_categories())]:
+        goto(name, stage); root = app.tabview._wrappers[name]
+        for i, b in enumerate([b for b in walk(root) if isinstance(b, ctk.CTkButton) and b.winfo_ismapped()]):
+            try: txt = str(b.cget("text"))
+            except tk.TclError: continue
+            if any(x in txt for x in SAFE) or str(b.cget("state")) == "disabled": continue
+            try: b.invoke(); app.update(); count += 1
+            except tk.TclError: pass
+            except Exception as e: seen_err.setdefault(f"{type(e).__name__}: {e}"[:160], f"{why}: {name}/{stage} «{txt}»: {traceback.format_exc()[-600:]}")
+            for w in list(app.winfo_children()):
+                if isinstance(w, (tk.Toplevel, ctk.CTkToplevel)):
+                    try: w.destroy()
+                    except tk.TclError: pass
+            for e in errors: seen_err.setdefault(e.strip().splitlines()[-1][:160], f"{why}: {name}/{stage} «{txt}»: {e[-600:]}")
+            errors.clear()
+        if app.current_display_month != CUR: app.current_display_month = CUR; app.update_period_selector(); app.on_period_changed(CUR)
+    return count
+
+
+mod.ctk.CTkInputDialog.get_input = lambda self: (self.destroy(), None)[1]
+n0 = press_all("برنامجٌ جديد بلا أسماء")
 for c, ns in (("المصنعين", ["أحمد", "خالد"]), ("المركبين", ["سالم"]), ("الموردين", ["مورد أ"]), ("العملاء", ["زبون أ"])):
     for nm in ns: app.categories.setdefault(c, []).append(nm); app.save_name_to_db(nm, c)
 BAD = ["abc", "-5", "nan", "inf", "1e400", "1e9", "١٢٫٥", "١٢", "12,5", "1,000", "5.", ".5", "0", "0.001", "", " ", "'; DROP TABLE invoices;--", "%s%n", "{x}", "<b>1</b>", "أ" * 400, "9" * 60, "2026-13-45", "2026-02-30", "31/12/2026",
        "\u200f7", "7\n8", "\\", "NULL", "😀", "0x10", "1_000", "+3", "3 جم"]
 SKIP = ("حذف", "تصفير", "خروج", "إغلاق", "طباعة", "معاينة", "PDF", "Excel", "تصدير", "استعادة", "النسخ", "نسخ", "تحديث", "مباشر", "فاتح", "داكن", "ترتيب", "هوية", "القائمة الرئيسية", "تسجيل", "بحث", "دليل", "مجلد")
-mb.askokcancel = mb.askretrycancel = lambda *a, **k: True
-mb.askyesnocancel = lambda *a, **k: True
-mod.ctk.CTkInputDialog.get_input = lambda self: (self.destroy(), None)[1]
-clicks, seen_err, bad_rows = 0, {}, []
+clicks, bad_rows = 0, []
+n1 = press_all("أسماءٌ بلا حركات"); print(f"   {n0} + {n1} زرّاً ضُغط بلا اختيار شيء", flush=True)
 
 
 def good_db():
