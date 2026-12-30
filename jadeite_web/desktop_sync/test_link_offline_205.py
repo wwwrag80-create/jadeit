@@ -112,6 +112,10 @@ exec("class App:\n" + "\n".join(textwrap.indent(member(m), "    ") for m in MEMB
     SALE_KINDS = ("ذهب", "الماس")
     CAST_OPERATIONS = ("صب", "تحليل")
     TREASURY_KINDS = (("سدايا", ""), ("سلاسل", ""))
+
+    def live_track_fp(self, period):            # (2.18.1) بصمة «تتبع رقم التشغيل» بكل فتراته: إثباتها في e2e/all_ops/linkfresh
+        return "t"
+
     SET_TRACK_KEY = "تتبع"
     LIVE_KEEP_MSGS = 40
     SALE_TYPES = ("مبيعات ذهب",)
