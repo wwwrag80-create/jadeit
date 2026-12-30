@@ -3,7 +3,7 @@ const { [process.env.BROWSER || 'chromium']: engine, devices } = require('playwr
 const [,, BASE, CUR, PREV] = process.argv, waitl = []; rl.on('line', l => { const w = waitl.shift(); if (w) w(l) });
 const py = c => new Promise(r => { waitl.push(r); console.log('@@' + c) }), wait = ms => new Promise(r => setTimeout(r, ms)), ok = (c, m) => console.log((c ? '✔ ' : '✘ ') + m);
 (async () => {
-  const b = await engine.launch(), ctx = await b.newContext({ ...devices['iPhone 13'], locale: 'ar' }), page = await ctx.newPage(); let navs = 0; page.on('framenavigated', f => { if (f === page.mainFrame()) navs++ });
+  const b = await engine.launch(), ctx = await b.newContext({ ...devices['iPhone 13'], locale: 'ar' }), page = await ctx.newPage(); const g0 = page.goto.bind(page); page.goto = async (u, o) => { for (let k = 0; ; k++) try { return await g0(u, o) } catch (e) { if (k > 3 || !/interrupted by another navigation/.test(e.message)) throw e; await new Promise(z => setTimeout(z, 300)) } }; let navs = 0; page.on('framenavigated', f => { if (f === page.mainFrame()) navs++ });
   const see = () => page.evaluate(() => ({ h: (document.querySelector('header .live') || {}).innerText || '', b: [...document.querySelectorAll('.bal[data-m] b')].map(x => x.textContent).join('|'), m: (document.querySelector('.bal') || { dataset: {} }).dataset.m })).catch(() => ({ h: '?', b: '', m: '' }));
   const until = async (f, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return Date.now() - t; await wait(60) } return -1 };
   const name = u => decodeURIComponent(u.replace(/^\?/, '').replace(/(^|&)(v|p|c|w|kind|q|d|id)=/g, ' ').replace(/\+/g, ' ')).trim() || 'الرئيسية';
