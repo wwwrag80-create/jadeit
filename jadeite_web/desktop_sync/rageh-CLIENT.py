@@ -8535,7 +8535,7 @@ async function fromCache(hit,t,key,ok){var h=new Headers(hit.headers),b=hit.body
 if(isPage(hit)){b=await hit.text();var st=cur[t]||{},m=((await mapOf(t).catch(function(){return {}}))||{})[key]||{},g=(b.match(/data-gen="([^"]*)"/)||[])[1]||'',same=m.f&&m.f===hit.headers.get('X-MW-F');
 if(ok&&st.at)g=st.at;else if(same&&m.k>g)g=m.k;
 b=b.replace(/data-gen="[^"]*"/,'data-gen="'+g+'"').replace(/<b>●<\/b> مباشر · [\d: -]*/,ok?'<b>●</b> مباشر · '+g:'● '+g);
-if(ok&&st.v)b=b.replace(/data-sig="[^"]*"/,'data-sig="'+st.v+'"');else b=b.replace('<html ','<html data-cached="1"'+(same&&m.c?' data-c="1"':'')+' ')}
+if(ok&&st.v||same&&m.v)b=b.replace(/data-sig="[^"]*"/,'data-sig="'+(ok&&st.v||m.v)+'"');if(!(ok&&st.v))b=b.replace('<html ','<html data-cached="1"'+(same&&m.c?' data-c="1"':'')+' ')}
 return new Response(b,{status:200,headers:h})}
 // آخر رصيدٍ وصل (من الجهاز أو السحابة): شريط الأرصدة في كل اللوحات برقمٍ واحد
 async function balSave(t,b,at){if(!b)return;var o=await kvGet('bal:'+t);if(!o||at>=o.at)await kvSet('bal:'+t,Object.assign({},b,{at:at}))}
@@ -8712,7 +8712,7 @@ if(L.cs)await kvSet('cs:'+t,L.cs);if(L.cur)await kvSet('cur:'+t,L.cur);
 cur[t]={v:L.v,f:{},p:L.cur||'',at:L.t||(cur[t]||{}).at||''};
 (async function(){for(var q=0;q<(L.st||[]).length;q++)try{await staticFetch(new Request(b+L.st[q],{credentials:'same-origin'}))}catch(e){}})();var todo=[],due=0,n1=0,d1=0;
 L.pages.forEach(function(p){var key=norm(p.u),m=map[key],t1=(p.t||1)===1;cur[t].f[key]=p.f;if(t1)n1++;
-if(m&&m.f===p.f)m.k=L.t;
+if(m&&m.f===p.f){m.k=L.t;m.v=L.v}
 if(m&&(m.f===p.f||(!force&&now-m.t<p.r*1000))){if(t1)d1++;if(m.f!==p.f)due=due?Math.min(due,m.t+p.r*1000):m.t+p.r*1000;return}
 todo.push(p)});
 function prog(end){tell({t:'prog',n:d1,of:n1||1,end:end?1:0})}
@@ -8727,7 +8727,7 @@ for(var k=0;k<pk.pages.length;k++){var g=pk.pages[k],key=norm(g.u),f=cur[t].f[ke
 if(g.s===200&&(g.h['X-MW-Offline']||'')!=='no'){var h=Object.assign({},g.h,{'X-MW-F':f,'X-MW-Saved':String(Date.now())});
 try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(e){var ks=await c.keys();
 for(var z=0;z<ks.length;z++)if(/[?&](id|d|q)=/.test(ks[z].url))await c.delete(ks[z]);try{await c.put(key,new Response(g.b,{status:200,headers:h}))}catch(_){}}}
-map[key]={f:f,t:Date.now(),k:L.t}}
+map[key]={f:f,t:Date.now(),k:L.t,v:L.v}}
 ps.forEach(function(p){if(got[p.u]&&(p.t||1)===1)d1++});
 todo=ps.filter(function(p){return !got[p.u]}).concat(todo.slice(ps.length));
 await mapSave(t,map);prog(d1>=n1);await new Promise(function(z){setTimeout(z,250)})}
