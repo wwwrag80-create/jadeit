@@ -2,14 +2,14 @@
 # تُثبَّت تلقائياً بواسطة build_client.bat / build_admin.bat داخل بيئة بناء مستقلة،
 # وتُحدَّث في كل بناء لأحدث إصدار متوافق (pip install --upgrade). الحدود العليا
 # تمنع إصداراً رئيسياً جديداً لم يُختبر مع البرنامج بعد.
-# مجرَّبة مع البرنامج: customtkinter 6.0.0 · Pillow 13.0 · reportlab 5.0.1 ·
-# supabase 2.31 · pyinstaller 6.22 · python-bidi 0.6.11 · arabic-reshaper 3.0.1
+# مجرَّبة مع البرنامج (2026-12-30، وكلها آخر إصدارٍ منشور): customtkinter 6.0.0 · Pillow 13.0.0 · reportlab 5.2.0 ·
+# supabase 2.34.3 · pyinstaller 6.22.3 · python-bidi 0.7.0 · arabic-reshaper 3.1.0 · pyserial 3.5
 customtkinter>=6.0,<7
 Pillow>=13.0,<14
-reportlab>=5.0,<6
-arabic-reshaper>=3.0.1,<4
-python-bidi>=0.6,<1
-supabase>=2.30,<3
-pyinstaller>=6.20,<7
+reportlab>=5.2,<6
+arabic-reshaper>=3.1,<4
+python-bidi>=0.7,<1
+supabase>=2.34.3,<3
+pyinstaller>=6.22.3,<7
 # قراءة الميزان الإلكتروني من المنفذ التسلسلي (RS-232/USB)
 pyserial>=3.5,<4
