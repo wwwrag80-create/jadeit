@@ -8525,18 +8525,24 @@ async function wipe(){mm={};var ks=await caches.keys();await Promise.all(ks.filt
 try{await tx(ST,'readwrite',function(s){return s.clear()});await tx(KV,'readwrite',function(s){return s.clear()})}catch(e){}
 tell({t:'wiped'})}
 function locked(hit){var u=+(hit.headers.get('X-MW-Until')||0);return hit.headers.get('X-MW-Lock')&&u&&u*1000<Date.now()}
-// (2.18) الصفحة المحفوظة لا تقول «مباشر» حتى يردّ جهاز المصنع (data-cached) — كانت تقولها لحظةً والجهاز مطفأ
-// (2.18.1) ووقتها وقتُ آخر مرةٍ طابقت فيها الجهاز لا وقت رسمها: ما لم تتغيّر بصمتها فهي الحالية. ok: مطابقةٌ للجهاز الآن ← «مباشر» بوقته
-// وبصمته (كانت تبقى ببصمتها القديمة فتعيد التحميل كل ٤ ثوانٍ وتعرض وقتاً قديماً)
+// (2.18.1) وقت الصفحة المحفوظة وقتُ آخر مرةٍ طابقت فيها الجهاز لا وقت رسمها، وبصمتها بصمتها حينها (كانت تبقى على القديم فتعيد التحميل كل
+// ٤ ثوانٍ وتعرض وقتاً قديماً). وكل الصفحات التي طابقت آخر بصمةٍ للجهاز وقتها واحد: وقت آخر جوابٍ منه (lv). ولا تقول «مباشر» حتى يردّ الجهاز
 var mm={};
 async function mapOf(t){return mm[t]||(mm[t]=(await kvGet('map:'+t))||{})}
 function mapSave(t,m){mm[t]=m;return kvSet('map:'+t,m)}
 async function fromCache(hit,t,key,ok){var h=new Headers(hit.headers),b=hit.body;h.set('X-MW-From','cache');
-if(isPage(hit)){b=await hit.text();var st=cur[t]||{},m=((await mapOf(t).catch(function(){return {}}))||{})[key]||{},g=(b.match(/data-gen="([^"]*)"/)||[])[1]||'',same=m.f&&m.f===hit.headers.get('X-MW-F');
-if(ok&&st.at)g=st.at;else if(same&&m.k>g)g=m.k;
-b=b.replace(/data-gen="[^"]*"/,'data-gen="'+g+'"').replace(/<b>●<\/b> مباشر · [\d: -]*/,ok?'<b>●</b> مباشر · '+g:'● '+g);
-if(ok&&st.v||same&&m.v)b=b.replace(/data-sig="[^"]*"/,'data-sig="'+(ok&&st.v||m.v)+'"');if(!(ok&&st.v))b=b.replace('<html ','<html data-cached="1"'+(same&&m.c?' data-c="1"':'')+' ')}
+if(isPage(hit)){b=await hit.text();var st=cur[t]||{},m=((await mapOf(t).catch(function(){return {}}))||{})[key]||{},lv=(await kvGet('lv:'+t).catch(function(){return null}))||{},
+g=(b.match(/data-gen="([^"]*)"/)||[])[1]||'',v='';
+if(ok&&st.v){v=st.v;if(st.at>g)g=st.at}
+else if(m.f&&m.f===hit.headers.get('X-MW-F')){v=m.v||'';if(m.k>g)g=m.k;if(v&&v===lv.v&&lv.at>g)g=lv.at}
+b=b.replace(/data-gen="[^"]*"/,'data-gen="'+g+'"').replace(/<b>●<\/b> مباشر · [\d: -]*/,'● '+g).replace('<html ','<html data-cached="1" ');
+if(v)b=b.replace(/data-sig="[^"]*"/,'data-sig="'+v+'"')}
 return new Response(b,{status:200,headers:h})}
+// صفحةٌ بلا فترةٍ في عنوانها (الرئيسية…) = صفحة فترة العمل نفسها: هي التي تُحدَّث في الخلفية، لا نسختها من آخر زيارة
+async function listed(t,u,key){var m=await mapOf(t).catch(function(){return {}}),x=new URL(key),q=x.searchParams;if(m[key]||q.get('p')||q.get('id')||q.get('d')||q.get('q'))return key;
+var p=(cur[t]&&cur[t].p)||(await kvGet('cur:'+t).catch(function(){return ''}));if(!p)return key;q.set('p',p);q.sort();return m[x.toString()]?x.toString():key}
+// هل الصفحة المعروضة في النسخة السحابية كما هي؟ (فوقتها وقت النسخة)
+async function inCloud(t,u){if(!u)return false;var k=await listed(t,u,norm(u)),m=(await mapOf(t))[k],h=await (await caches.open(PC)).match(k);return !!(m&&m.c&&h&&h.headers.get('X-MW-F')===m.f)}
 // آخر رصيدٍ وصل (من الجهاز أو السحابة): شريط الأرصدة في كل اللوحات برقمٍ واحد
 async function balSave(t,b,at){if(!b)return;var o=await kvGet('bal:'+t);if(!o||at>=o.at)await kvSet('bal:'+t,Object.assign({},b,{at:at}))}
 // (2.18) الأقرب المحفوظ لصفحةٍ لم تُحفظ بعينها: قسمٌ أو بحثٌ في «العمليات» ← صفحة عمليات فترتها تُرشَّح على الجوال (data-sub)،
@@ -8551,13 +8557,13 @@ return c.match(norm(y.toString()))}
 return null}
 async function saved(c,u,key,nav,v){var h=await c.match(key);if(h&&nav&&!isPage(h)){await c.delete(key);h=null}
 return h||(nav?await find(c,u,false):null)}
-async function pageFetch(req,ev){var u=req.url,key=norm(u),c=await caches.open(PC),nav=req.mode==='navigate',
-v=new URL(u).searchParams.get('v')||'',direct=new URL(u).searchParams.get('_direct');
+async function pageFetch(req,ev){var u=req.url,own=norm(u),key=own,c=await caches.open(PC),nav=req.mode==='navigate',t=tokOf(u),
+v=new URL(u).searchParams.get('v')||'',direct=new URL(u).searchParams.get('_direct');if(nav&&!direct)key=await listed(t,u,own);
 var hit=direct?null:await saved(c,u,key,nav,v),alt=hit||direct||!nav?null:await find(c,u,true);
-var t=tokOf(u),st=cur[t]||{};
+var st=cur[t]||{};
 if(MIR){if(hit||alt){ev.waitUntil(cloudSync(t));return fromCache(hit||alt,t,key)}
 try{await late(cloudSync(t),25000)}catch(e){}
-hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
+if(nav)key=await listed(t,u,own);hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
 return hit?fromCache(hit,t,key):nav?waitPage(u,cInfo[t]===null&&self.navigator.onLine!==false?'none':'net',0,await others(c,u)):new Response('',{status:504,headers:{'X-MW-From':'sw'}})}
 if(hit&&!locked(hit)&&!direct&&!/[?&](m|qd)=/.test(u)&&((st.v&&hit.headers.get('X-MW-V')===st.v)||(st.f&&st.f[key]&&hit.headers.get('X-MW-F')===st.f[key])))
 return fromCache(hit,t,key,!downAt);
@@ -8566,7 +8572,7 @@ var p=fetch(req).then(function(r){if(!mw(r)){downAt=Date.now();why='proxy';code=
 if(r.headers.get('X-MW-Gone')){why='gone';ev.waitUntil(wipe());return r}
 if(r.headers.get('X-MW-Wait')){why='wait';throw 'wait'}
 downAt=r.status>=500?Date.now():0;if(r.status>=500){why='wait';throw 'busy'}
-if(r.status===200&&r.type==='basic'&&r.headers.get('X-MW-Offline')!=='no'&&!direct)ev.waitUntil(save(key,r,{'X-MW-F':(st.f&&st.f[key])||''}));
+if(r.status===200&&r.type==='basic'&&r.headers.get('X-MW-Offline')!=='no'&&!direct)ev.waitUntil(save(own,r,{'X-MW-F':(st.f&&st.f[own])||''}));
 return r},function(e){if(why==='net')downAt=Date.now();throw e});
 p.catch(function(){});
 // (2.18) عُرف قبل لحظات أن الجهاز لا يردّ: المحفوظ يُفتح فوراً بلا انتظار، والجهاز يُسأل في الخلفية
@@ -8580,7 +8586,7 @@ if(e==='timeout'&&!isDown()){try{return await late(p,25000)}catch(_){}}
 if(why==='gone')return waitPage(u,'gone');
 if(nav&&v&&NAMES[v]===undefined){var z=new URL(u);z.searchParams.delete('v');hit=await find(c,z.toString(),false);if(hit)return fromCache(hit,t,key)}
 try{await late(cloudSync(t),20000)}catch(_){}
-hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
+if(nav)key=await listed(t,u,own);hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
 if(hit)return locked(hit)?lockedPage(u):fromCache(hit,t,key);
 if(!nav)return new Response('',{status:504,headers:{'X-MW-From':'sw'}});
 if(v==='recent'&&/[?&]id=/.test(u)||v==='sedit')return page('تعديل','<h2>✎ تعديل هذا المستند يحتاج جهاز المصنع</h2>'
@@ -8707,7 +8713,7 @@ var PACK=8;
 async function syncOnce(t,force){var b=base(t),r;
 if(MIR)return cloudSync(t);
 try{r=await late(fetch(b+'offline/list',{cache:'no-store',credentials:'same-origin'}),90000)}catch(e){return cloudSync(t)}
-if(!mw(r))return cloudSync(t);if(!r.ok)return;var L=await r.json(),map=await mapOf(t),now=Date.now(),c=await caches.open(PC);await balSave(t,L.b,now);
+if(!mw(r))return cloudSync(t);if(!r.ok)return;var L=await r.json(),map=await mapOf(t),now=Date.now(),c=await caches.open(PC);await balSave(t,L.b,now);if(L.t)await kvSet('lv:'+t,{v:L.v,at:L.t});
 if(L.cs)await kvSet('cs:'+t,L.cs);if(L.cur)await kvSet('cur:'+t,L.cur);
 cur[t]={v:L.v,f:{},p:L.cur||'',at:L.t||(cur[t]||{}).at||''};
 (async function(){for(var q=0;q<(L.st||[]).length;q++)try{await staticFetch(new Request(b+L.st[q],{credentials:'same-origin'}))}catch(e){}})();var todo=[],due=0,n1=0,d1=0;
@@ -8744,8 +8750,8 @@ else if(d.t==='list')job=qAll().then(function(a){return {items:a.map(function(x)
 sets:x.rej?[]:(x.sets||[])}})}});
 else if(d.t==='drop')job=qDel(d.seq).then(function(){return {ok:1}});
 else if(d.t==='sync')job=(d.v?needSync(d.k,d.v):Promise.resolve(true)).then(function(go){return go?bgSync(d.k):null}).then(function(){return {ok:1}});
-else if(d.t==='ver'){cur[d.k]=cur[d.k]||{};if(cur[d.k].v!==d.v)cur[d.k].f=null;cur[d.k].v=d.v;cur[d.k].at=d.at||'';job=balSave(d.k,d.b,Date.now()).then(function(){return {ok:1}})}
-else if(d.t==='cloud')job=(d.now?kvGet('ci:'+d.k):cloudSync(d.k)).then(async function(i){return {i:i||null,b:(await kvGet('bal:'+d.k))||null}});
+else if(d.t==='ver'){cur[d.k]=cur[d.k]||{};if(cur[d.k].v!==d.v)cur[d.k].f=null;cur[d.k].v=d.v;cur[d.k].at=d.at||'';job=Promise.all([balSave(d.k,d.b,Date.now()),d.at?kvSet('lv:'+d.k,{v:d.v,at:d.at}):null]).then(function(){return {ok:1}})}
+else if(d.t==='cloud')job=(d.now?kvGet('ci:'+d.k):cloudSync(d.k)).then(async function(i){return {i:i||null,b:(await kvGet('bal:'+d.k))||null,c:await inCloud(d.k,d.u).catch(function(){return false})}});
 else if(d.t==='mk')job=crypto.subtle.digest('SHA-256',new TextEncoder().encode(d.h+'/'+d.key)).then(function(x){var t=hex(x).slice(0,12);
 return kvSet('mk:'+t,{h:d.h,k:d.key}).then(function(){return {tag:t}})});
 else if(d.t==='wipe')job=wipe().then(function(){return {ok:1}});
@@ -8771,7 +8777,7 @@ LIVE_CLIENT_JS = r"""(function(){'use strict';
 var q=new URLSearchParams(location.search),M=location.pathname.match(/^(.*?)\/m\/([^\/]+)\//),K=M?decodeURIComponent(M[2]):q.get('k');
 if(!K)return;var PRE=M?M[1]:'',B=PRE+'/m/'+encodeURIComponent(K)+'/',H=document.documentElement,SIG=H.getAttribute('data-sig')||'',
 APP=H.getAttribute('data-app')||'',GEN=H.getAttribute('data-gen')||'',SW='serviceWorker' in navigator,
-LV=document.querySelector('header .live'),MIR=H.getAttribute('data-mir'),SUB=H.getAttribute('data-sub'),CACHED=H.getAttribute('data-cached'),online=!MIR&&!CACHED,cp=null,prog='',touch=CACHED?0:Date.now(),last=SIG,
+LV=document.querySelector('header .live'),MIR=H.getAttribute('data-mir'),SUB=H.getAttribute('data-sub'),CACHED=H.getAttribute('data-cached'),online=!MIR&&!CACHED,cp=null,inC=false,prog='',touch=CACHED?0:Date.now(),last=SIG,
 SKEY='jd_scroll:'+location.pathname+location.search;
 try{var PS=document.querySelector('select[name=p]'),PV=PS&&/^\d{4}-\d\d$/.test(PS.value)?PS.value:'',PM;
 if(PV)sessionStorage.setItem('jd_p',PV);PM=PV||sessionStorage.getItem('jd_p')||'';
@@ -8790,7 +8796,7 @@ if(d.t==='flushed'&&d.r&&d.r.some(function(x){return x.ok})&&idle())refresh();
 if(d.t==='prog'){var p=d.of?Math.floor(100*d.n/d.of):100;prog=d.end||p>=100?'':p+'%';prT=Date.now();if(d.end)tries=0;live()}
 if(d.t==='wiped')mine(localStorage);
 if(d.t==='gone'&&d.k===K)location.reload();
-if(d.t==='cloud'&&d.k===K){cp=d.i;live();if(d.n&&!online&&idle())refresh()}
+if(d.t==='cloud'&&d.k===K){cp=d.i;if(d.n&&!online&&idle()){refresh();return}sw({t:'cloud',k:K,now:1,u:location.href}).then(function(x){if(x){inC=x.c;if(!online)bal(x.b);if(online||miss)live()}})}
 if(d.t==='app'&&d.a&&d.a!==APP&&idle())refresh()})}
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
 try{var y=sessionStorage.getItem(SKEY);if(y!==null){sessionStorage.removeItem(SKEY);addEventListener('load',function(){scrollTo(0,+y)})}}catch(e){}
@@ -8840,7 +8846,7 @@ function bal(b){var s=document.querySelector('.bal[data-m]');if(!s||!b||s.getAtt
 // (2.18) «مباشر» بوقت آخر جوابٍ من الجهاز (يتقدّم والصفحة مفتوحة)، والجهاز مطفأ: وقت النسخة السحابية، وإلا وقت الصفحة المحفوظة
 // (2.18.1) الوقت المعروض وقتُ ما في الصفحة نفسها: وصل أحدث ولم تتجدّد بعد (تكتب أو تمرّر) ← وقتها هي لا وقت الجهاز
 function live(){if(LV){if(online)LV.innerHTML=last===SIG||!SIG?'<b>●</b> مباشر · '+(at||GEN)+(prog?' · '+prog:''):'<b>●</b> '+GEN;
-else LV.textContent=cp&&H.getAttribute('data-c')&&stamp(cp.at)>=GEN?'☁️ نسخة '+stamp(cp.at):'● آخر تحديث '+GEN}
+else LV.textContent=cp&&inC&&stamp(cp.at)>=GEN?'☁️ نسخة '+stamp(cp.at):'● آخر تحديث '+GEN}
 var el=document.getElementById('jd-cp');if(el&&cp&&cp.bytes){el.textContent='☁️ '+mb(cp.bytes)+' م.ب من 500 م.ب · '+stamp(cp.at);el.style.display='block'}}
 var prT=0,tries=0;
 setInterval(function(){if(prog&&online&&Date.now()-prT>20000){prT=Date.now();sw({t:'sync',k:K})}},5000);
@@ -8858,7 +8864,7 @@ var hold=asked&&online&&cut<2,t0=Date.now(),j=await ask(hold);
 if(!j&&hold){if(!kick)cut++;kick=false;j=await ask(false)}else if(hold)cut=0;
 kick=false;
 if(!j){miss++;if(!online||miss>1||navigator.onLine===false){online=false;live()}
-if(!online&&SW&&!document.hidden&&Date.now()-cAsk>12000){cAsk=Date.now();sw({t:'cloud',k:K}).then(function(x){if(x&&!online)bal(x.b);if(x&&x.i){cp=x.i;live()}})}
+if(!online&&SW&&!document.hidden&&Date.now()-cAsk>12000){cAsk=Date.now();sw({t:'cloud',k:K,u:location.href}).then(function(x){if(x&&!online)bal(x.b);if(x&&x.i){cp=x.i;inC=x.c;live()}})}
 await new Promise(function(z){nap=z;setTimeout(z,miss>1?wait:300)});nap=null;if(miss>1)wait=Math.min(5000,wait+1000);continue}
 if(j.go){location.replace(j.go+location.search);return}
 wait=1000;miss=0;asked=true;if(j.t)at=(j.d?j.d+' ':'')+j.t;if(j.c)cp=j.c;online=true;last=j.v;live();bal(j.b);sw({t:'ver',k:K,v:j.v,at:at,b:j.b});
@@ -8881,8 +8887,8 @@ addEventListener('online',now2);
 addEventListener('offline',function(){if(pc)try{pc.abort()}catch(e){}});
 document.addEventListener('visibilitychange',function(){if(!document.hidden){now2();bar()}});
 addEventListener('pageshow',function(){bar()});
-setTimeout(poll,MIR?0:300);bar();
-if(SW)sw({t:'cloud',k:K,now:1}).then(function(x){if(x&&CACHED&&!at)bal(x.b);if(x&&x.i&&!cp){cp=x.i;live()}});
+setTimeout(poll,MIR||CACHED?0:300);bar();
+if(SW)sw({t:'cloud',k:K,now:1,u:location.href}).then(function(x){if(x&&CACHED&&!at)bal(x.b);if(x&&x.i&&!cp){cp=x.i;inC=x.c;if(online||miss)live()}});
 if(MIR){live();try{var fr=localStorage.getItem('jd_link:'+K);if(fr&&!location.hash)history.replaceState(history.state,'',location.pathname+location.search+'#'+fr)}catch(e){}}
 // (2.18) النقر على صفٍّ يفتح ما فيه (الفاتورة، رقم التشغيل، العامل)، وعلى الصورة يكبّرها في مكان النقر ويصغّرها
 document.addEventListener('click',function(e){var t=e.target;if(!t.closest||t.closest('a,button,input,select,textarea,label,form,summary'))return;
@@ -35627,8 +35633,8 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         return out
 
     # (2.07) أقلّ مدة (ثوانٍ) بين تحديثين لكل صفحة على الجوال — والصفحة لا تُنزَّل إلا إن تغيّرت بصمتها
-    LIVE_OFFLINE_R = {"home": 10, "factory": 20, "data_meta": 30, "data": 60, "cur": 60, "old": 600, "detail": 120,
-                      "form": 600, "recent": 60, "book": 3600, "edit": 600}
+    LIVE_OFFLINE_R = {"home": 10, "factory": 20, "data_meta": 30, "data": 60, "cur": 60, "old": 120, "detail": 60,
+                      "form": 300, "recent": 60, "book": 60, "edit": 120}
     LIVE_EDIT_PAGES = 60
 
     def live_own_fps(self):
@@ -35721,16 +35727,24 @@ background:#C9A227;color:#13213F;cursor:pointer;margin:0 4px}.tools button.alt{b
         sig, cached = self.live_data_sig(), self.__dict__.get("_live_sets")
         if cached and cached[0] == sig:
             return cached[1]
-        rows, periods, news = {}, {}, {}
+        rows, periods, news, lines, inside = {}, {}, {}, {}, {}
         for inv in self.invoices.values():
+            p = self.inv_period(inv) or ""
+            line = (inv.get("الاسم"), str(inv.get("row_number") or ""), p)
+            if line[1]:                                    # مجاميع صف العامل في صفحة الرقم تشمل كل حركات الصف
+                lines.setdefault(line, hashlib.sha1()).update(repr(tuple(inv.get(k) for k in self.LIVE_ROW_FIELDS)).encode("utf-8"))
             if not inv.get("set_number") or inv.get("النوع") in self.JOURNAL_TYPES:
                 continue
             q = self.normalize_set_number(inv.get("set_number"))
             if q:
-                p = self.inv_period(inv) or ""
+                inside.setdefault(q, set()).add(line)
                 rows.setdefault(q, hashlib.sha1()).update(repr(tuple(inv.get(k) for k in self.LIVE_ROW_FIELDS)).encode("utf-8"))
                 periods.setdefault(p, set()).add(q)
                 news[q] = max(news.get(q, ("", 0)), (p, inv.get("رقم الفاتورة") or 0))
+        for q, mine in inside.items():
+            for line in sorted(mine, key=str):
+                if line in lines:
+                    rows[q].update(lines[line].digest())
         with sqlite3.connect(self.db_path) as conn:
             for prefix in (self.SB_PREFIX, self.POLISH_BEFORE_PREFIX):
                 for key, value in conn.execute("SELECT key, value FROM settings WHERE key LIKE ? ORDER BY key", (prefix + "%",)):

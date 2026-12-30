@@ -83,18 +83,24 @@ async function wipe(){mm={};var ks=await caches.keys();await Promise.all(ks.filt
 try{await tx(ST,'readwrite',function(s){return s.clear()});await tx(KV,'readwrite',function(s){return s.clear()})}catch(e){}
 tell({t:'wiped'})}
 function locked(hit){var u=+(hit.headers.get('X-MW-Until')||0);return hit.headers.get('X-MW-Lock')&&u&&u*1000<Date.now()}
-// (2.18) الصفحة المحفوظة لا تقول «مباشر» حتى يردّ جهاز المصنع (data-cached) — كانت تقولها لحظةً والجهاز مطفأ
-// (2.18.1) ووقتها وقتُ آخر مرةٍ طابقت فيها الجهاز لا وقت رسمها: ما لم تتغيّر بصمتها فهي الحالية. ok: مطابقةٌ للجهاز الآن ← «مباشر» بوقته
-// وبصمته (كانت تبقى ببصمتها القديمة فتعيد التحميل كل ٤ ثوانٍ وتعرض وقتاً قديماً)
+// (2.18.1) وقت الصفحة المحفوظة وقتُ آخر مرةٍ طابقت فيها الجهاز لا وقت رسمها، وبصمتها بصمتها حينها (كانت تبقى على القديم فتعيد التحميل كل
+// ٤ ثوانٍ وتعرض وقتاً قديماً). وكل الصفحات التي طابقت آخر بصمةٍ للجهاز وقتها واحد: وقت آخر جوابٍ منه (lv). ولا تقول «مباشر» حتى يردّ الجهاز
 var mm={};
 async function mapOf(t){return mm[t]||(mm[t]=(await kvGet('map:'+t))||{})}
 function mapSave(t,m){mm[t]=m;return kvSet('map:'+t,m)}
 async function fromCache(hit,t,key,ok){var h=new Headers(hit.headers),b=hit.body;h.set('X-MW-From','cache');
-if(isPage(hit)){b=await hit.text();var st=cur[t]||{},m=((await mapOf(t).catch(function(){return {}}))||{})[key]||{},g=(b.match(/data-gen="([^"]*)"/)||[])[1]||'',same=m.f&&m.f===hit.headers.get('X-MW-F');
-if(ok&&st.at)g=st.at;else if(same&&m.k>g)g=m.k;
-b=b.replace(/data-gen="[^"]*"/,'data-gen="'+g+'"').replace(/<b>●<\/b> مباشر · [\d: -]*/,ok?'<b>●</b> مباشر · '+g:'● '+g);
-if(ok&&st.v||same&&m.v)b=b.replace(/data-sig="[^"]*"/,'data-sig="'+(ok&&st.v||m.v)+'"');if(!(ok&&st.v))b=b.replace('<html ','<html data-cached="1"'+(same&&m.c?' data-c="1"':'')+' ')}
+if(isPage(hit)){b=await hit.text();var st=cur[t]||{},m=((await mapOf(t).catch(function(){return {}}))||{})[key]||{},lv=(await kvGet('lv:'+t).catch(function(){return null}))||{},
+g=(b.match(/data-gen="([^"]*)"/)||[])[1]||'',v='';
+if(ok&&st.v){v=st.v;if(st.at>g)g=st.at}
+else if(m.f&&m.f===hit.headers.get('X-MW-F')){v=m.v||'';if(m.k>g)g=m.k;if(v&&v===lv.v&&lv.at>g)g=lv.at}
+b=b.replace(/data-gen="[^"]*"/,'data-gen="'+g+'"').replace(/<b>●<\/b> مباشر · [\d: -]*/,'● '+g).replace('<html ','<html data-cached="1" ');
+if(v)b=b.replace(/data-sig="[^"]*"/,'data-sig="'+v+'"')}
 return new Response(b,{status:200,headers:h})}
+// صفحةٌ بلا فترةٍ في عنوانها (الرئيسية…) = صفحة فترة العمل نفسها: هي التي تُحدَّث في الخلفية، لا نسختها من آخر زيارة
+async function listed(t,u,key){var m=await mapOf(t).catch(function(){return {}}),x=new URL(key),q=x.searchParams;if(m[key]||q.get('p')||q.get('id')||q.get('d')||q.get('q'))return key;
+var p=(cur[t]&&cur[t].p)||(await kvGet('cur:'+t).catch(function(){return ''}));if(!p)return key;q.set('p',p);q.sort();return m[x.toString()]?x.toString():key}
+// هل الصفحة المعروضة في النسخة السحابية كما هي؟ (فوقتها وقت النسخة)
+async function inCloud(t,u){if(!u)return false;var k=await listed(t,u,norm(u)),m=(await mapOf(t))[k],h=await (await caches.open(PC)).match(k);return !!(m&&m.c&&h&&h.headers.get('X-MW-F')===m.f)}
 // آخر رصيدٍ وصل (من الجهاز أو السحابة): شريط الأرصدة في كل اللوحات برقمٍ واحد
 async function balSave(t,b,at){if(!b)return;var o=await kvGet('bal:'+t);if(!o||at>=o.at)await kvSet('bal:'+t,Object.assign({},b,{at:at}))}
 // (2.18) الأقرب المحفوظ لصفحةٍ لم تُحفظ بعينها: قسمٌ أو بحثٌ في «العمليات» ← صفحة عمليات فترتها تُرشَّح على الجوال (data-sub)،
@@ -109,13 +115,13 @@ return c.match(norm(y.toString()))}
 return null}
 async function saved(c,u,key,nav,v){var h=await c.match(key);if(h&&nav&&!isPage(h)){await c.delete(key);h=null}
 return h||(nav?await find(c,u,false):null)}
-async function pageFetch(req,ev){var u=req.url,key=norm(u),c=await caches.open(PC),nav=req.mode==='navigate',
-v=new URL(u).searchParams.get('v')||'',direct=new URL(u).searchParams.get('_direct');
+async function pageFetch(req,ev){var u=req.url,own=norm(u),key=own,c=await caches.open(PC),nav=req.mode==='navigate',t=tokOf(u),
+v=new URL(u).searchParams.get('v')||'',direct=new URL(u).searchParams.get('_direct');if(nav&&!direct)key=await listed(t,u,own);
 var hit=direct?null:await saved(c,u,key,nav,v),alt=hit||direct||!nav?null:await find(c,u,true);
-var t=tokOf(u),st=cur[t]||{};
+var st=cur[t]||{};
 if(MIR){if(hit||alt){ev.waitUntil(cloudSync(t));return fromCache(hit||alt,t,key)}
 try{await late(cloudSync(t),25000)}catch(e){}
-hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
+if(nav)key=await listed(t,u,own);hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
 return hit?fromCache(hit,t,key):nav?waitPage(u,cInfo[t]===null&&self.navigator.onLine!==false?'none':'net',0,await others(c,u)):new Response('',{status:504,headers:{'X-MW-From':'sw'}})}
 if(hit&&!locked(hit)&&!direct&&!/[?&](m|qd)=/.test(u)&&((st.v&&hit.headers.get('X-MW-V')===st.v)||(st.f&&st.f[key]&&hit.headers.get('X-MW-F')===st.f[key])))
 return fromCache(hit,t,key,!downAt);
@@ -124,7 +130,7 @@ var p=fetch(req).then(function(r){if(!mw(r)){downAt=Date.now();why='proxy';code=
 if(r.headers.get('X-MW-Gone')){why='gone';ev.waitUntil(wipe());return r}
 if(r.headers.get('X-MW-Wait')){why='wait';throw 'wait'}
 downAt=r.status>=500?Date.now():0;if(r.status>=500){why='wait';throw 'busy'}
-if(r.status===200&&r.type==='basic'&&r.headers.get('X-MW-Offline')!=='no'&&!direct)ev.waitUntil(save(key,r,{'X-MW-F':(st.f&&st.f[key])||''}));
+if(r.status===200&&r.type==='basic'&&r.headers.get('X-MW-Offline')!=='no'&&!direct)ev.waitUntil(save(own,r,{'X-MW-F':(st.f&&st.f[own])||''}));
 return r},function(e){if(why==='net')downAt=Date.now();throw e});
 p.catch(function(){});
 // (2.18) عُرف قبل لحظات أن الجهاز لا يردّ: المحفوظ يُفتح فوراً بلا انتظار، والجهاز يُسأل في الخلفية
@@ -138,7 +144,7 @@ if(e==='timeout'&&!isDown()){try{return await late(p,25000)}catch(_){}}
 if(why==='gone')return waitPage(u,'gone');
 if(nav&&v&&NAMES[v]===undefined){var z=new URL(u);z.searchParams.delete('v');hit=await find(c,z.toString(),false);if(hit)return fromCache(hit,t,key)}
 try{await late(cloudSync(t),20000)}catch(_){}
-hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
+if(nav)key=await listed(t,u,own);hit=await saved(c,u,key,nav,v)||(nav?await find(c,u,true)||await near(c,u,v):null);
 if(hit)return locked(hit)?lockedPage(u):fromCache(hit,t,key);
 if(!nav)return new Response('',{status:504,headers:{'X-MW-From':'sw'}});
 if(v==='recent'&&/[?&]id=/.test(u)||v==='sedit')return page('تعديل','<h2>✎ تعديل هذا المستند يحتاج جهاز المصنع</h2>'
@@ -265,7 +271,7 @@ var PACK=8;
 async function syncOnce(t,force){var b=base(t),r;
 if(MIR)return cloudSync(t);
 try{r=await late(fetch(b+'offline/list',{cache:'no-store',credentials:'same-origin'}),90000)}catch(e){return cloudSync(t)}
-if(!mw(r))return cloudSync(t);if(!r.ok)return;var L=await r.json(),map=await mapOf(t),now=Date.now(),c=await caches.open(PC);await balSave(t,L.b,now);
+if(!mw(r))return cloudSync(t);if(!r.ok)return;var L=await r.json(),map=await mapOf(t),now=Date.now(),c=await caches.open(PC);await balSave(t,L.b,now);if(L.t)await kvSet('lv:'+t,{v:L.v,at:L.t});
 if(L.cs)await kvSet('cs:'+t,L.cs);if(L.cur)await kvSet('cur:'+t,L.cur);
 cur[t]={v:L.v,f:{},p:L.cur||'',at:L.t||(cur[t]||{}).at||''};
 (async function(){for(var q=0;q<(L.st||[]).length;q++)try{await staticFetch(new Request(b+L.st[q],{credentials:'same-origin'}))}catch(e){}})();var todo=[],due=0,n1=0,d1=0;
@@ -302,8 +308,8 @@ else if(d.t==='list')job=qAll().then(function(a){return {items:a.map(function(x)
 sets:x.rej?[]:(x.sets||[])}})}});
 else if(d.t==='drop')job=qDel(d.seq).then(function(){return {ok:1}});
 else if(d.t==='sync')job=(d.v?needSync(d.k,d.v):Promise.resolve(true)).then(function(go){return go?bgSync(d.k):null}).then(function(){return {ok:1}});
-else if(d.t==='ver'){cur[d.k]=cur[d.k]||{};if(cur[d.k].v!==d.v)cur[d.k].f=null;cur[d.k].v=d.v;cur[d.k].at=d.at||'';job=balSave(d.k,d.b,Date.now()).then(function(){return {ok:1}})}
-else if(d.t==='cloud')job=(d.now?kvGet('ci:'+d.k):cloudSync(d.k)).then(async function(i){return {i:i||null,b:(await kvGet('bal:'+d.k))||null}});
+else if(d.t==='ver'){cur[d.k]=cur[d.k]||{};if(cur[d.k].v!==d.v)cur[d.k].f=null;cur[d.k].v=d.v;cur[d.k].at=d.at||'';job=Promise.all([balSave(d.k,d.b,Date.now()),d.at?kvSet('lv:'+d.k,{v:d.v,at:d.at}):null]).then(function(){return {ok:1}})}
+else if(d.t==='cloud')job=(d.now?kvGet('ci:'+d.k):cloudSync(d.k)).then(async function(i){return {i:i||null,b:(await kvGet('bal:'+d.k))||null,c:await inCloud(d.k,d.u).catch(function(){return false})}});
 else if(d.t==='mk')job=crypto.subtle.digest('SHA-256',new TextEncoder().encode(d.h+'/'+d.key)).then(function(x){var t=hex(x).slice(0,12);
 return kvSet('mk:'+t,{h:d.h,k:d.key}).then(function(){return {tag:t}})});
 else if(d.t==='wipe')job=wipe().then(function(){return {ok:1}});
