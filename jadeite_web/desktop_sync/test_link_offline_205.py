@@ -55,7 +55,7 @@ for need in ("pageFetch(req,e)", "late(p,25000)", "await others(c,u)", "if(sub==
              "qAdd({url:req.url,body:body", "self.registration.sync.register('mw-out')", "body:it.body+'&_q=1'",
              "await qDel(it.seq)", "back.searchParams.set('qd','1')", "if(nav&&(hit||alt)&&isDown())ms=1500;"):
     assert need in SW, need
-assert SW.index("return locked(hit)?lockedPage(u):fromCache(hit)}") < SW.index("late(p,25000)") < SW.index("return waitPage(u,why,code,await others(c,u))"), \
+assert SW.index("return locked(hit)?lockedPage(u):fromCache(hit,t,key)}") < SW.index("late(p,25000)") < SW.index("return waitPage(u,why,code,await others(c,u))"), \
     "جهازٌ بطيء تُنتظر صفحته؛ و(2.15) ما لم يُحفظ يُسمّى ومعه روابط المحفوظ — لا تُعرض فترةٌ أو قسمٌ غيره مكانه"
 assert "nearest(" not in SW
 assert SW.index("await qDel(it.seq)") > SW.index("j=await r.json()"), "يُحذف من الطابور بعد قبول الجهاز وحده"

@@ -97,10 +97,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [linkwalk, linkcopy, linkslow]
+        group: [linkwalk, linkcopy, linkslow, linkfresh, linktime]
         browser: [chromium]
         include:
           - {group: linkcopy, browser: webkit}          # محرّك سفاري (الآيفون)
+          - {group: linktime, browser: webkit}
     defaults:
       run:
         working-directory: jadeite_web/desktop_sync

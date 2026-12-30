@@ -6,12 +6,20 @@ fill_month(); app.sb_post("11", "p1_before", 60); app.recalculate_all(); pump(.2
 CLEAN = (re.compile(r'data-(?:sig|gen)="[^"]*"'), re.compile(r'مباشر · [\d: -]+'), re.compile(r'name="n" value="[^"]*"'), re.compile(r'logo-\w+\.png'), re.compile(r'name="_cs" value="[^"]*"'))
 
 
+STRIP = re.compile(r'<div class="bal" data-m="([^"]*)">.*?<b>([^<]*)</b>.*?<b>([^<]*)</b></a>', re.S); WRONG = []
+
+
 def shots():
     """{الصفحة: (بصمتها، ما تعرضه)} لكل صفحات الرابط"""
-    out = {}
+    out = {}; BAL = app.live_bal_info()
     for p in app.live_offline_list({"k": K})["pages"]:
         q = dict(parse_qsl(p["u"].partition("?")[2])); r = app.live_respond(dict(q, k=K)); t = r["html"] if r.get("html") is not None else r["body"].decode()
         for c in CLEAN: t = c.sub("", t)
+        # شريط الأرصدة لفترة العمل يصل كل صفحةٍ مفتوحة وحده مع «/ver» (live_bal_info): هنا يُتحقق أنه هو نفسه المرسوم في الصفحة
+        m = STRIP.search(t)
+        if m and m[1] == BAL["m"]:
+            if (m[2], m[3]) != (BAL["t"], BAL["w"]): WRONG.append((p["u"], m[2], BAL["t"]))
+            t = t[:m.start()] + t[m.end():]
         out[p["u"].partition("?")[2]] = (p["f"], t)
     return out
 
@@ -60,7 +68,7 @@ step("فاتورة الماس", issue("D9", "الماس", ("91", dict(gold="8.5"
 step("شهرٌ ماضٍ: صف جديد", lambda: (period(PREV), worker("المصنعين")(name="خالد", day=9, set="32", صرف_ذهب="21.21"), period(CUR)))
 step("تعديل وزن", lambda: edit(last("صرف ذهب"), الوزن=44.44))
 step("تعديل بيان", lambda: edit(last("صرف ذهب"), البيان="بيانٌ جديد"))
-step("نقل حركة إلى اسمٍ آخر", lambda: edit(last("صرف ذهب"), الاسم="خالد"))
+step("نقل حركة إلى اسمٍ آخر", lambda: edit(last("صرف ذهب"), الاسم="أحمد" if last("صرف ذهب")["الاسم"] != "أحمد" else "خالد"))
 step("تعديل عيار الوارد", lambda: edit(last("وارد ذهب (عيار 18)"), بعد=22.0))
 step("تعديل رقم الفاتورة", lambda: [edit(i, **{"رقم الفاتورة اليدوي": "G99"}) for i in list(app.invoices.values()) if i.get("رقم الفاتورة اليدوي") == "G9"])
 step("حذف حركة", lambda: (app.delete_invoice_from_db(last("قبض ذهب")["رقم الفاتورة"]), app.recalculate_all()))
@@ -76,3 +84,4 @@ step("تغيير اسم عامل", lambda: (app.rename_account("ناصر", "نا
 step("إقفال الفترة", lambda: app.set_period_locked(PREV, True)); step("فتح الفترة", lambda: app.set_period_locked(PREV, False))
 step("اسم المصنع", lambda: app.save_brand_identity({"name_ar": "مصنع النور", "short_ar": "النور"}, "keep"))
 step("شعار المصنع", lambda: app.save_brand_identity({"name_ar": "مصنع النور", "short_ar": "النور"}, "new", mod.Image.new("RGBA", (90, 60), (200, 20, 20, 255))))
+ok(not WRONG, f"رصيد الشريط المُرسل هو المرسوم في كل الصفحات {WRONG[:2]}")

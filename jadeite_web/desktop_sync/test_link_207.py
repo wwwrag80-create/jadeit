@@ -434,13 +434,13 @@ if node:
         assert r.returncode == 0, (name, r.stderr[-400:])
 for need in ("PC='jd-pages-v1'", "MINE=/^(jd-|jadeite-)/", "return k!==PC&&k!==SC&&MINE.test(k)", "h.delete('Content-Encoding');h.delete('Content-Length')", "r.headers.get('X-MW-Offline')!=='no'",
              "if(r.headers.get('X-MW-Gone')){why='gone';ev.waitUntil(wipe())", "if(!mw(r)){downAt=Date.now();why='proxy'",
-             "ms=nav?(hit?(st.v&&!downAt?4500:2000):9000)", "return fromCache(hit)", "if(r.status===401){state='auth';break}",
+             "ms=nav?(hit?(st.v&&!downAt?4500:2000):9000)", "return fromCache(hit,t,key,!downAt)", "if(r.status===401){state='auth';break}",
              "it.rej=(j&&j.lines&&j.lines[0])", "e.tag==='mw-out'", "e.tag==='mw-pages'", "offline/pack",
              "تعديل هذا المستند يحتاج جهاز المصنع", "هذه اللوحة مقفلة، يرجى إدخال الرمز", "locked(hit)?lockedPage(u)",
              "!/[?&](m|qd)=/.test(u)", "alt=hit||direct||!nav?null:await find(c,u,true)", "return waitPage(u,why,code,await others(c,u))",
              "if(DROP.indexOf(k)<0&&v!=='')", "var PACK=8;", "while(todo.length&&fails<5)", "(p.t||1)===1", "sv.v!==v||!sv.ok||(sv.due&&now>=sv.due)||now-sv.t>30*60000"):
     assert need in SW, need
-for need in ("ver'+(hold?'?w='+encodeURIComponent(last):'')", "Date.now()-touch>=3000", "navigator.storage.persist()",
+for need in ("ver'+(hold?'?w='+encodeURIComponent(last):'')", "Date.now()-touch>=1500", "navigator.storage.persist()",
              "periodicSync.register('mw-pages'", "register(PRE+'/sw.js',{scope:PRE+'/'})", "mine(localStorage)", "'● آخر تحديث '+GEN", "عملية محفوظة على الجوال — تُسجَّل وحدها حين يعود جهاز المصنع",
              "[إزالة]", "بِيع على الجوال وينتظر الإرسال", "location.href=MIR?PRE+'/':B+'logout'", "neg?-f*m:m-f*m", "g.update()",
              "Date.now()-prT>20000", "Math.min(5000,wait+1000)"):
