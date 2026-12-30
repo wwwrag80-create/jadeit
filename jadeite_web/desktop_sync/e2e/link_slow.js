@@ -11,5 +11,6 @@ const py = c => new Promise(r => { waitl.push(r); console.log('@@' + c) }), wait
   let t = Date.now(); await go(BASE); console.log(`${NAME} أول فتح ${Date.now() - t}ms — ${await live()}`); await wait(4000); const h = await until(async () => /مباشر/.test(await live()), 9000); ok(h >= 0, `وتبقى «مباشر» بعد 4 ثوانٍ`);
   for (const u of ['?v=stages&c=' + encodeURIComponent('المصنعين') + '&w=' + encodeURIComponent('أحمد'), '?v=recent']) { t = Date.now(); await go(BASE + u); const op = Date.now() - t; await wait(3200); const w = await py('add'), ms = await until(async () => (await text()).includes(w), 30000); ok(ms >= 0 && ms < 14000, `فُتحت بعد ${op}ms، وحركةٌ جديدة ظهرت بعد ${ms}ms`); const l = await until(async () => /مباشر/.test(await live()), 9000); ok(l >= 0, `وتقول «مباشر» (${l}ms)`) }
   await go(BASE); await py('off'); await until(async () => !/مباشر/.test(await live()), 14000); const o = await live(); ok(!/مباشر/.test(o), `والمصنع مطفأ: ${o}`); await wait(9000);
-  await py('on'); const ms = await until(async () => /مباشر/.test(await live()), 40000); ok(ms >= 0 && ms < 12000, `عاد المصنع فعاد «مباشر» بعد ${ms}ms`);
+  // «متقطع» يُسقط اتصالاً من كل خمسة عشوائياً: قد تُسقط محاولتان متتاليتان، وبينهما 5 ثوانٍ
+  await py('on'); const ms = await until(async () => /مباشر/.test(await live()), 40000); ok(ms >= 0 && ms < (NAME === 'متقطع' ? 25000 : 12000), `عاد المصنع فعاد «مباشر» بعد ${ms}ms`);
   await b.close(); process.exit(0) })().catch(e => { console.log('✘ ' + NAME + e.stack.slice(0, 300)); process.exit(1) });
