@@ -60,7 +60,7 @@ class Cloud(http.server.BaseHTTPRequestHandler):
 
 class Page(Cloud):          # GitHub Pages: ملفات docs/ تحت /jadeit/، وغيرها 404.html برمز 404
     def do_GET(self):
-        path = self.path.split("?")[0]; name = path[len("/jadeit/"):] or "index.html"; LOG["keyleak"] += KEY in self.path; LOG["f:" + name[:14]] += 1; f = os.path.join(DOCS, name)
+        path = self.path.split("?")[0]; name = path[len("/jadeit/"):] or "index.html"; LOG["keyleak"] += KEY in self.path; f = os.path.join(DOCS, name)
         if path.startswith("/jadeit/") and "/" not in name and os.path.exists(f): data, code = open(f, "rb").read(), 200
         else: data, code, name = open(os.path.join(DOCS, "404.html"), "rb").read(), 404, "x.html"
         if name == "sw.js": data = data.replace(mod.SUPABASE_URL.encode(), CLOUD_URL.encode())
@@ -99,11 +99,6 @@ ok(names and names[-1] == "x", f"أول نسخةٍ رُفعت خلال {time.tim
 ok(max(slices) < .5, f"رسم الصفحات متقطع صفحةً صفحة: المتوسط {1000 * sum(slices) / len(slices):.0f}ms والأطول {1000 * max(slices):.0f}ms")
 blob = b"".join(v[1] for v in PARTS[rid].values()); ok(not any(w.encode() in blob for w in ("أحمد", "المصنعين", "table", KEY)) and rid != mod.live_key_hash(KEY), "المحفوظ في السحابة مشفّر: لا اسم ولا رقم ولا مفتاح")
 env = dict(os.environ, LIVE=f"http://127.0.0.1:{PORT}{mod.LIVE_PATH_PREFIX}/m/{KEY}/", SITE=f"{SITE}/jadeit/#127.0.0.1:{PORT}/{KEY}", OUT=OUTD, CUR=CUR, PREV=PREV, KIND=app.TREASURY_KINDS[0][0])
-if os.environ.get("PROBE"):
-    srv.stop(); copy.stop(); app._live = None; q = subprocess.Popen(["node", os.path.join(DESK, "e2e", "link_probe.js"), env["SITE"]], stdout=subprocess.PIPE, text=True, encoding="utf-8")
-    for l in q.stdout:
-        print(l.rstrip() if "⇒" in l else "  ⇒ الطلبات قبل: " + str({k: v for k, v in LOG.items() if k[:2] == "f:" or k == "get"}) if l.startswith("@@") else l, flush=True)
-    print("  ⇒ الطلبات آخراً: " + str({k: v for k, v in LOG.items() if k[:2] == "f:" or k == "get"}), flush=True); os._exit(0)
 p = subprocess.Popen(["node", os.path.join(DESK, "e2e", "link_copy.js")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env)
 lines = collections.deque(); threading.Thread(target=lambda: [lines.append(l.rstrip()) for l in p.stdout], daemon=True).start()
 
@@ -134,9 +129,10 @@ print("  ", dict(LOG), f"رفع {LOG['up'] / 1024:.0f} ك.ب، تنزيل {LOG['
 # والمصنع مطفأ: كل رابطٍ ظاهرٍ في كل صفحة من النسخة السحابية يفتح صفحته، على جوالٍ جديد وعلى لابتوب جديد
 if app._live: srv.stop(); copy.stop(); app._live = None
 def stroll(w): return subprocess.Popen(["node", os.path.join(DESK, "e2e", "link_walk.js"), env["SITE"], OUTD, "60"], stdout=subprocess.PIPE, text=True, encoding="utf-8", env=dict(os.environ, **w))
-together = os.environ.get("BROWSER", "chromium") == "chromium"; kinds = (("لابتوب", {"WIDE": "1"}), ("جوال", {})); walks = [stroll(w) for _n, w in kinds] if together else [None, None]
-for (name, w), run in zip(kinds, walks):
-    for l in (run or stroll(w)).communicate()[0].splitlines(): ok(l[0] == "✔", f"النسخة السحابية على {name}: {l[2:]}") if l[:2] in ("✔ ", "✘ ") else print("  ", l, flush=True)
+# محرّك سفاري: الجوال وحده — الصفحة تعمل على الشاشة العريضة أيضاً (تطلب خطوطها وتسأل السحابة) لكن Playwright يفقد إطارها («Cannot find web frame»)
+kinds = (("لابتوب", {"WIDE": "1"}), ("جوال", {})) if os.environ.get("BROWSER", "chromium") == "chromium" else (("جوال", {}),); walks = [stroll(w) for _n, w in kinds]
+for (name, _w), run in zip(kinds, walks):
+    for l in run.communicate()[0].splitlines(): ok(l[0] == "✔", f"النسخة السحابية على {name}: {l[2:]}") if l[:2] in ("✔ ", "✘ ") else print("  ", l, flush=True)
 # إغلاق البرنامج بعد تغيير: آخر نسخةٍ تُرفع قبل أن يُغلق
 if app._live: copy.stop(); srv.stop()
 C.EVERY = 300; srv, PORT = up(0); copy.saved_at = 0
